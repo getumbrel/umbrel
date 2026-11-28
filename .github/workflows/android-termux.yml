@@ -16,19 +16,30 @@ permissions:
 
 jobs:
   validate:
-    name: Validate Termux scripts
+    name: Validate Termux runtime
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
       - name: Check shell syntax
         run: |
           bash -n platforms/android-termux/install.sh
           bash -n platforms/android-termux/doctor.sh
 
-      - name: Check required platform documentation
+      - name: Check runtime syntax
+        run: node --check platforms/android-termux/runtime/runtime.mjs
+
+      - name: Check required platform files
         run: |
           test -s platforms/android-termux/README.md
+          test -s platforms/android-termux/COMPATIBILITY.md
+          test -s platforms/android-termux/runtime/README.md
+          test -s platforms/android-termux/runtime/examples/hello.json
           grep -q "aarch64" platforms/android-termux/README.md
           grep -q "Termux nativo" platforms/android-termux/README.md
