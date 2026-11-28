@@ -1,0 +1,34 @@
+name: Android Termux compatibility
+
+on:
+  push:
+    paths:
+      - "platforms/android-termux/**"
+      - ".github/workflows/android-termux.yml"
+  pull_request:
+    paths:
+      - "platforms/android-termux/**"
+      - ".github/workflows/android-termux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Termux scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check shell syntax
+        run: |
+          bash -n platforms/android-termux/install.sh
+          bash -n platforms/android-termux/doctor.sh
+
+      - name: Check required platform documentation
+        run: |
+          test -s platforms/android-termux/README.md
+          grep -q "aarch64" platforms/android-termux/README.md
+          grep -q "Termux nativo" platforms/android-termux/README.md
