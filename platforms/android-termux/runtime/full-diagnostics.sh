@@ -81,6 +81,8 @@ run_check "Sintaxe do runtime.mjs" node --check "$ROOT/platforms/android-termux/
 run_check "Sintaxe do detector platform.mjs" node --check "$ROOT/platforms/android-termux/runtime/platform.mjs"
 run_check "Sintaxe do instalador" bash -n "$ROOT/platforms/android-termux/install.sh"
 run_check "Sintaxe do doctor" bash -n "$ROOT/platforms/android-termux/doctor.sh"
+run_check "Diagnóstico oficial do projeto" bash "$ROOT/platforms/android-termux/doctor.sh"
+run_check "Sintaxe do diagnóstico completo" bash -n "$ROOT/platforms/android-termux/runtime/full-diagnostics.sh"
 run_check "JSON de exemplo" node -e "JSON.parse(require('node:fs').readFileSync(process.argv[1], 'utf8'))" "$ROOT/platforms/android-termux/runtime/examples/hello.json"
 
 PLATFORM_JSON="$(node "$ROOT/platforms/android-termux/runtime/platform.mjs" --json 2>&1)"
