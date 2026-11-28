@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "platforms/android-termux/**"
+      - "packages/ui/**"
       - ".github/workflows/android-termux.yml"
   pull_request:
     paths:
@@ -54,3 +55,36 @@ jobs:
           test -s platforms/android-termux/runtime/examples/hello.json
           grep -q "aarch64" platforms/android-termux/README.md
           grep -q "Termux nativo" platforms/android-termux/README.md
+
+  build-umbrel-ui:
+    name: Build original Umbrel web interface
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: packages/ui/package-lock.json
+
+      - name: Install UI dependencies
+        run: npm ci --prefix packages/ui
+
+      - name: Build original Umbrel UI
+        run: npm run build --prefix packages/ui
+
+      - name: Verify build output
+        run: |
+          test -s packages/ui/dist/index.html
+          find packages/ui/dist -type f | head -40
+
+      - name: Upload UI build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: umbrel-ui-dist
+          path: packages/ui/dist/
+          if-no-files-found: error
+          retention-days: 7
