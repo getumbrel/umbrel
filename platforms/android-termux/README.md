@@ -1,0 +1,60 @@
+# Umbrel no Android / Termux
+
+Esta pasta inicia a adaptação do Umbrel para Android ARM64 usando o Termux.
+
+> **Estado:** fase inicial de compatibilidade. Estes scripts preparam e diagnosticam o ambiente; ainda não executam o umbrelOS completo. O Umbrel original foi projetado como um sistema operacional próprio, com serviços de sistema e integração com containers. O Android/Termux não fornece automaticamente systemd, Docker Engine ou os mesmos recursos de um servidor Linux.
+
+## Objetivo
+
+- Preservar o repositório e a interface original sempre que forem compatíveis.
+- Criar uma camada de execução própria para Android/Termux.
+- Priorizar ARM64 (aarch64).
+- Oferecer instalação simples, diagnóstico claro e inicialização controlada.
+- Usar `http://umbrel.local` quando a descoberta mDNS estiver implementada e disponível; até lá, o acesso será pelo endereço IP local e porta exibidos pelo serviço.
+
+## Requisitos
+
+- Android 10 ou superior recomendado.
+- Termux instalado de uma fonte atualizada.
+- Arquitetura ARM64 (`aarch64`).
+- Espaço livre suficiente para dependências e dados.
+- Execute os comandos no **Termux nativo**, não dentro do Ubuntu/proot.
+
+## Instalação inicial
+
+Na raiz deste repositório, execute:
+
+```bash
+bash platforms/android-termux/install.sh
+bash platforms/android-termux/doctor.sh
+```
+
+O instalador instala somente ferramentas de base pelo gerenciador oficial do Termux. Ele não instala Docker, não altera o Android e não solicita root.
+
+## O que o diagnóstico verifica
+
+- Se está rodando no Termux nativo.
+- Arquitetura do processador.
+- Node.js, npm, Git, curl e jq.
+- Versão do Android, quando disponível.
+- Espaço livre no diretório pessoal.
+
+## Limitações conhecidas nesta fase
+
+- O umbrelOS completo ainda não inicia diretamente no Termux.
+- Serviços que dependem de systemd, D-Bus do host, privilégios de kernel ou Docker precisam de substitutos ou adaptações específicas.
+- Aplicativos do catálogo Umbrel não são automaticamente compatíveis com Android.
+- O endereço `.local` depende de mDNS na rede e do suporte do Android/roteador; não será anunciado até existir um serviço mDNS testado.
+- O painel original só será conectado depois de identificarmos e adaptarmos as dependências do `umbreld` e da UI.
+
+## Próximas etapas
+
+1. Mapear dependências do `umbreld` e separar chamadas específicas de Linux.
+2. Criar adaptadores Android para armazenamento, rede, métricas e ciclo de vida.
+3. Iniciar o backend e a UI em modo compatível.
+4. Adicionar descoberta mDNS e fallback por IP.
+5. Criar testes automatizados em ARM64 e instruções de recuperação.
+
+## Segurança
+
+Não coloque tokens do GitHub, senhas ou chaves privadas nos scripts. Se futuramente forem necessários tokens para CI, use GitHub Actions Secrets com permissões mínimas.
