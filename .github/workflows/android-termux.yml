@@ -74,6 +74,12 @@ jobs:
       - name: Install UI dependencies
         run: npm ci --prefix packages/ui
 
+      # The UI imports TypeScript files from packages/umbreld. Vite follows
+      # that package's tsconfig.json, so its extends dependency must be resolvable
+      # from the repository root as well as from packages/ui.
+      - name: Install Umbreld TypeScript config dependency
+        run: npm install --no-save --package-lock=false --ignore-scripts @tsconfig/node22@^22.0.0
+
       - name: Build original Umbrel UI
         run: npm run build --prefix packages/ui
 
