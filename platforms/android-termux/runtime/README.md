@@ -10,6 +10,25 @@ background services in native Termux.
 - Start, stop, restart, status, list and log commands.
 - Detached processes, per-service log files and PID state.
 - Commands are launched with argument arrays and `shell: false`.
+- A read-only host capability detector for Termux and optional tools.
+
+## Capability report
+
+Run a human-readable report:
+
+```sh
+node platforms/android-termux/runtime/platform.mjs
+```
+
+For scripts and future adapters, request JSON:
+
+```sh
+node platforms/android-termux/runtime/platform.mjs --json
+```
+
+The report detects executables and host details only. For example, finding a
+Docker CLI does **not** prove a Docker daemon is running, and finding
+`systemctl` does not prove systemd is PID 1.
 
 ## Important limitations
 
@@ -70,7 +89,6 @@ Runtime files are stored under
 ## Next milestones
 
 1. Add automated tests for process lifecycle and stale PID state.
-2. Add a capability probe for Termux, PRoot-Distro and Android restrictions.
-3. Define an app/service adapter API for Umbrel's backend.
-4. Evaluate OCI image unpacking and compatible workload execution separately.
-5. Connect only Umbrel features that pass the Android compatibility tests.
+2. Define an app/service adapter API for Umbrel's backend.
+3. Evaluate OCI image unpacking and compatible workload execution separately.
+4. Connect only Umbrel features that pass the Android compatibility tests.
