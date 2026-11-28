@@ -32,14 +32,23 @@ jobs:
           bash -n platforms/android-termux/install.sh
           bash -n platforms/android-termux/doctor.sh
 
-      - name: Check runtime syntax
-        run: node --check platforms/android-termux/runtime/runtime.mjs
+      - name: Check runtime JavaScript
+        run: |
+          node --check platforms/android-termux/runtime/runtime.mjs
+          node --check platforms/android-termux/runtime/platform.mjs
+
+      - name: Validate service example
+        run: node -e "JSON.parse(require('node:fs').readFileSync('platforms/android-termux/runtime/examples/hello.json', 'utf8'))"
+
+      - name: Smoke-test capability report
+        run: node platforms/android-termux/runtime/platform.mjs --json > /tmp/platform-report.json
 
       - name: Check required platform files
         run: |
           test -s platforms/android-termux/README.md
           test -s platforms/android-termux/COMPATIBILITY.md
           test -s platforms/android-termux/runtime/README.md
+          test -s platforms/android-termux/runtime/platform.mjs
           test -s platforms/android-termux/runtime/examples/hello.json
           grep -q "aarch64" platforms/android-termux/README.md
           grep -q "Termux nativo" platforms/android-termux/README.md
