@@ -5,6 +5,7 @@ set +e
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 REPORT_DIR="${TMPDIR:-$HOME/.cache}/umbrel-android-diagnostics"
+ANDROID_VERSION="${ANDROID_VERSION:-$(getprop ro.build.version.release 2>/dev/null || true)}"
 mkdir -p "$REPORT_DIR"
 REPORT="$REPORT_DIR/report-$(date +%Y%m%d-%H%M%S).txt"
 WORK="$(mktemp -d)"
