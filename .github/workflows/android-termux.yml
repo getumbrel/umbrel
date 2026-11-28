@@ -31,6 +31,7 @@ jobs:
         run: |
           bash -n platforms/android-termux/install.sh
           bash -n platforms/android-termux/doctor.sh
+          bash -n platforms/android-termux/runtime/full-diagnostics.sh
 
       - name: Check runtime JavaScript
         run: |
@@ -49,6 +50,7 @@ jobs:
           test -s platforms/android-termux/COMPATIBILITY.md
           test -s platforms/android-termux/runtime/README.md
           test -s platforms/android-termux/runtime/platform.mjs
+          test -s platforms/android-termux/runtime/full-diagnostics.sh
           test -s platforms/android-termux/runtime/examples/hello.json
           grep -q "aarch64" platforms/android-termux/README.md
           grep -q "Termux nativo" platforms/android-termux/README.md
