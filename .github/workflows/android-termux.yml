@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - "platforms/android-termux/**"
+      - "packages/ui/**"
       - ".github/workflows/android-termux.yml"
   workflow_dispatch:
 
