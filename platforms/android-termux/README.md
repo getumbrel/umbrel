@@ -147,3 +147,30 @@ O servidor original escuta em `127.0.0.1`. Este primeiro perfil é intencionalme
 limitado: rotas que dependam de módulos não iniciados ou Docker ainda podem falhar.
 Não instale apps nem use operações de sistema até que cada capacidade tenha um
 adaptador Android testado. O modo não fornece isolamento de containers.
+
+## Atualizações do Umbrel Mobile
+
+O atualizador de releases do UmbrelOS é bloqueado no Android: ele instala imagens
+e scripts destinados ao sistema operacional UmbrelOS, podendo danificar uma
+instalação Termux. O Android usa atualizações próprias, provenientes das branches
+`android-termux` dos repositórios Umbrel e Moby/Termux.
+
+Antes de atualizar, encerre o Umbrel no terminal com Ctrl+C. Depois execute:
+
+```sh
+bash ~/umbrel-on-android/platforms/android-termux/update-mobile.sh
+```
+
+O atualizador:
+- recusa executar enquanto o servidor estiver ativo;
+- exige as duas cópias Git limpas e na branch correta;
+- aceita somente avanço fast-forward;
+- guarda os commits atuais e restaura o código se compilação/dependências falharem;
+- recompila o Termux Engine;
+- mantém os dados do Umbrel em `UMBREL_DATA_DIR` separados do código.
+
+Depois, inicie novamente com o comando normal do Umbrel Mobile. Este é um
+primeiro atualizador com rollback de código; ainda não é uma atualização
+transacional de APK/serviço, nem substitui testes de compatibilidade em cada
+versão. Nunca instale releases do UmbrelOS pelo painel no Android.
+
