@@ -40,7 +40,7 @@ instalador não configura `DOCKER_HOST` para uma API parcial e não afirma que
 os apps Docker do catálogo já podem iniciar. Recursos sem suporte são mantidos
 desativados em vez de simulados.
 
-O console aceita `status`, `logs [n]`, `start`, `restart`, `stop`/`desligar`, `help` e `sair`. O comando `sair` encerra o serviço. Depois da instalação, basta executar `umbrel` para iniciar e abrir o console.
+O console aceita `status`, `logs [n]`, `erros [n]`, `start`, `restart`, `stop`/`desligar`, `help` e `sair`. As mensagens de erro também aparecem no console enquanto o serviço executa. O comando `sair` encerra o serviço. Depois da instalação, basta executar `umbrel` para iniciar e abrir o console.
 
 ## Instalação inicial
 
