@@ -1,4 +1,5 @@
 import os from 'node:os'
+import path from 'node:path'
 import {setTimeout} from 'node:timers/promises'
 
 import {TRPCError} from '@trpc/server'
@@ -8,6 +9,7 @@ import fse from 'fs-extra'
 import stripAnsi from 'strip-ansi'
 
 import {performReset} from './factory-reset.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import type Umbreld from '../../index.ts'
 import {
@@ -133,7 +135,15 @@ export default router({
 			previousVersion: await ctx.umbreld.store.get('previousVersion'),
 		}
 	}),
-	status: publicProcedure.query(() => systemStatus),
+	status: publicProcedure.query(async () => {
+		if (isAndroidTermux) {
+			try {
+				const update = await fse.readJson(path.join(process.env.HOME || '', '.local/state/umbrel-mobile/update-status.json'))
+				if (update.running || update.error) return 'updating' as const
+			} catch {}
+		}
+		return systemStatus
+	}),
 	// Public so discovery clients can identify a device before they can authenticate with it
 	discoveryInfo: publicProcedure.query(async ({ctx}) => {
 		const [id, {device}, onboarded] = await Promise.all([
