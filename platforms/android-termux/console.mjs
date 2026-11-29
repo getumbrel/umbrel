@@ -7,6 +7,7 @@ import path from 'node:path'
 import process from 'node:process'
 import dgram from 'node:dgram'
 import http from 'node:http'
+import net from 'node:net'
 import {randomBytes} from 'node:crypto'
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname, '..', '..'))
@@ -20,6 +21,8 @@ const UI_PORT = Number(process.env.UMBREL_UI_PORT || 3000)
 let child
 let stopping = false
 let mdns
+let httpProxyActive = false
+let httpProxy
 let updateRunning = false
 const controlToken = randomBytes(32).toString('hex')
 
@@ -31,6 +34,48 @@ function getLanAddresses() {
   }
   return [...new Set(out)]
 }
+
+async function startHttpProxy() {
+  if (httpProxyActive) return true
+  const server=http.createServer((req,res)=>{
+    const upstream=http.request({
+      hostname:'127.0.0.1',port:UI_PORT,path:req.url,method:req.method,
+      headers:{...req.headers,host:'127.0.0.1:'+UI_PORT},
+    },response=>{
+      res.writeHead(response.statusCode||502,response.statusMessage,response.headers)
+      response.pipe(res)
+    })
+    upstream.on('error',error=>{
+      if(!res.headersSent) res.writeHead(502,{'content-type':'text/plain; charset=utf-8'})
+      res.end('Umbrel Mobile ainda está iniciando: '+error.message)
+    })
+    req.pipe(upstream)
+  })
+  server.on('upgrade',(req,socket,head)=>{
+    const upstream=net.connect(UI_PORT,'127.0.0.1',()=>{
+      const headers={...req.headers,host:'127.0.0.1:'+UI_PORT}
+      const lines=[req.method+' '+req.url+' HTTP/'+req.httpVersion,...Object.entries(headers).map(([key,value])=>key+': '+value),'','']
+      upstream.write(lines.join('\r\n'))
+      if(head?.length) upstream.write(head)
+      upstream.pipe(socket)
+      socket.pipe(upstream)
+    })
+    upstream.on('error',()=>socket.destroy())
+    socket.on('error',()=>upstream.destroy())
+  })
+  await new Promise((resolve,reject)=>{
+    server.once('error',reject)
+    server.listen(80,'0.0.0.0',()=>{
+      server.removeListener('error',reject)
+      resolve()
+    })
+  })
+  httpProxy=server
+  httpProxyActive=true
+  line('[rede] Proxy HTTP ativo na porta 80: umbrel.local sem porta.')
+  return true
+}
+
 async function startMdns() {
   if (mdns) return
   const socket = dgram.createSocket({type:'udp4', reuseAddr:true})
@@ -99,9 +144,10 @@ async function start() {
   })
   await saveState()
   line('[ok] Inicialização solicitada.')
-  for(const ip of getLanAddresses()) line('  Rede local: http://'+ip+':'+UI_PORT)
+  await startHttpProxy().catch(e=>line('[rede] Não foi possível abrir a porta HTTP 80: '+e.message+'; o Android pode exigir root para portas abaixo de 1024.'))
+  for(const ip of getLanAddresses()) line('  Rede local: http://'+ip+(httpProxyActive?'':':'+UI_PORT))
   line('  Neste aparelho: http://127.0.0.1:'+UI_PORT)
-  line('  Nome local: http://umbrel.local:'+UI_PORT+' (se o mDNS for aceito pela rede/Android)')
+  line('  Nome local: http://umbrel.local'+(httpProxyActive?'':':'+UI_PORT)+' (se o mDNS for aceito pela rede/Android)')
   await startMdns().catch(e=>line('[rede] Não foi possível iniciar mDNS: '+e.message))
 }
 async function stop(silent=false) {
@@ -228,4 +274,5 @@ for await (const input of rl) {
 }
 if(!stopping) await stop(true)
 if(mdns) mdns.close()
+if(httpProxy) httpProxy.close()
 controlServer.close()
