@@ -14,6 +14,7 @@ const SCRIPT = path.join(ROOT, 'platforms/android-termux/ui-dev.sh')
 const STATE = path.join(os.homedir(), '.local/state/umbrel-mobile')
 const LOG = path.join(STATE, 'umbrel.log')
 const PIDFILE = path.join(STATE, 'supervisor.json')
+const UPDATE_STATUS = path.join(STATE, 'update-status.json')
 const API_PORT = Number(process.env.UMBREL_API_PORT || 3001)
 const UI_PORT = Number(process.env.UMBREL_UI_PORT || 3000)
 let child
@@ -65,6 +66,7 @@ async function startMdns() {
   try { socket.addMembership('224.0.0.251'); socket.setMulticastTTL(255); mdns=socket; line('[rede] Anunciando umbrel.local via mDNS (melhor esforço).') }
   catch(e){ socket.close(); line('[rede] mDNS não permitido pelo Android: '+e.message) }
 }
+async function saveUpdateStatus(status) { await mkdir(STATE,{recursive:true}); await writeFile(UPDATE_STATUS,JSON.stringify(status,null,2),{mode:0o600}) }
 async function saveState() {
   await mkdir(STATE,{recursive:true})
   await writeFile(PIDFILE,JSON.stringify({pid:child?.pid||null,startedAt:new Date().toISOString(),log:LOG},null,2))
@@ -129,21 +131,31 @@ function help() {
 async function runMobileUpdate(umbrelSha,mobySha) {
   if(updateRunning) return
   updateRunning=true
+  await saveUpdateStatus({running:true,progress:15,description:'Preparando atualização do Umbrel Mobile...',error:false})
   line('[atualização] Atualização solicitada pela interface web.')
+  let errorMessage=false
   try {
     await stop(true)
     const log=await open(LOG,'a')
-    await log.write('\\n===== Atualização iniciada '+new Date().toISOString()+' =====\\n')
+    await log.write('\n===== Atualização iniciada '+new Date().toISOString()+' =====\n')
     const updater=spawn('bash',[path.join(ROOT,'platforms/android-termux/update-mobile.sh')],{
       cwd:ROOT,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_EXPECTED_UMBREL_SHA:umbrelSha,UMBREL_EXPECTED_MOBY_SHA:mobySha}
     })
     await log.close()
     const code=await new Promise(resolve=>updater.once('exit',resolve))
-    if(code!==0) line('[atualização] Falhou (código '+code+'). O atualizador tentou rollback; iniciando a versão disponível.')
-    else line('[atualização] Código atualizado e motor recompilado.')
+    if(code!==0) {
+      errorMessage='A atualização falhou. O Umbrel Mobile tentou restaurar a versão anterior. Consulte os logs.'
+      line('[atualização] Falhou (código '+code+'). O atualizador tentou rollback; iniciando a versão disponível.')
+    } else {
+      line('[atualização] Código atualizado e motor recompilado.')
+    }
   } catch(e) {
-    line('[atualização] Erro: '+(e?.stack||e))
+    errorMessage='Erro durante a atualização: '+(e?.message||String(e))
+    line('[atualização] '+(e?.stack||e))
   } finally {
+    await saveUpdateStatus(errorMessage
+      ? {running:false,progress:0,description:'Falha na atualização',error:errorMessage}
+      : {running:false,progress:100,description:'Atualização concluída',error:false})
     updateRunning=false
     await start()
   }
