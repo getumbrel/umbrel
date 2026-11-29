@@ -1,5 +1,6 @@
 import {setTimeout} from 'node:timers/promises'
 import {execFile} from 'node:child_process'
+import {readFile} from 'node:fs/promises'
 import {promisify} from 'node:util'
 import {createHash} from 'node:crypto'
 import path from 'node:path'
@@ -86,7 +87,14 @@ async function requestMobileUpdate(umbrelSha: string, mobySha: string) {
 }
 
 const procedures = {
-	status: privateProcedure.query(({ctx}) => isAndroidTermux ? mobileUpdateStatus : ctx.umbreld.update.getStatus()),
+	status: privateProcedure.query(async ({ctx}) => {
+		if (!isAndroidTermux) return ctx.umbreld.update.getStatus()
+		try {
+			return JSON.parse(await readFile(path.join(process.env.HOME || '', '.local/state/umbrel-mobile/update-status.json'), 'utf8')) as ProgressStatus
+		} catch {
+			return mobileUpdateStatus
+		}
+	}),
 	check: releaseProcedure.query(({ctx, input}) => {
 		if (isAndroidTermux) return getMobileReleaseInfo()
 		return ctx.umbreld.update.checkUpdate(input)
