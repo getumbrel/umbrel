@@ -103,10 +103,9 @@ const procedures = {
 	// `umbreld update --skip-signature-check`, which never goes through the API.
 	install: releaseProcedure.mutation(async ({ctx, input}) => {
 		if (isAndroidTermux) {
-			if (!input?.manifestHash) throw new TRPCError({code: 'BAD_REQUEST', message: 'Verifique a atualização antes de instalar.'})
 			if (mobileUpdateStatus.running) throw new TRPCError({code: 'CONFLICT', message: 'Uma atualização já está em andamento.'})
 			const release = await getMobileReleaseInfo()
-			if (!release.available || release.manifestHash !== input.manifestHash) {
+			if (!release.available || (input?.manifestHash && release.manifestHash !== input.manifestHash)) {
 				throw new TRPCError({code: 'CONFLICT', message: 'A versão mudou desde a verificação. Verifique novamente.'})
 			}
 			await requestMobileUpdate(release.umbrelSha, release.mobySha)
