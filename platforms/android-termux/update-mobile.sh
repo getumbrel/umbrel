@@ -41,6 +41,12 @@ OLD_MOBY="$(git -C "$MOBY_ROOT" rev-parse HEAD)"
 say "Buscando atualizações oficiais do Umbrel Mobile..."
 git -C "$ROOT" fetch origin "$BRANCH"
 git -C "$MOBY_ROOT" fetch origin "$BRANCH"
+if [[ -n "${UMBREL_EXPECTED_UMBREL_SHA:-}" && "$(git -C "$ROOT" rev-parse "origin/$BRANCH")" != "$UMBREL_EXPECTED_UMBREL_SHA" ]]; then
+  fail "A branch do Umbrel mudou depois da verificação. Verifique novamente."
+fi
+if [[ -n "${UMBREL_EXPECTED_MOBY_SHA:-}" && "$(git -C "$MOBY_ROOT" rev-parse "origin/$BRANCH")" != "$UMBREL_EXPECTED_MOBY_SHA" ]]; then
+  fail "A branch do motor mudou depois da verificação. Verifique novamente."
+fi
 git -C "$ROOT" merge-base --is-ancestor "$OLD_UMBREL" "origin/$BRANCH" || fail "Atualização do Umbrel não é fast-forward; nenhuma alteração aplicada."
 git -C "$MOBY_ROOT" merge-base --is-ancestor "$OLD_MOBY" "origin/$BRANCH" || fail "Atualização do motor não é fast-forward; nenhuma alteração aplicada."
 
