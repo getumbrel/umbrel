@@ -44,7 +44,10 @@ if [[ "${UMBREL_USE_REAL_BACKEND:-0}" == "1" ]]; then
 
   (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import.meta.resolve('arg')" >/dev/null 2>&1) || fail "O pacote 'arg' continua indisponível após a instalação. Verifique packages/umbreld/node_modules."
   say "Iniciando o backend ORIGINAL do Umbreld em modo Android..."
-  UMBREL_ANDROID_TERMUX=1 npm run start --prefix "$ROOT/packages/umbreld" -- \
+  # The mobile frontend runs as Vite on port 3000. Tell Umbreld to proxy
+  # dashboard requests to it instead of looking for a bundled UI under
+  # packages/umbreld/ui (the source UI lives in packages/ui).
+  UMBREL_ANDROID_TERMUX=1 UMBREL_UI_PROXY="http://127.0.0.1:3000" npm run start --prefix "$ROOT/packages/umbreld" -- \
     --data-directory "${UMBREL_DATA_DIR:-$HOME/umbrel-data}" --port "$API_PORT" --log-level verbose &
   API_PID=$!
   READY=0
