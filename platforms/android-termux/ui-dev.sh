@@ -17,8 +17,10 @@ if [[ ! -d packages/ui/node_modules ]]; then
   npm ci --prefix packages/ui
 fi
 
-say "Preparando configuração TypeScript usada pelo código compartilhado..."
-npm install --no-save --package-lock=false --ignore-scripts @tsconfig/node22@^22.0.0
+if [[ ! -f "$ROOT/node_modules/@tsconfig/node22/tsconfig.json" ]]; then
+  say "Preparando configuração TypeScript (instalação necessária apenas na primeira execução)..."
+  npm install --no-save --package-lock=false --ignore-scripts @tsconfig/node22@^22.0.0
+fi
 
 API_PORT="${UMBREL_API_PORT:-3001}"
 if curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1 || curl -fsS "http://127.0.0.1:${API_PORT}/trpc/system.online" >/dev/null 2>&1; then
