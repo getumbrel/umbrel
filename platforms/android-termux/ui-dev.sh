@@ -27,7 +27,16 @@ fi
 
 if [[ "${UMBREL_USE_REAL_BACKEND:-0}" == "1" ]]; then
   [[ -f "$ROOT/packages/umbreld/source/cli.ts" ]] || fail "Código original do Umbreld não encontrado."
-  [[ -d "$ROOT/packages/umbreld/node_modules" || -d "$ROOT/node_modules" ]] || fail "Dependências do packages/umbreld ausentes. Instale as dependências do backend primeiro."
+
+  # The repository root lockfile is intentionally empty; install the backend
+  # package from its own package.json rather than mistaking the UI's root
+  # node_modules for a complete umbreld installation.
+  if ! (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import.meta.resolve('arg')" >/dev/null 2>&1); then
+    say "Dependências do Umbreld ausentes/incompletas. Instalando packages/umbreld/package.json..."
+    npm install --prefix "$ROOT/packages/umbreld" || fail "A instalação das dependências do Umbreld falhou. Confira o erro do npm acima; dependências nativas podem exigir adaptação específica ao Android."
+  fi
+
+  (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import.meta.resolve('arg')" >/dev/null 2>&1) || fail "O pacote 'arg' continua indisponível após a instalação. Verifique packages/umbreld/node_modules."
   say "Iniciando o backend ORIGINAL do Umbreld em modo Android..."
   UMBREL_ANDROID_TERMUX=1 npm run start --prefix "$ROOT/packages/umbreld" -- \
     --data-directory "${UMBREL_DATA_DIR:-$HOME/umbrel-data}" --port "$API_PORT" --log-level verbose &
