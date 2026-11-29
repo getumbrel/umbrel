@@ -8455,7 +8455,7 @@ async function reloadConnection(connection: string, device: string) {
 export async function getNetworkInterfaces(umbreld?: Umbreld): Promise<NetworkInterface[]> {
 	if (isAndroidTermux) {
 		const configuredStaticSettings = (await umbreld?.store.get('settings.staticIp')) ?? {}
-		const wifiDevices = Object.entries(os.networkInterfaces()).filter(([name]) => /^wlan\\d*$/.test(name))
+		const wifiDevices = Object.entries(os.networkInterfaces()).filter(([name]) => /^wlan\d*$/.test(name))
 		return await Promise.all(wifiDevices.map(async ([device, addresses]) => {
 			const mac = (await fse.readFile(`/sys/class/net/${device}/address`, 'utf8').catch(() => '')).trim()
 			const ipv4 = addresses?.find((address) => address.family === 'IPv4' && !address.internal)
