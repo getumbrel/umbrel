@@ -283,6 +283,10 @@ export default class Umbreld {
 			await this.files.cloud.start({background: true}).catch((error) => {
 				this.logger.error('Failed to initialise Cloud compatibility state', error)
 			})
+			// Sync the official app registry on Android too. This only downloads
+			// manifests; app execution remains disabled until a runtime is validated.
+			await this.appStore.start()
+
 			await this.server.start()
 			this.logger.log('Original Umbreld tRPC server started in Android compatibility mode')
 			this.logger.log('Docker apps, host hardware controls, LAN ingress and OS migrations are not started')
