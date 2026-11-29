@@ -5,6 +5,7 @@
  * It never attempts privileged mount/unmount operations and never reports
  * inaccessible Android volumes as usable devices.
  */
+import {constants} from 'node:fs'
 import {access, readdir, readFile, statfs} from 'node:fs/promises'
 import path from 'node:path'
 
@@ -104,25 +105,29 @@ export async function list(): Promise<AndroidDrive[]> {
 			const info = await statfs(mountPath)
 			const blockSize = Number(info.bsize)
 			const size = Number(info.blocks) * blockSize
-			const available = Number(info.bavail) * blockSize
 			const volumeId = path.basename(mountPath)
 			const removable = candidate.removable
+			let isReadOnly = false
+			try {
+				await access(mountPath, constants.W_OK)
+			} catch {
+				isReadOnly = true
+			}
 			results.push({
 				device: mountPath,
 				description: removable ? `Android removable volume ${volumeId}` : 'Android shared internal storage',
 				raw: mountPath,
 				size,
 				blockSize,
-				busType: removable ? 'USB/SD (Android volume)' : 'Virtual',
-				isCard: removable,
+				busType: removable ? 'Unknown (Android removable volume)' : 'Virtual',
+				isCard: false,
 				isRemovable: removable,
 				isSystem: !removable,
 				isVirtual: !removable,
-				isReadOnly: available === 0,
+				isReadOnly,
 				// Android does not expose a reliable USB-vs-SD discriminator to
-				// ordinary apps. Removable volumes are marked as externally
-				// attached, without claiming their physical bus is known.
-				isUSB: removable,
+				// ordinary apps. Report removability separately from USB bus type.
+				isUSB: false,
 				mountpoints: [{path: mountPath}],
 			})
 		} catch {
