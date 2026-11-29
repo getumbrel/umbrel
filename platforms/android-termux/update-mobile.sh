@@ -1,0 +1,67 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -Eeuo pipefail
+
+BRANCH="android-termux"
+ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
+MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
+ENGINE_OUT="$MOBY_ROOT/dist/termux-engine"
+OLD_UMBREL=""
+OLD_MOBY=""
+UPDATED=0
+
+say(){ printf '\n[Umbrel Mobile Updater] %s\n' "$*"; }
+fail(){ printf '\n[ERRO] %s\n' "$*" >&2; exit 1; }
+rollback(){
+  local status=$?
+  if [[ $status -ne 0 && $UPDATED -eq 1 ]]; then
+    say "Falha detectada. Restaurando os commits anteriores..."
+    [[ -n "$OLD_UMBREL" ]] && git -C "$ROOT" reset --hard "$OLD_UMBREL" || true
+    [[ -n "$OLD_MOBY" ]] && git -C "$MOBY_ROOT" reset --hard "$OLD_MOBY" || true
+    say "Código restaurado. Seus dados em UMBREL_DATA_DIR não foram alterados."
+  fi
+  exit "$status"
+}
+trap rollback EXIT
+
+[[ "${PREFIX:-}" == *com.termux* ]] || fail "Execute no Termux nativo."
+for bin in git node npm go curl; do command -v "$bin" >/dev/null 2>&1 || fail "Ferramenta ausente: $bin. Execute o instalador primeiro."; done
+[[ -d "$ROOT/.git" && -d "$MOBY_ROOT/.git" ]] || fail "Umbrel ou motor não encontrado. Execute install-and-start.sh primeiro."
+for port in 3000 3001; do
+  if curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 || curl -fsS "http://127.0.0.1:$port/trpc/system.online" >/dev/null 2>&1; then
+    fail "Umbrel parece estar rodando na porta $port. Encerre o Umbrel com Ctrl+C antes de atualizar."
+  fi
+done
+for dir in "$ROOT" "$MOBY_ROOT"; do
+  [[ -z "$(git -C "$dir" status --porcelain)" ]] || fail "Há alterações locais em $dir. Faça backup/commit antes; o atualizador não vai sobrescrevê-las."
+  [[ "$(git -C "$dir" branch --show-current)" == "$BRANCH" ]] || fail "$dir não está na branch $BRANCH."
+done
+OLD_UMBREL="$(git -C "$ROOT" rev-parse HEAD)"
+OLD_MOBY="$(git -C "$MOBY_ROOT" rev-parse HEAD)"
+
+say "Buscando atualizações oficiais do Umbrel Mobile..."
+git -C "$ROOT" fetch origin "$BRANCH"
+git -C "$MOBY_ROOT" fetch origin "$BRANCH"
+git -C "$ROOT" merge-base --is-ancestor "$OLD_UMBREL" "origin/$BRANCH" || fail "Atualização do Umbrel não é fast-forward; nenhuma alteração aplicada."
+git -C "$MOBY_ROOT" merge-base --is-ancestor "$OLD_MOBY" "origin/$BRANCH" || fail "Atualização do motor não é fast-forward; nenhuma alteração aplicada."
+
+UPDATED=1
+git -C "$ROOT" merge --ff-only "origin/$BRANCH"
+git -C "$MOBY_ROOT" merge --ff-only "origin/$BRANCH"
+
+say "Validando/compilando o motor Android..."
+mkdir -p "$MOBY_ROOT/dist"
+(cd "$MOBY_ROOT" && go build -trimpath -o "$ENGINE_OUT" ./platforms/android-termux/cmd/termux-engine)
+
+say "Verificando dependências do Umbreld..."
+if ! (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import.meta.resolve('arg')" >/dev/null 2>&1); then
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='url.https://github.com/.insteadOf' GIT_CONFIG_VALUE_0='ssh://git@github.com/' \
+    npm install --prefix "$ROOT/packages/umbreld" --allow-git=root || fail "Dependências do Umbreld falharam."
+fi
+if [[ ! -d "$ROOT/packages/ui/node_modules" ]]; then
+  npm ci --prefix "$ROOT/packages/ui" || fail "Dependências da interface falharam."
+fi
+
+UPDATED=0
+say "Atualização instalada e motor compilado."
+say "Inicie novamente com: UMBREL_USE_REAL_BACKEND=1 bash \"$ROOT/platforms/android-termux/ui-dev.sh\""
+say "Dados e configurações em UMBREL_DATA_DIR foram preservados."
