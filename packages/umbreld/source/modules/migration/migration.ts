@@ -17,7 +17,7 @@ import {reboot} from '../system/system.ts'
 import {setSystemStatus} from '../system/routes.ts'
 import {sandboxed} from '../utilities/sandbox.ts'
 
-type MigrationDrive = { device: string; isUSB: boolean; isSystem: boolean; mountpoints: {path: string}[] }
+type MigrationDrive = { device: string; isUSB: boolean; isRemovable: boolean; isSystem: boolean; mountpoints: {path: string}[] }
 async function listMigrationDrives(): Promise<MigrationDrive[]> {
 	if (isAndroidTermux) return (await import('../../platforms/android-termux/compat/drivelist.ts')).list()
 	const {default: drivelist} = await import('drivelist')
@@ -74,7 +74,7 @@ export async function findExternalUmbrelInstall() {
 	try {
 		// Get all external drives
 		const drives = await listMigrationDrives()
-		const externalDrives = drives.filter((drive) => drive.isUSB && !drive.isSystem)
+		const externalDrives = drives.filter((drive) => (drive.isUSB || drive.isRemovable) && !drive.isSystem)
 
 		for (const drive of externalDrives) {
 			// If the drive is not mounted, mount it
@@ -117,7 +117,7 @@ export async function unmountExternalDrives() {
 	try {
 		// Get all external drives
 		const drives = await listMigrationDrives()
-		const externalDrives = drives.filter((drive) => drive.isUSB && !drive.isSystem)
+		const externalDrives = drives.filter((drive) => (drive.isUSB || drive.isRemovable) && !drive.isSystem)
 
 		for (const drive of externalDrives) {
 			for (const mountpoint of drive.mountpoints) {
