@@ -6,6 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import dgram from 'node:dgram'
+import http from 'node:http'
+import {randomBytes} from 'node:crypto'
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname, '..', '..'))
 const SCRIPT = path.join(ROOT, 'platforms/android-termux/ui-dev.sh')
@@ -17,6 +19,8 @@ const UI_PORT = Number(process.env.UMBREL_UI_PORT || 3000)
 let child
 let stopping = false
 let mdns
+let updateRunning = false
+const controlToken = randomBytes(32).toString('hex')
 
 function line(text='') { process.stdout.write(text + '\n') }
 function getLanAddresses() {
@@ -27,6 +31,7 @@ function getLanAddresses() {
   return [...new Set(out)]
 }
 async function startMdns() {
+  if (mdns) return
   const socket = dgram.createSocket({type:'udp4', reuseAddr:true})
   socket.on('error', e => line('[rede] mDNS indisponível: ' + e.message))
   socket.on('message', (msg, remote) => {
@@ -70,7 +75,7 @@ async function start() {
   const log=await open(LOG,'a')
   const header='\n===== Umbrel Mobile start '+new Date().toISOString()+' =====\n'
   await log.write(header)
-  child=spawn('bash',[SCRIPT],{cwd:ROOT,detached:true,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_USE_REAL_BACKEND:'1'}})
+  child=spawn('bash',[SCRIPT],{cwd:ROOT,detached:true,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_USE_REAL_BACKEND:'1',UMBREL_MOBILE_CONTROL_TOKEN:controlToken}})
   await log.close()
   child.on('exit',async(code,signal)=>{
     line(`[processo] Umbrel encerrou (código=${code}, sinal=${signal||'nenhum'}). Consulte: logs`)
@@ -84,14 +89,15 @@ async function start() {
   line('  Nome local: http://umbrel.local:'+UI_PORT+' (se o mDNS for aceito pela rede/Android)')
   await startMdns().catch(e=>line('[rede] Não foi possível iniciar mDNS: '+e.message))
 }
-async function stop() {
-  if (!child || child.exitCode!==null) { line('[ok] Umbrel não está em execução.'); return }
-  const pid=child.pid
-  line('[...] Encerrando serviços do Umbrel...')
-  try { process.kill(-pid,'SIGTERM') } catch { try{child.kill('SIGTERM')}catch{} }
-  await Promise.race([new Promise(resolve=>child?.once('exit',resolve)),new Promise(resolve=>setTimeout(resolve,5000))])
-  if(child && child.exitCode===null) { try{process.kill(-pid,'SIGKILL')}catch{} }
-  line('[ok] Solicitação de encerramento enviada.')
+async function stop(silent=false) {
+  const proc=child
+  if (!proc || proc.exitCode!==null) { if(!silent) line('[ok] Umbrel não está em execução.'); return }
+  const pid=proc.pid
+  if(!silent) line('[...] Encerrando serviços do Umbrel...')
+  try { process.kill(-pid,'SIGTERM') } catch { try{proc.kill('SIGTERM')}catch{} }
+  await Promise.race([new Promise(resolve=>proc.once('exit',resolve)),new Promise(resolve=>setTimeout(resolve,5000))])
+  if(proc.exitCode===null) { try{process.kill(-pid,'SIGKILL')}catch{} }
+  if(!silent) line('[ok] Solicitação de encerramento enviada.')
 }
 async function status() {
   if (!child || child.exitCode!==null) { line('[status] Parado ou não iniciado nesta sessão.'); return }
@@ -119,6 +125,47 @@ function help() {
   line('  sair / exit     Fechar este console (não desliga o Umbrel)')
   line('')
 }
+
+async function runMobileUpdate(umbrelSha,mobySha) {
+  if(updateRunning) return
+  updateRunning=true
+  line('[atualização] Atualização solicitada pela interface web.')
+  try {
+    await stop(true)
+    const log=await open(LOG,'a')
+    await log.write('\\n===== Atualização iniciada '+new Date().toISOString()+' =====\\n')
+    const updater=spawn('bash',[path.join(ROOT,'platforms/android-termux/update-mobile.sh')],{
+      cwd:ROOT,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_EXPECTED_UMBREL_SHA:umbrelSha,UMBREL_EXPECTED_MOBY_SHA:mobySha}
+    })
+    await log.close()
+    const code=await new Promise(resolve=>updater.once('exit',resolve))
+    if(code!==0) line('[atualização] Falhou (código '+code+'). O atualizador tentou rollback; iniciando a versão disponível.')
+    else line('[atualização] Código atualizado e motor recompilado.')
+  } catch(e) {
+    line('[atualização] Erro: '+(e?.stack||e))
+  } finally {
+    updateRunning=false
+    await start()
+  }
+}
+const controlServer=http.createServer((req,res)=>{
+  if(req.method!=='POST'||req.url!=='/update'){res.writeHead(404).end();return}
+  if(req.headers.authorization!=='Bearer '+controlToken){res.writeHead(401).end();return}
+  let body=''
+  req.on('data',chunk=>{body+=chunk;if(body.length>4096){res.writeHead(413).end();req.destroy()}})
+  req.on('end',()=>{
+    try{
+      const data=JSON.parse(body)
+      if(!/^[a-f0-9]{40}$/.test(data.umbrelSha)||!/^[a-f0-9]{40}$/.test(data.mobySha)) throw new Error('Invalid commit SHA')
+      if(updateRunning){res.writeHead(409,{'content-type':'application/json'}).end(JSON.stringify({error:'Update already running'}));return}
+      res.writeHead(202,{'content-type':'application/json'}).end(JSON.stringify({accepted:true}))
+      setTimeout(()=>void runMobileUpdate(data.umbrelSha,data.mobySha),700)
+    }catch(e){res.writeHead(400).end('Bad request')}
+  })
+})
+await new Promise((resolve,reject)=>{controlServer.once('error',reject);controlServer.listen(3020,'127.0.0.1',resolve)})
+line('[controle] Canal local de atualização ativo em 127.0.0.1:3020.')
+
 async function runCommand(input) {
   const [cmd,...args]=input.trim().split(/\s+/)
   switch((cmd||'').toLowerCase()){
