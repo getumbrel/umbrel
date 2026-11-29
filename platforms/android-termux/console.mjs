@@ -201,4 +201,6 @@ for await (const input of rl) {
   if(stopping) { rl.close(); break }
   rl.prompt()
 }
-if(!stopping) await stop(true)\nif(mdns) mdns.close()\ncontrolServer.close()
+if(!stopping) await stop(true)
+if(mdns) mdns.close()
+controlServer.close()
