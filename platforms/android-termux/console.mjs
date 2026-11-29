@@ -10,7 +10,7 @@ import http from 'node:http'
 import net from 'node:net'
 import {randomBytes} from 'node:crypto'
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname, '..', '..'))
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..')
 const SCRIPT = path.join(ROOT, 'platforms/android-termux/ui-dev.sh')
 const STATE = path.join(os.homedir(), '.local/state/umbrel-mobile')
 const LOG = path.join(STATE, 'umbrel.log')
