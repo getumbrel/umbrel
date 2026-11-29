@@ -57,9 +57,9 @@ async function getMobileReleaseInfo() {
       return await response.json() as {commit: {sha: string; commit?: {message?: string}}}
     })),
   ])
-  const umbrlSha = remoteBranches[0].commit.sha
+  const umbrelSha = remoteBranches[0].commit.sha
   const mobySha = remoteBranches[1].commit.sha
-  const manifestHash = createHash('sha256').update(`${umbrlSha}:${mobySha}`).digest('hex')
+  const manifestHash = createHash('sha256').update(`${umbrelSha}:${mobySha}`).digest('hex')
   const available = umbrlSha !== localHeads[0] || mobySha !== localHeads[1]
   const notes = [
     '## Atualização do Umbrel Mobile',
@@ -69,7 +69,7 @@ async function getMobileReleaseInfo() {
     '',
     'A atualização valida os commits, recompila o motor e tenta restaurar os commits anteriores se a validação falhar.',
   ].join('\\n')
-  return {available, name: `Umbrel Mobile ${umbrlSha.slice(0, 7)}`, releaseNotes: notes, manifestHash, umbrlSha, mobySha}
+  return {available, name: `Umbrel Mobile ${umbrlSha.slice(0, 7)}`, releaseNotes: notes, manifestHash, umbrelSha, mobySha}
 }
 
 async function requestMobileUpdate(umbrelSha: string, mobySha: string) {
@@ -87,12 +87,7 @@ async function requestMobileUpdate(umbrelSha: string, mobySha: string) {
 const procedures = {
 	status: privateProcedure.query(({ctx}) => isAndroidTermux ? mobileUpdateStatus : ctx.umbreld.update.getStatus()),
 	check: releaseProcedure.query(({ctx, input}) => {
-		if (isAndroidTermux) {
-			throw new TRPCError({
-				code: 'PRECONDITION_FAILED',
-				message: 'Atualizações do sistema UmbrelOS não são compatíveis com Android. Use o atualizador próprio do Umbrel Mobile.',
-			})
-		}
+		if (isAndroidTermux) return getMobileReleaseInfo()
 		return ctx.umbreld.update.checkUpdate(input)
 	}),
 	// Always verifies the release. Skipping verification is only possible as root through
@@ -105,7 +100,7 @@ const procedures = {
 			if (!release.available || release.manifestHash !== input.manifestHash) {
 				throw new TRPCError({code: 'CONFLICT', message: 'A versão mudou desde a verificação. Verifique novamente.'})
 			}
-			await requestMobileUpdate(release.umbrlSha, release.mobySha)
+			await requestMobileUpdate(release.umbrelSha, release.mobySha)
 			mobileUpdateStatus = {running: true, progress: 10, description: 'Preparando atualização do Umbrel Mobile...', error: null}
 			setSystemStatus('updating')
 			return true
