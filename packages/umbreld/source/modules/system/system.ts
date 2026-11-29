@@ -17014,6 +17014,7 @@ async function getInterfaceByMac(mac: string): Promise<NetworkInterface> {
 
 // Find the saved connection name for a device, even if it's not currently connected
 async function getConnectionByDevice(device: string): Promise<string | false> {
+	if (isAndroidTermux) return false
 	const bridge = await getBridgeOfDevice(device)
 	if (bridge) return getConnectionByDevice(bridge)
 
@@ -17143,6 +17144,14 @@ export async function setStaticIp(
 
 // Clear static IP and revert to DHCP
 export async function clearStaticIp(umbreld: Umbreld, {mac}: {mac: string}) {
+	if (isAndroidTermux) {
+		await umbreld.store.getWriteLock(async ({get, set}) => {
+			const settings = (await get('settings.staticIp')) ?? {}
+			delete settings[mac]
+			await set('settings.staticIp', settings)
+		})
+		return
+	}
 	const networkInterface = await getInterfaceByMac(mac)
 	const device = networkInterface.id
 	const connection = await getConnectionByDevice(device)
@@ -17186,6 +17195,8 @@ const syncDnsQueue = new PQueue({concurrency: 1})
 
 // Update DNS configuration to match user settings
 export async function syncDns() {
+	// DNS and Wi-Fi routing are managed by Android on Termux.
+	if (isAndroidTermux) return false
 	return await syncDnsQueue.add(async () => {
 		const {mtimeMs: mtimeBefore} = await fse.promises.stat('/etc/resolv.conf')
 		await $`systemctl restart umbrel-dns-sync`
