@@ -39,6 +39,24 @@ O instalador instala somente ferramentas de base pelo gerenciador oficial do Ter
 - Versão do Android, quando disponível.
 - Espaço livre no diretório pessoal.
 
+## Abrir a interface original do Umbrel
+
+A interface web original pode ser iniciada separadamente do backend para validar
+o build e a renderização no navegador do Android:
+
+```sh
+bash platforms/android-termux/ui-dev.sh
+```
+
+Na primeira execução o script instala as dependências da UI. Depois, abra
+`http://127.0.0.1:3000` no navegador do próprio aparelho. O Vite encaminha
+`/trpc` para `http://127.0.0.1:3001`; para outro endereço, defina
+`UMBREL_API_ORIGIN` antes de iniciar.
+
+**Estado esperado nesta etapa:** o frontend pode ser servido, mas sem um backend
+tRPC compatível a tela não terá dados, login ou ações funcionais. Isso valida
+somente a camada visual e não significa que o Umbrel completo esteja funcionando.
+
 ## Limitações conhecidas nesta fase
 
 - O umbrelOS completo ainda não inicia diretamente no Termux.
