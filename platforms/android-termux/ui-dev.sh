@@ -51,12 +51,15 @@ if [[ "${UMBREL_USE_REAL_BACKEND:-0}" == "1" ]]; then
     --data-directory "${UMBREL_DATA_DIR:-$HOME/umbrel-data}" --port "$API_PORT" --log-level verbose &
   API_PID=$!
   READY=0
-  for _ in {1..100}; do
+  # Umbreld pode levar mais de 20 segundos para inicializar o app store
+  # (incluindo a atualização do catálogo remoto) antes de abrir o servidor HTTP.
+  # Não confundir inicialização lenta com falha: aguardar até 120 segundos.
+  for _ in {1..600}; do
     if curl -fsS "http://127.0.0.1:${API_PORT}/trpc/system.online" >/dev/null 2>&1; then READY=1; break; fi
     kill -0 "$API_PID" 2>/dev/null || fail "O Umbreld original encerrou durante a inicialização. Veja o erro acima."
     sleep 0.2
   done
-  [[ "$READY" == "1" ]] || fail "O Umbreld original não respondeu em 127.0.0.1:${API_PORT}."
+  [[ "$READY" == "1" ]] || fail "O Umbreld original não respondeu em 127.0.0.1:${API_PORT} após 120 segundos."
   API_READY_URL="http://127.0.0.1:${API_PORT}/trpc/system.online"
   say "Backend original e tRPC respondendo."
 else
