@@ -34,6 +34,7 @@ jobs:
           bash -n platforms/android-termux/install.sh
           bash -n platforms/android-termux/doctor.sh
           bash -n platforms/android-termux/runtime/full-diagnostics.sh
+          bash -n platforms/android-termux/ui-dev.sh
 
       - name: Check runtime JavaScript
         run: |
