@@ -48,7 +48,10 @@ o build e a renderização no navegador do Android:
 bash platforms/android-termux/ui-dev.sh
 ```
 
-Na primeira execução o script instala as dependências da UI. Depois, abra
+Na primeira execução o script instala as dependências da UI. No modo Termux ele
+omite a transformação de miniaturas SVG que depende do módulo nativo `sharp/libvips`,
+incompatível com o ambiente Android/Bionic. Essa otimização visual específica fica
+indisponível na prévia; os builds normais em Linux continuam usando o plugin. Depois, abra
 `http://127.0.0.1:3000` no navegador do próprio aparelho. O Vite encaminha
 `/trpc` para `http://127.0.0.1:3001`; para outro endereço, defina
 `UMBREL_API_ORIGIN` antes de iniciar.
