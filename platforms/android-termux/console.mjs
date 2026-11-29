@@ -79,8 +79,19 @@ async function start() {
   const log=await open(LOG,'a')
   const header='\n===== Umbrel Mobile start '+new Date().toISOString()+' =====\n'
   await log.write(header)
-  child=spawn('bash',[SCRIPT],{cwd:ROOT,detached:true,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_USE_REAL_BACKEND:'1',UMBREL_MOBILE_CONTROL_TOKEN:controlToken}})
-  await log.close()
+  child=spawn('bash',[SCRIPT],{cwd:ROOT,detached:true,stdio:['ignore','pipe','pipe'],env:{...process.env,UMBREL_USE_REAL_BACKEND:'1',UMBREL_MOBILE_CONTROL_TOKEN:controlToken}})
+  const showOutput=(stream,isStderr=false)=>{
+    stream.on('data',chunk=>{
+      void log.write(chunk)
+      const lines=chunk.toString().split(/\r?\n/)
+      for(const textLine of lines){
+        if(textLine && (isStderr || /\b(error|failed|exception|fatal|erro)\b/i.test(textLine))) line((isStderr?'[stderr] ':'[erro] ')+textLine)
+      }
+    })
+  }
+  showOutput(child.stdout)
+  showOutput(child.stderr,true)
+  child.on('close',()=>void log.close())
   child.on('exit',async(code,signal)=>{
     line(`[processo] Umbrel encerrou (código=${code}, sinal=${signal||'nenhum'}). Consulte: logs`)
     child=undefined
@@ -118,10 +129,21 @@ async function logs(arg) {
     line(data.split('\n').slice(-count).join('\n'))
   } catch { line('[logs] Ainda não existe log. Inicie o Umbrel primeiro.') }
 }
+
+async function errors(arg) {
+  const count=Math.max(10,Math.min(300,Number(arg)||60))
+  try {
+    const data=await readFile(LOG,'utf8')
+    const matches=data.split('\n').filter(textLine=>/\b(error|failed|exception|fatal|erro)\b/i.test(textLine))
+    line(matches.slice(-count).join('\n') || '[erros] Nenhum erro encontrado nos logs.')
+  } catch { line('[erros] Ainda não existe log.') }
+}
+
 function help() {
   line('\nComandos disponíveis:')
   line('  status          Estado do Umbrel e das portas')
   line('  logs [n]        Últimas n linhas (padrão 60)')
+  line('  erros [n]       Últimas mensagens de erro')
   line('  start           Iniciar Umbrel')
   line('  restart         Reiniciar Umbrel')
   line('  stop / desligar Encerrar Umbrel')
@@ -186,6 +208,7 @@ async function runCommand(input) {
     case '': return
     case 'status': case 'estado': return status()
     case 'logs': case 'log': return logs(args[0])
+    case 'erros': case 'errors': return errors(args[0])
     case 'start': case 'iniciar': return start()
     case 'restart': case 'reiniciar': await stop(); return start()
     case 'stop': case 'desligar': return stop()
