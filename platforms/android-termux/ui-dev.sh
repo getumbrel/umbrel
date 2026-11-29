@@ -33,7 +33,13 @@ if [[ "${UMBREL_USE_REAL_BACKEND:-0}" == "1" ]]; then
   # node_modules for a complete umbreld installation.
   if ! (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import.meta.resolve('arg')" >/dev/null 2>&1); then
     say "Dependências do Umbreld ausentes/incompletas. Instalando packages/umbreld/package.json..."
-    npm install --prefix "$ROOT/packages/umbreld" || fail "A instalação das dependências do Umbreld falhou. Confira o erro do npm acima; dependências nativas podem exigir adaptação específica ao Android."
+    # npm 12 blocks Git dependencies by default. Umbreld pins upstream forks
+    # by commit, so allow only Git dependencies declared in its package.json.
+    # Rewrite public GitHub SSH remotes to HTTPS; no SSH key is required.
+    GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0='url.https://github.com/.insteadOf' \
+    GIT_CONFIG_VALUE_0='ssh://git@github.com/' \
+      npm install --prefix "$ROOT/packages/umbreld" --allow-git=root || fail "A instalação das dependências do Umbreld falhou. Veja o próximo erro: ele poderá indicar uma dependência nativa ainda sem suporte no Android."
   fi
 
   (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import.meta.resolve('arg')" >/dev/null 2>&1) || fail "O pacote 'arg' continua indisponível após a instalação. Verifique packages/umbreld/node_modules."
