@@ -21,14 +21,35 @@ say "Preparando configuração TypeScript usada pelo código compartilhado..."
 npm install --no-save --package-lock=false --ignore-scripts @tsconfig/node22@^22.0.0
 
 API_PORT="${UMBREL_API_PORT:-3001}"
-if [[ -f "$ROOT/platforms/android-termux/backend/bootstrap.mjs" ]]; then
-  if curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1; then
-    fail "A porta ${API_PORT} já está ocupada. Feche o outro processo antes de continuar."
-  fi
+if curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1 || curl -fsS "http://127.0.0.1:${API_PORT}/trpc/system.online" >/dev/null 2>&1; then
+  fail "A porta ${API_PORT} já está ocupada. Feche o outro processo antes de continuar."
+fi
+
+if [[ "${UMBREL_USE_REAL_BACKEND:-0}" == "1" ]]; then
+  [[ -f "$ROOT/packages/umbreld/source/cli.ts" ]] || fail "Código original do Umbreld não encontrado."
+  [[ -d "$ROOT/packages/umbreld/node_modules" || -d "$ROOT/node_modules" ]] || fail "Dependências do packages/umbreld ausentes. Instale as dependências do backend primeiro."
+  say "Iniciando o backend ORIGINAL do Umbreld em modo Android..."
+  UMBREL_ANDROID_TERMUX=1 npm run start --prefix "$ROOT/packages/umbreld" -- \
+    --data-directory "${UMBREL_DATA_DIR:-$HOME/umbrel-data}" --port "$API_PORT" --log-level verbose &
+  API_PID=$!
+  READY=0
+  for _ in {1..100}; do
+    if curl -fsS "http://127.0.0.1:${API_PORT}/trpc/system.online" >/dev/null 2>&1; then READY=1; break; fi
+    kill -0 "$API_PID" 2>/dev/null || fail "O Umbreld original encerrou durante a inicialização. Veja o erro acima."
+    sleep 0.2
+  done
+  [[ "$READY" == "1" ]] || fail "O Umbreld original não respondeu em 127.0.0.1:${API_PORT}."
+  say "Backend original e tRPC respondendo."
+else
+  [[ -f "$ROOT/platforms/android-termux/backend/bootstrap.mjs" ]] || fail "Backend bootstrap não encontrado."
   UMBREL_API_PORT="$API_PORT" node "$ROOT/platforms/android-termux/backend/bootstrap.mjs" &
   API_PID=$!
-else
-  fail "Backend bootstrap não encontrado."
+  for _ in {1..30}; do
+    if curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1; then break; fi
+    sleep 0.2
+  done
+  curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null || fail "Backend bootstrap não iniciou."
+  say "API bootstrap limitada ativa."
 fi
 
 cleanup() {
@@ -45,7 +66,7 @@ for _ in {1..30}; do
 done
 curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null || fail "Backend bootstrap não iniciou."
 
-say "API bootstrap ativa em 127.0.0.1:${API_PORT}."
+say "API ativa em 127.0.0.1:${API_PORT}."
 say "Iniciando a interface original. Abra http://127.0.0.1:3000"
-say "ATENÇÃO: esta etapa remove os ECONNREFUSED dos quatro pedidos iniciais, mas NÃO implementa login, instalação de apps nem controles reais do sistema."
+if [[ "${UMBREL_USE_REAL_BACKEND:-0}" != "1" ]]; then say "ATENÇÃO: bootstrap limitado; não implementa login, instalação de apps nem controles reais."; fi
 UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run dev --prefix packages/ui -- --host 0.0.0.0
