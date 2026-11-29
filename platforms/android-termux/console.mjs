@@ -58,7 +58,9 @@ async function startMdns() {
         const answer=Buffer.concat([answerName,Buffer.from([0,1,0x80,1,0,0,0,120,0,4]),addr])
         const header=Buffer.alloc(12)
         header.writeUInt16BE(0,0); header.writeUInt16BE(0x8400,2); header.writeUInt16BE(0,4); header.writeUInt16BE(1,6)
-        const packet=Buffer.concat([header,answer])\n        if(remote.port===5353) socket.send(packet,5353,'224.0.0.251')\n        else socket.send(packet,remote.port,remote.address)
+        const packet=Buffer.concat([header,answer])
+        if(remote.port===5353) socket.send(packet,5353,'224.0.0.251')
+        else socket.send(packet,remote.port,remote.address)
       }
     } catch {}
   })
