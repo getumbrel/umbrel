@@ -101,3 +101,25 @@ containers. A integração e os limites técnicos estão documentados em
 ## Segurança
 
 Não coloque tokens do GitHub, senhas ou chaves privadas nos scripts. Se futuramente forem necessários tokens para CI, use GitHub Actions Secrets com permissões mínimas.
+
+
+## Backend original Umbreld em modo Android (experimental)
+
+O modo abaixo inicia o **código original do Umbreld**, incluindo o servidor Express,
+as rotas tRPC originais, autenticação e armazenamento de estado. Não é o
+bootstrap HTTP simplificado. Para evitar operações no sistema Android, o perfil
+inicial ignora migrações do UmbrelOS, D-Bus/systemd, LAN ingress/nftables,
+Docker/apps, operações de energia e módulos de hardware.
+
+Instale as dependências conforme o fluxo normal do monorepo e execute:
+
+```sh
+UMBREL_ANDROID_TERMUX=1 UMBREL_DATA_DIR="$HOME/umbrel-data" \
+  npm --prefix packages/umbreld run start -- \
+  --data-directory "$HOME/umbrel-data" --port 3001 --log-level verbose
+```
+
+O servidor original escuta em `127.0.0.1`. Este primeiro perfil é intencionalmente
+limitado: rotas que dependam de módulos não iniciados ou Docker ainda podem falhar.
+Não instale apps nem use operações de sistema até que cada capacidade tenha um
+adaptador Android testado. O modo não fornece isolamento de containers.
