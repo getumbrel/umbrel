@@ -257,11 +257,29 @@ export default class Umbreld {
 			if (!(await this.store.get('settings.releaseChannel'))) {
 				await this.store.set('settings.releaseChannel', this.version.includes('-beta') ? 'beta' : 'stable')
 			}
+
+			// Seed the same harmless first-boot defaults that the normal Apps and
+			// AppStore startup paths create. The Android profile intentionally does
+			// not start the Docker app environment or expose host app controls.
+			if ((await this.store.get('apps')) === undefined) await this.store.set('apps', [])
+			if ((await this.store.get('appRepositories')) === undefined)
+				await this.store.set('appRepositories', [UMBREL_APP_STORE_REPO])
+			if ((await this.store.get('torEnabled')) === undefined) await this.store.set('torEnabled', false)
+			if ((await this.store.get('recentlyOpenedApps')) === undefined)
+				await this.store.set('recentlyOpenedApps', [])
+
 			await this.auth.start()
 			await this.user.start()
+
+			// Cloud's protection gate is required by read-only dashboard queries.
+			// Start its manager in background mode; this does not start Files,
+			// external mounts, Samba, or Docker.
+			await this.files.cloud.start({background: true}).catch((error) => {
+				this.logger.error('Failed to initialise Cloud compatibility state', error)
+			})
 			await this.server.start()
 			this.logger.log('Original Umbreld tRPC server started in Android compatibility mode')
-			this.logger.log('Apps, Docker, host hardware controls, LAN ingress and OS migrations are not started')
+			this.logger.log('Docker apps, host hardware controls, LAN ingress and OS migrations are not started')
 			return
 		}
 
