@@ -77,12 +77,20 @@ command -v node >/dev/null 2>&1 || fail "Node.js não foi instalado."
 node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' || fail "Node.js >=22.13.0 é necessário."
 cd "$ROOT"
 
-say "Iniciando backend original do Umbrel e interface web mobile..."
-say "No navegador deste aparelho: http://127.0.0.1:3000"
-say "Para outro aparelho na mesma rede, use o IP local mostrado pelo Vite."
-say "Para encerrar, pressione Ctrl+C."
+say "Instalando o comando global umbrel..."
+mkdir -p "$PREFIX/bin"
+cat > "$PREFIX/bin/umbrel" <<EOF
+#!/data/data/com.termux/files/usr/bin/bash
+ROOT="$ROOT"
+exec node "\$ROOT/platforms/android-termux/console.mjs" "\$@"
+EOF
+chmod 700 "$PREFIX/bin/umbrel"
 
-# O backend original permanece em modo de compatibilidade Android.
-# Não apontamos DOCKER_HOST para o TME: sua API ainda não implementa OCI
-# rootfs/Compose/volumes/rede e não é substituto seguro do Docker Engine.
-UMBREL_USE_REAL_BACKEND=1 bash "$ROOT/platforms/android-termux/ui-dev.sh"
+# O console inicia o backend/UI em segundo plano, mantém um prompt interativo
+# para status/logs/stop/restart e anuncia o endereço LAN. O motor fica ativo
+# após sair do instalador.
+say "Comando instalado: umbrel"
+say "Iniciando Umbrel Mobile no console interativo..."
+# Não mate o motor quando o instalador ceder o terminal ao console.
+trap - EXIT INT TERM
+exec "$PREFIX/bin/umbrel"
