@@ -321,7 +321,7 @@ export default class InternalStorage {
 	async getDevices(): Promise<StorageDevice[]> {
 		// Android app sandboxes do not expose manageable block devices to Termux.
 		// Do not run lsblk or system-disk discovery, and never present app storage as a RAID disk.
-		if (isAndroidTermux()) {
+		if (isAndroidTermux) {
 			this.logger.log('Android/Termux: no host-managed internal block devices are available')
 			return []
 		}
