@@ -60,16 +60,16 @@ async function getMobileReleaseInfo() {
   const umbrelSha = remoteBranches[0].commit.sha
   const mobySha = remoteBranches[1].commit.sha
   const manifestHash = createHash('sha256').update(`${umbrelSha}:${mobySha}`).digest('hex')
-  const available = umbrlSha !== localHeads[0] || mobySha !== localHeads[1]
+  const available = umbrelSha !== localHeads[0] || mobySha !== localHeads[1]
   const notes = [
     '## Atualização do Umbrel Mobile',
     '',
-    `Umbrel: ${remoteBranches[0].commit.commit?.message?.split('\\n')[0] || umbrlSha.slice(0, 7)}`,
-    `Motor Android: ${remoteBranches[1].commit.commit?.message?.split('\\n')[0] || mobySha.slice(0, 7)}`,
+    `Umbrel: ${remoteBranches[0].commit.commit?.message?.split('\n')[0] || umbrelSha.slice(0, 7)}`,
+    `Motor Android: ${remoteBranches[1].commit.commit?.message?.split('\n')[0] || mobySha.slice(0, 7)}`,
     '',
     'A atualização valida os commits, recompila o motor e tenta restaurar os commits anteriores se a validação falhar.',
-  ].join('\\n')
-  return {available, name: `Umbrel Mobile ${umbrlSha.slice(0, 7)}`, releaseNotes: notes, manifestHash, umbrelSha, mobySha}
+  ].join('\n')
+  return {available, name: `Umbrel Mobile ${umbrelSha.slice(0, 7)}`, releaseNotes: notes, manifestHash, umbrelSha, mobySha}
 }
 
 async function requestMobileUpdate(umbrelSha: string, mobySha: string) {
