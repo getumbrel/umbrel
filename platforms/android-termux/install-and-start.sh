@@ -1,0 +1,88 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -Eeuo pipefail
+
+OWNER="brawlstarsarthurgg415-byte"
+UMBREL_REPO="https://github.com/${OWNER}/umbrel-on-android.git"
+MOBY_REPO="https://github.com/${OWNER}/moby-for-umbrel-on-android.git"
+BRANCH="android-termux"
+ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
+MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
+ENGINE_ROOT="${HOME}/.local/share/termux-engine"
+ENGINE_ADDR="127.0.0.1:2375"
+ENGINE_PID=""
+say(){ printf '\n[Umbrel Mobile] %s\n' "$*"; }
+fail(){ printf '\n[ERRO] %s\n' "$*" >&2; exit 1; }
+cleanup(){
+  if [[ -n "${ENGINE_PID:-}" ]]; then
+    kill "$ENGINE_PID" 2>/dev/null || true
+    wait "$ENGINE_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT INT TERM
+
+case "${PREFIX:-}" in
+  *com.termux*) ;;
+  *) fail "Execute no Termux nativo do Android, não no Ubuntu/PRoot." ;;
+esac
+[[ "$(uname -m)" == "aarch64" ]] || fail "Esta versão requer Android ARM64 (aarch64)."
+command -v pkg >/dev/null 2>&1 || fail "Gerenciador pkg do Termux não encontrado."
+
+say "Instalando ferramentas-base (Node, Git, Go e utilitários)..."
+pkg update -y
+pkg install -y nodejs-lts git curl jq golang
+
+if [[ ! -d "$ROOT/.git" ]]; then
+  say "Baixando Umbrel Android..."
+  git clone --branch "$BRANCH" --single-branch "$UMBREL_REPO" "$ROOT"
+else
+  say "Atualizando Umbrel Android..."
+  git -C "$ROOT" fetch origin "$BRANCH"
+  git -C "$ROOT" checkout "$BRANCH"
+  git -C "$ROOT" pull --ff-only origin "$BRANCH"
+fi
+
+if [[ ! -d "$MOBY_ROOT/.git" ]]; then
+  say "Baixando o motor Moby/Termux..."
+  git clone --branch "$BRANCH" --single-branch "$MOBY_REPO" "$MOBY_ROOT"
+else
+  say "Atualizando o motor Moby/Termux..."
+  git -C "$MOBY_ROOT" fetch origin "$BRANCH"
+  git -C "$MOBY_ROOT" checkout "$BRANCH"
+  git -C "$MOBY_ROOT" pull --ff-only origin "$BRANCH"
+fi
+
+say "Compilando o serviço Termux Engine..."
+mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
+(
+  cd "$MOBY_ROOT"
+  GOTOOLCHAIN=auto go build -trimpath -o "$MOBY_ROOT/dist/termux-engine" ./platforms/android-termux/cmd/termux-engine
+)
+
+if curl -fsS "http://$ENGINE_ADDR/_ping" >/dev/null 2>&1; then
+  say "O Termux Engine já está ativo em $ENGINE_ADDR."
+else
+  "$MOBY_ROOT/dist/termux-engine" --root "$ENGINE_ROOT" --listen "$ENGINE_ADDR" &
+  ENGINE_PID=$!
+  READY=0
+  for _ in {1..50}; do
+    if curl -fsS "http://$ENGINE_ADDR/_ping" >/dev/null 2>&1; then READY=1; break; fi
+    kill -0 "$ENGINE_PID" 2>/dev/null || fail "O motor Termux encerrou durante a inicialização."
+    sleep 0.2
+  done
+  [[ "$READY" == "1" ]] || fail "O motor não respondeu em $ENGINE_ADDR."
+fi
+
+say "Motor Android ativo. Verificando dependências do Umbrel..."
+command -v node >/dev/null 2>&1 || fail "Node.js não foi instalado."
+node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' || fail "Node.js >=22.13.0 é necessário."
+cd "$ROOT"
+
+say "Iniciando backend original do Umbrel e interface web mobile..."
+say "No navegador deste aparelho: http://127.0.0.1:3000"
+say "Para outro aparelho na mesma rede, use o IP local mostrado pelo Vite."
+say "Para encerrar, pressione Ctrl+C."
+
+# O backend original permanece em modo de compatibilidade Android.
+# Não apontamos DOCKER_HOST para o TME: sua API ainda não implementa OCI
+# rootfs/Compose/volumes/rede e não é substituto seguro do Docker Engine.
+UMBREL_USE_REAL_BACKEND=1 bash "$ROOT/platforms/android-termux/ui-dev.sh"
