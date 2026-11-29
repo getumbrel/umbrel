@@ -61,7 +61,7 @@ git -C "$MOBY_ROOT" merge --ff-only "origin/$BRANCH"
 
 say "Validando/compilando o motor Android..."
 mkdir -p "$MOBY_ROOT/dist"
-(cd "$MOBY_ROOT/platforms/android-termux" && GOTOOLCHAIN=local go build -trimpath -o "$ENGINE_OUT" ./cmd/termux-engine)
+(cd "$MOBY_ROOT/platforms/android-termux" && GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$ENGINE_OUT" ./cmd/termux-engine)
 
 say "Atualizando dependências do backend..."
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='url.https://github.com/.insteadOf' GIT_CONFIG_VALUE_0='ssh://git@github.com/' \
