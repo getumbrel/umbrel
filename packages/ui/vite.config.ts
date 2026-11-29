@@ -14,7 +14,7 @@ const imageToolsPlugin =
 	process.env.UMBREL_TERMUX_UI === '1'
 		? undefined
 		: (await import('vite-imagetools')).imagetools({
-				include: /src\\/features\\/files\\/assets\\/file-items-thumbnails\\/[^?]+\\.svg(\\?.*)?$/,
+				include: /src\/features\/files\/assets\/file-items-thumbnails\/[^?]+\.svg(\?.*)?$/,
 			})
 
 
