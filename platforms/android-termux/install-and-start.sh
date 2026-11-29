@@ -51,16 +51,20 @@ else
   git -C "$MOBY_ROOT" pull --ff-only origin "$BRANCH"
 fi
 
-say "Compilando o serviço Termux Engine..."
+say "Compilando o serviço Termux Engine (opcional nesta etapa)..."
 mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
-(
+if (
   cd "$MOBY_ROOT/platforms/android-termux"
   GOTOOLCHAIN=local go build -trimpath -o "$MOBY_ROOT/dist/termux-engine" ./cmd/termux-engine
-)
-
-if curl -fsS "http://$ENGINE_ADDR/_ping" >/dev/null 2>&1; then
-  say "O Termux Engine já está ativo em $ENGINE_ADDR."
+); then
+  say "Termux Engine compilado."
 else
+  say "AVISO: não foi possível compilar o motor agora. A interface Umbrel Mobile ainda pode ser iniciada; o motor experimental ficará indisponível."
+fi
+
+if [[ -x "$MOBY_ROOT/dist/termux-engine" ]] && curl -fsS "http://$ENGINE_ADDR/_ping" >/dev/null 2>&1; then
+  say "O Termux Engine já está ativo em $ENGINE_ADDR."
+elif [[ -x "$MOBY_ROOT/dist/termux-engine" ]]; then
   "$MOBY_ROOT/dist/termux-engine" --root "$ENGINE_ROOT" --listen "$ENGINE_ADDR" &
   ENGINE_PID=$!
   READY=0
@@ -69,10 +73,12 @@ else
     kill -0 "$ENGINE_PID" 2>/dev/null || fail "O motor Termux encerrou durante a inicialização."
     sleep 0.2
   done
-  [[ "$READY" == "1" ]] || fail "O motor não respondeu em $ENGINE_ADDR."
+  [[ "$READY" == "1" ]] || say "AVISO: o motor não respondeu em $ENGINE_ADDR; a interface seguirá sem ele."
+else
+  say "Motor experimental ignorado; seguindo com a instalação da interface."
 fi
 
-say "Motor Android ativo. Verificando dependências do Umbrel..."
+say "Verificando dependências do Umbrel..."
 command -v node >/dev/null 2>&1 || fail "Node.js não foi instalado."
 node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' || fail "Node.js >=22.13.0 é necessário."
 cd "$ROOT"
