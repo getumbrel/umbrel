@@ -2,7 +2,6 @@ import path from 'node:path'
 
 import {type Compose} from 'compose-spec-schema'
 import checkDiskSpace from 'check-disk-space'
-import drivelist from 'drivelist'
 import fse from 'fs-extra'
 import {execa} from 'execa'
 import {globby} from 'globby'
@@ -10,12 +9,20 @@ import yaml from 'js-yaml'
 import semver from 'semver'
 
 import type Umbreld from '../../index.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 
 import isUmbrelHome from '../is-umbrel-home.ts'
 import type {ProgressStatus} from '../apps/schema.ts'
 import {reboot} from '../system/system.ts'
 import {setSystemStatus} from '../system/routes.ts'
 import {sandboxed} from '../utilities/sandbox.ts'
+
+type MigrationDrive = { device: string; isUSB: boolean; isSystem: boolean; mountpoints: {path: string}[] }
+async function listMigrationDrives(): Promise<MigrationDrive[]> {
+	if (isAndroidTermux) return (await import('../../platforms/android-termux/compat/drivelist.ts')).list()
+	const {default: drivelist} = await import('drivelist')
+	return drivelist.list()
+}
 
 let migrationStatus: ProgressStatus = {
 	running: false,
@@ -66,7 +73,7 @@ async function getDirectorySize(directoryPath: string) {
 export async function findExternalUmbrelInstall() {
 	try {
 		// Get all external drives
-		const drives = await drivelist.list()
+		const drives = await listMigrationDrives()
 		const externalDrives = drives.filter((drive) => drive.isUSB && !drive.isSystem)
 
 		for (const drive of externalDrives) {
@@ -78,7 +85,7 @@ export async function findExternalUmbrelInstall() {
 				try {
 					await fse.ensureDir(mountPoint)
 					await execa('mount', ['--read-only', device, mountPoint])
-					drive.mountpoints.push({path: mountPoint} as drivelist.Mountpoint)
+					drive.mountpoints.push({path: mountPoint})
 				} catch (error) {
 					// If there's an error don't bail, keep trying the rest of the drives
 					console.error(`Error mounting drive: ${error}`)
@@ -106,9 +113,10 @@ export async function findExternalUmbrelInstall() {
 
 // Best effort cleanup operation to unmount all external USB devices
 export async function unmountExternalDrives() {
+	if (isAndroidTermux) return
 	try {
 		// Get all external drives
-		const drives = await drivelist.list()
+		const drives = await listMigrationDrives()
 		const externalDrives = drives.filter((drive) => drive.isUSB && !drive.isSystem)
 
 		for (const drive of externalDrives) {
