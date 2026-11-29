@@ -54,8 +54,8 @@ fi
 say "Compilando o serviço Termux Engine..."
 mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
 (
-  cd "$MOBY_ROOT"
-  GOTOOLCHAIN=auto go build -trimpath -o "$MOBY_ROOT/dist/termux-engine" ./platforms/android-termux/cmd/termux-engine
+  cd "$MOBY_ROOT/platforms/android-termux"
+  GOTOOLCHAIN=local go build -trimpath -o "$MOBY_ROOT/dist/termux-engine" ./cmd/termux-engine
 )
 
 if curl -fsS "http://$ENGINE_ADDR/_ping" >/dev/null 2>&1; then
