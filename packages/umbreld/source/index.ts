@@ -268,6 +268,12 @@ export default class Umbreld {
 			if ((await this.store.get('recentlyOpenedApps')) === undefined)
 				await this.store.set('recentlyOpenedApps', [])
 
+			// Files.start() also launches Linux-only services (Samba, mount
+			// watchers and external storage). Create only its harmless directory
+			// roots here so the original Files API can browse its own folders.
+			await Promise.all([...this.files.baseDirectories.values()].map((path) => fse.ensureDir(path)))
+			await fse.ensureDir(`${this.dataDirectory}/trash-meta`)
+
 			await this.auth.start()
 			await this.user.start()
 
