@@ -60,6 +60,20 @@ indisponível na prévia; os builds normais em Linux continuam usando o plugin. 
 tRPC compatível a tela não terá dados, login ou ações funcionais. Isso valida
 somente a camada visual e não significa que o Umbrel completo esteja funcionando.
 
+## Prévia da UI com API bootstrap (experimental)
+
+O comando `ui-dev.sh` inicia também `backend/bootstrap.mjs` na porta 3001.
+Essa API responde somente aos quatro pedidos públicos de inicialização
+(`user.isLoggedIn`, `user.language`, `user.wallpaper` e `system.status`)
+para a interface não receber `ECONNREFUSED` durante o primeiro carregamento.
+Ela retorna estado de sessão não autenticado e dados cosméticos padrão.
+
+**Isso não é o backend real do Umbrel.** Login, cadastro, armazenamento de
+contas, apps, arquivos, WebSockets, métricas completas e ações de sistema não
+estão implementados. Procedimentos desconhecidos retornam HTTP 501 em vez de
+simular sucesso. O endpoint `/health` informa explicitamente esse modo limitado.
+O serviço escuta somente em `127.0.0.1`; não o exponha à rede.
+
 ## Limitações conhecidas nesta fase
 
 - O umbrelOS completo ainda não inicia diretamente no Termux.
