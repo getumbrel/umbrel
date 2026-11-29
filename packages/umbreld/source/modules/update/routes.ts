@@ -4,6 +4,7 @@ import {TRPCError} from '@trpc/server'
 import {z} from 'zod'
 
 import {reboot} from '../system/system.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import {setSystemStatus} from '../system/routes.ts'
 import {privateProcedure, router} from '../server/trpc/trpc.ts'
 
@@ -30,10 +31,24 @@ const releaseProcedure = privateProcedure.input(releaseInput).use(({ctx, input, 
 
 const procedures = {
 	status: privateProcedure.query(({ctx}) => ctx.umbreld.update.getStatus()),
-	check: releaseProcedure.query(({ctx, input}) => ctx.umbreld.update.checkUpdate(input)),
+	check: releaseProcedure.query(({ctx, input}) => {
+		if (isAndroidTermux) {
+			throw new TRPCError({
+				code: 'PRECONDITION_FAILED',
+				message: 'Atualizações do sistema UmbrelOS não são compatíveis com Android. Use o atualizador próprio do Umbrel Mobile.',
+			})
+		}
+		return ctx.umbreld.update.checkUpdate(input)
+	}),
 	// Always verifies the release. Skipping verification is only possible as root through
 	// `umbreld update --skip-signature-check`, which never goes through the API.
 	install: releaseProcedure.mutation(async ({ctx, input}) => {
+		if (isAndroidTermux) {
+			throw new TRPCError({
+				code: 'PRECONDITION_FAILED',
+				message: 'Instalação de releases UmbrelOS bloqueada no Android. As atualizações do Umbrel Mobile serão instaladas pelo atualizador próprio, com backup e rollback.',
+			})
+		}
 		if (ctx.umbreld.update.getStatus().running) {
 			throw new TRPCError({code: 'CONFLICT', message: 'An update is already running'})
 		}
@@ -55,7 +70,15 @@ const procedures = {
 	getReleaseChannel: privateProcedure.query(({ctx}) => ctx.umbreld.update.getReleaseChannel()),
 	setReleaseChannel: privateProcedure
 		.input(z.object({channel: z.enum(['stable', 'beta'])}))
-		.mutation(({ctx, input}) => ctx.umbreld.update.setReleaseChannel(input.channel)),
+		.mutation(({ctx, input}) => {
+			if (isAndroidTermux) {
+				throw new TRPCError({
+					code: 'PRECONDITION_FAILED',
+					message: 'O canal de atualização do UmbrelOS não se aplica ao Umbrel Mobile.',
+				})
+			}
+			return ctx.umbreld.update.setReleaseChannel(input.channel)
+		}),
 }
 
 export default router(procedures)
