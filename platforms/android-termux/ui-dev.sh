@@ -48,6 +48,7 @@ if [[ "${UMBREL_USE_REAL_BACKEND:-0}" == "1" ]]; then
     sleep 0.2
   done
   [[ "$READY" == "1" ]] || fail "O Umbreld original não respondeu em 127.0.0.1:${API_PORT}."
+  API_READY_URL="http://127.0.0.1:${API_PORT}/trpc/system.online"
   say "Backend original e tRPC respondendo."
 else
   [[ -f "$ROOT/platforms/android-termux/backend/bootstrap.mjs" ]] || fail "Backend bootstrap não encontrado."
@@ -58,6 +59,7 @@ else
     sleep 0.2
   done
   curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null || fail "Backend bootstrap não iniciou."
+  API_READY_URL="http://127.0.0.1:${API_PORT}/health"
   say "API bootstrap limitada ativa."
 fi
 
@@ -70,10 +72,10 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 for _ in {1..30}; do
-  if curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1; then break; fi
+  if curl -fsS "$API_READY_URL" >/dev/null 2>&1; then break; fi
   sleep 0.2
 done
-curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null || fail "Backend bootstrap não iniciou."
+curl -fsS "$API_READY_URL" >/dev/null || fail "A API não respondeu no endpoint de prontidão esperado: $API_READY_URL"
 
 say "API ativa em 127.0.0.1:${API_PORT}."
 say "Iniciando a interface original. Abra http://127.0.0.1:3000"
