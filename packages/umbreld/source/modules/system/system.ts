@@ -2,6 +2,8 @@ import os from 'node:os'
 import {isIPv4} from 'node:net'
 import {randomBytes} from 'node:crypto'
 import {setTimeout} from 'node:timers/promises'
+import {statfs} from 'node:fs/promises'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 
 import systemInformation from 'systeminformation'
 import {$, type ExecaError} from 'execa'
@@ -46,6 +48,13 @@ type DiskUsage = {
 
 export async function getDiskUsageByPath(path: string): Promise<{size: number; totalUsed: number; available: number}> {
 	if (typeof path !== 'string' || path === '') throw new Error('path must be a non-empty string')
+
+	if (isAndroidTermux) {
+		const filesystem = await statfs(path, {bigint: true})
+		const size = Number(filesystem.blocks * filesystem.bsize)
+		const available = Number(filesystem.bavail * filesystem.bsize)
+		return {size, totalUsed: Math.max(0, size - available), available}
+	}
 
 	// Piggy back on df and get the result in bytes. df pads its columns so
 	// adjacent values with different widths are separated by multiple spaces
@@ -489,6 +498,15 @@ export async function getCpuUsage(umbreld: Umbreld): Promise<{
 	apps: CpuUsage[]
 	machines: Array<{id: string; name: string; osId: string; used: number}>
 }> {
+	if (isAndroidTermux) {
+		// Android's Toybox `top` has a different interface from procps. Use the
+		// systeminformation procfs sampler for device-wide load; app attribution
+		// is unavailable because this mode has no Docker containers/cgroups.
+		const load = await systemInformation.currentLoad()
+		const totalUsed = Math.max(0, Math.min(100, load.currentLoad))
+		return {threads: os.cpus().length, totalUsed, system: totalUsed, apps: [], machines: []}
+	}
+
 	// Get snapshots close together so the residual system bucket stays useful.
 	// App processes come from their containers' cgroups rather than `docker top`,
 	// which would start a process per container on every poll.
