@@ -26,6 +26,7 @@ import Auth from './modules/auth/auth.ts'
 import Mcp, {type McpStoreSettings} from './modules/mcp/mcp.ts'
 import Photos, {type PhotoBackupSource, type PhotoBackupSourceRemoval} from './modules/photos/photos.ts'
 import Search from './modules/search/search.ts'
+import {isAndroidTermux, logAndroidTermuxCapabilities} from './platforms/android-termux.ts'
 
 import type {CloudStore} from './modules/files/cloud-types.ts'
 
@@ -245,6 +246,24 @@ export default class Umbreld {
 		this.logger.log(`port:          ${this.port}`)
 		this.logger.log(`logLevel:      ${this.logLevel}`)
 		this.logger.log()
+
+		// Android/Termux runs the original Umbreld HTTP + tRPC server with a
+		// deliberately limited startup profile. Never run UmbrelOS boot hooks,
+		// migrations that can reboot the host, LAN ingress/nftables, or host
+		// service managers against the Android host.
+		if (isAndroidTermux) {
+			logAndroidTermuxCapabilities(this.logger)
+			await fse.ensureDir(this.dataDirectory)
+			if (!(await this.store.get('settings.releaseChannel'))) {
+				await this.store.set('settings.releaseChannel', this.version.includes('-beta') ? 'beta' : 'stable')
+			}
+			await this.auth.start()
+			await this.user.start()
+			await this.server.start()
+			this.logger.log('Original Umbreld tRPC server started in Android compatibility mode')
+			this.logger.log('Apps, Docker, host hardware controls, LAN ingress and OS migrations are not started')
+			return
+		}
 
 		// If we've successfully booted then commit to the current OS partition
 		await commitOsPartition(this)
