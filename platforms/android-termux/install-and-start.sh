@@ -99,4 +99,8 @@ say "Comando instalado: umbrel"
 say "Iniciando Umbrel Mobile no console interativo..."
 # Não mate o motor quando o instalador ceder o terminal ao console.
 trap - EXIT INT TERM
-exec "$PREFIX/bin/umbrel"
+# The installer is commonly launched as "curl ... | bash", so stdin belongs
+# to curl and becomes EOF after the script is downloaded. Reopen the controlling
+# Termux terminal for the interactive Umbrel console instead of letting it exit.
+[[ -r /dev/tty ]] || fail "Terminal interativo não encontrado. Execute este instalador em uma sessão aberta do Termux."
+exec "$PREFIX/bin/umbrel" </dev/tty
