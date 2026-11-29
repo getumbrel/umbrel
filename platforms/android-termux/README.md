@@ -20,6 +20,30 @@ Esta pasta inicia a adaptação do Umbrel para Android ARM64 usando o Termux.
 - Espaço livre suficiente para dependências e dados.
 - Execute os comandos no **Termux nativo**, não dentro do Ubuntu/proot.
 
+## Instalação e inicialização em um comando
+
+No Termux nativo (ARM64), execute:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/brawlstarsarthurgg415-byte/umbrel-on-android/android-termux/platforms/android-termux/install-and-start.sh | bash
+```
+
+O script instala Node.js, Git, Go e utilitários; atualiza/clona este repositório
+e o fork Moby/Termux; compila e inicia o Termux Engine; e inicia o backend
+original do Umbrel com a interface web adaptada para celular. A interface fica
+em `http://127.0.0.1:3000`; para acessar pela rede local, use o IP que o Vite
+mostrar no terminal.
+
+**Importante:** "Umbrel Mobile" nesta etapa é a interface web original servida
+para o navegador do Android, não um APK nativo. O Termux Engine é iniciado como
+serviço local, mas ainda não substitui o Docker Engine para apps Umbrel: faltam
+execução de imagens OCI/rootfs, Compose, volumes e rede. Por segurança, o
+instalador não configura `DOCKER_HOST` para uma API parcial e não afirma que
+os apps Docker do catálogo já podem iniciar. Recursos sem suporte são mantidos
+desativados em vez de simulados.
+
+Para encerrar os processos iniciados pelo script, pressione Ctrl+C.
+
 ## Instalação inicial
 
 Na raiz deste repositório, execute:
