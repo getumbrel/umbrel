@@ -24,4 +24,4 @@ say "Iniciando a interface original do Umbrel."
 say "Abra no próprio celular: http://127.0.0.1:3000"
 say "Proxy tRPC: ${UMBREL_API_ORIGIN:-http://127.0.0.1:3001}"
 say "IMPORTANTE: sem o backend compatível na porta 3001, a página pode abrir mas mostrará falha de conexão e não terá funções operacionais."
-exec npm run dev --prefix packages/ui -- --host 0.0.0.0
+UMBREL_TERMUX_UI=1 exec npm run dev --prefix packages/ui -- --host 0.0.0.0
