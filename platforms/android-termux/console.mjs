@@ -1,0 +1,145 @@
+#!/usr/bin/env node
+import {spawn} from 'node:child_process'
+import {createInterface} from 'node:readline'
+import {open, mkdir, readFile, writeFile, unlink} from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import process from 'node:process'
+import dgram from 'node:dgram'
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname, '..', '..'))
+const SCRIPT = path.join(ROOT, 'platforms/android-termux/ui-dev.sh')
+const STATE = path.join(os.homedir(), '.local/state/umbrel-mobile')
+const LOG = path.join(STATE, 'umbrel.log')
+const PIDFILE = path.join(STATE, 'supervisor.json')
+const API_PORT = Number(process.env.UMBREL_API_PORT || 3001)
+const UI_PORT = Number(process.env.UMBREL_UI_PORT || 3000)
+let child
+let stopping = false
+let mdns
+
+function line(text='') { process.stdout.write(text + '\n') }
+function getLanAddresses() {
+  const out = []
+  for (const entries of Object.values(os.networkInterfaces())) for (const item of entries || []) {
+    if (item.family === 'IPv4' && !item.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(item.address)) out.push(item.address)
+  }
+  return [...new Set(out)]
+}
+async function startMdns() {
+  const socket = dgram.createSocket({type:'udp4', reuseAddr:true})
+  socket.on('error', e => line('[rede] mDNS indisponível: ' + e.message))
+  socket.on('message', (msg, remote) => {
+    try {
+      if (msg.length < 17) return
+      const qd = msg.readUInt16BE(4)
+      let offset = 12
+      for (let i=0; i<qd; i++) {
+        const labels=[]
+        while (offset < msg.length) {
+          const len=msg[offset++]
+          if (len===0) break
+          if ((len & 0xc0)!==0 || offset+len>msg.length) return
+          labels.push(msg.toString('ascii',offset,offset+len)); offset+=len
+        }
+        if (offset+4>msg.length) return
+        const type=msg.readUInt16BE(offset); offset+=4
+        if (labels.join('.').toLowerCase()!=='umbrel.local' || (type!==1 && type!==255)) continue
+        const ip=getLanAddresses()[0]
+        if (!ip) return
+        const answerName=Buffer.from([6,117,109,98,114,101,108,5,108,111,99,97,108,0])
+        const addr=Buffer.from(ip.split('.').map(Number))
+        const answer=Buffer.concat([answerName,Buffer.from([0,1,0x80,1,0,0,0,120,0,4]),addr])
+        const header=Buffer.alloc(12)
+        header.writeUInt16BE(0,0); header.writeUInt16BE(0x8400,2); header.writeUInt16BE(0,4); header.writeUInt16BE(1,6)
+        socket.send(Buffer.concat([header,answer]), remote.port, remote.address)
+      }
+    } catch {}
+  })
+  await new Promise((resolve,reject)=>{ socket.once('error',reject); socket.bind(5353,'0.0.0.0',()=>{socket.removeListener('error',reject); resolve()}) })
+  try { socket.addMembership('224.0.0.251'); socket.setMulticastTTL(255); mdns=socket; line('[rede] Anunciando umbrel.local via mDNS (melhor esforço).') }
+  catch(e){ socket.close(); line('[rede] mDNS não permitido pelo Android: '+e.message) }
+}
+async function saveState() {
+  await mkdir(STATE,{recursive:true})
+  await writeFile(PIDFILE,JSON.stringify({pid:child?.pid||null,startedAt:new Date().toISOString(),log:LOG},null,2))
+}
+async function start() {
+  if (child && child.exitCode===null) { line('[ok] Umbrel já está em execução.'); return }
+  await mkdir(STATE,{recursive:true})
+  const log=await open(LOG,'a')
+  const header='\n===== Umbrel Mobile start '+new Date().toISOString()+' =====\n'
+  await log.write(header)
+  child=spawn('bash',[SCRIPT],{cwd:ROOT,detached:true,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_USE_REAL_BACKEND:'1'}})
+  await log.close()
+  child.on('exit',async(code,signal)=>{
+    line(`[processo] Umbrel encerrou (código=${code}, sinal=${signal||'nenhum'}). Consulte: logs`)
+    child=undefined
+    try { await unlink(PIDFILE) } catch {}
+  })
+  await saveState()
+  line('[ok] Inicialização solicitada.')
+  for(const ip of getLanAddresses()) line('  Rede local: http://'+ip+':'+UI_PORT)
+  line('  Neste aparelho: http://127.0.0.1:'+UI_PORT)
+  line('  Nome local: http://umbrel.local:'+UI_PORT+' (se o mDNS for aceito pela rede/Android)')
+  await startMdns().catch(e=>line('[rede] Não foi possível iniciar mDNS: '+e.message))
+}
+async function stop() {
+  if (!child || child.exitCode!==null) { line('[ok] Umbrel não está em execução.'); return }
+  const pid=child.pid
+  line('[...] Encerrando serviços do Umbrel...')
+  try { process.kill(-pid,'SIGTERM') } catch { try{child.kill('SIGTERM')}catch{} }
+  await Promise.race([new Promise(resolve=>child?.once('exit',resolve)),new Promise(resolve=>setTimeout(resolve,5000))])
+  if(child && child.exitCode===null) { try{process.kill(-pid,'SIGKILL')}catch{} }
+  line('[ok] Solicitação de encerramento enviada.')
+}
+async function status() {
+  if (!child || child.exitCode!==null) { line('[status] Parado ou não iniciado nesta sessão.'); return }
+  line('[status] Processo supervisor: ativo (PID '+child.pid+').')
+  for (const [name,port] of [['Interface',UI_PORT],['API local',API_PORT]]) {
+    try { const r=await fetch('http://127.0.0.1:'+port,{signal:AbortSignal.timeout(1200)}); line('  '+name+': HTTP '+r.status) }
+    catch { line('  '+name+': aguardando/indisponível') }
+  }
+}
+async function logs(arg) {
+  const count=Math.max(10,Math.min(500,Number(arg)||60))
+  try {
+    const data=await readFile(LOG,'utf8')
+    line(data.split('\n').slice(-count).join('\n'))
+  } catch { line('[logs] Ainda não existe log. Inicie o Umbrel primeiro.') }
+}
+function help() {
+  line('\nComandos disponíveis:')
+  line('  status          Estado do Umbrel e das portas')
+  line('  logs [n]        Últimas n linhas (padrão 60)')
+  line('  start           Iniciar Umbrel')
+  line('  restart         Reiniciar Umbrel')
+  line('  stop / desligar Encerrar Umbrel')
+  line('  help / ajuda    Mostrar comandos')
+  line('  sair / exit     Fechar este console (não desliga o Umbrel)')
+  line('')
+}
+async function runCommand(input) {
+  const [cmd,...args]=input.trim().split(/\s+/)
+  switch((cmd||'').toLowerCase()){
+    case '': return
+    case 'status': case 'estado': return status()
+    case 'logs': case 'log': return logs(args[0])
+    case 'start': case 'iniciar': return start()
+    case 'restart': case 'reiniciar': await stop(); return start()
+    case 'stop': case 'desligar': return stop()
+    case 'help': case 'ajuda': return help()
+    case 'sair': case 'exit': case 'quit': stopping=true; return
+    default: line('[comando] Não reconhecido: '+cmd+'. Digite help.')
+  }
+}
+await start()
+help()
+const rl=createInterface({input:process.stdin,output:process.stdout,prompt:'umbrel> '})
+rl.prompt()
+for await (const input of rl) {
+  try { await runCommand(input) } catch(e) { line('[erro] '+(e?.stack||e)) }
+  if(stopping) { rl.close(); break }
+  rl.prompt()
+}
+if(mdns) mdns.close()
