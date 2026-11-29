@@ -11,6 +11,7 @@ import {reboot} from '../system/system.ts'
 import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import {setSystemStatus} from '../system/routes.ts'
 import {privateProcedure, router} from '../server/trpc/trpc.ts'
+import type {ProgressStatus} from '../apps/schema.ts'
 
 // Checking or installing a release by URL, like a public test build, is root only, through
 // `umbreld update <release url>`. Releases by URL can be any version, so a stolen browser session could
@@ -35,13 +36,13 @@ const releaseProcedure = privateProcedure.input(releaseInput).use(({ctx, input, 
 
 
 const execFileAsync = promisify(execFile)
-let mobileUpdateStatus = {running: false, progress: 0, description: '', error: null as string | null}
+let mobileUpdateStatus: ProgressStatus = {running: false, progress: 0, description: '', error: false}
 
 async function getMobileReleaseInfo() {
   const home = process.env.HOME || ''
   const repos = [
-    {name: 'umbrel-on-android', path: path.join(home, 'umbrel-on-android')},
-    {name: 'moby-for-umbrel-on-android', path: path.join(home, 'moby-for-umbrel-on-android')},
+    {name: 'umbrel-on-android', path: process.env.UMBREL_ROOT || path.join(home, 'umbrel-on-android')},
+    {name: 'moby-for-umbrel-on-android', path: process.env.MOBY_ROOT || path.join(home, 'moby-for-umbrel-on-android')},
   ]
   const [localHeads, remoteBranches] = await Promise.all([
     Promise.all(repos.map(async (repo) => {
@@ -101,7 +102,7 @@ const procedures = {
 				throw new TRPCError({code: 'CONFLICT', message: 'A versão mudou desde a verificação. Verifique novamente.'})
 			}
 			await requestMobileUpdate(release.umbrelSha, release.mobySha)
-			mobileUpdateStatus = {running: true, progress: 10, description: 'Preparando atualização do Umbrel Mobile...', error: null}
+			mobileUpdateStatus = {running: true, progress: 10, description: 'Preparando atualização do Umbrel Mobile...', error: false}
 			setSystemStatus('updating')
 			return true
 		}
