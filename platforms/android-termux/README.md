@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/brawlstarsarthurgg415-byte/umbrel-o
 
 O script instala Node.js, Git, Go e utilitários; atualiza/clona este repositório
 e o fork Moby/Termux; compila e inicia o Termux Engine; e inicia o backend
-original do Umbrel com a interface web adaptada para celular. A instalação também cria o comando `umbrel` no Termux e inicia um console interativo. O console mostra os endereços de acesso, incluindo `http://umbrel.local:3000` (mDNS, quando permitido) e `http://IP-DO-APARELHO:3000` (fallback confiável). Outros aparelhos precisam estar na mesma rede Wi-Fi.
+original do Umbrel com a interface web adaptada para celular. A instalação também cria o comando `umbrel` no Termux e inicia um console interativo. O console tenta abrir um proxy HTTP na porta padrão 80, para que o endereço seja simplesmente `http://umbrel.local` ou `http://IP-DO-APARELHO`, sem número de porta. Isso depende de o Android permitir que o Termux escute na porta 80. Em aparelhos sem essa permissão (comum sem root), o console avisa e mantém o fallback `:3000`; não é possível esconder essa porta apenas com DNS ou mDNS.
 
 **Importante:** "Umbrel Mobile" nesta etapa é a interface web original servida
 para o navegador do Android, não um APK nativo. O Termux Engine é iniciado como
@@ -101,7 +101,7 @@ O serviço escuta somente em `127.0.0.1`; não o exponha à rede.
 - O umbrelOS completo ainda não inicia diretamente no Termux.
 - Serviços que dependem de systemd, D-Bus do host, privilégios de kernel ou Docker precisam de substitutos ou adaptações específicas.
 - Aplicativos do catálogo Umbrel não são automaticamente compatíveis com Android.
-- O endereço `.local` é anunciado por um respondedor mDNS experimental; Android, roteadores e pontos de acesso podem bloquear multicast. Se não resolver, use o IP local impresso no console.
+- O endereço `.local` é anunciado por um respondedor mDNS experimental; Android, roteadores e pontos de acesso podem bloquear multicast. A URL sem porta também depende de o Android permitir escutar na porta 80; sem isso, use o IP/hostname com a porta 3000 que o console mostrar.
 - O painel original só será conectado depois de identificarmos e adaptarmos as dependências do `umbreld` e da UI.
 
 ## Próximas etapas
