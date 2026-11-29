@@ -26,6 +26,11 @@ trap rollback EXIT
 [[ "${PREFIX:-}" == *com.termux* ]] || fail "Execute no Termux nativo."
 for bin in git node npm go curl; do command -v "$bin" >/dev/null 2>&1 || fail "Ferramenta ausente: $bin. Execute o instalador primeiro."; done
 [[ -d "$ROOT/.git" && -d "$MOBY_ROOT/.git" ]] || fail "Umbrel ou motor não encontrado. Execute install-and-start.sh primeiro."
+# The Termux Engine binary is generated locally by the installer, not source code.
+# Ignore this build output locally too, including on installations predating .gitignore.
+if ! grep -qxF '/dist/' "$MOBY_ROOT/.git/info/exclude" 2>/dev/null; then
+  printf '\n/dist/\n' >> "$MOBY_ROOT/.git/info/exclude"
+fi
 for port in 3000 3001; do
   if curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 || curl -fsS "http://127.0.0.1:$port/trpc/system.online" >/dev/null 2>&1; then
     fail "Umbrel parece estar rodando na porta $port. Encerre o Umbrel com Ctrl+C antes de atualizar."
