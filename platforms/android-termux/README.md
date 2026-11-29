@@ -55,6 +55,14 @@ O instalador instala somente ferramentas de base pelo gerenciador oficial do Ter
 4. Adicionar descoberta mDNS e fallback por IP.
 5. Criar testes automatizados em ARM64 e instruções de recuperação.
 
+## Integração com o motor de execução
+
+O produto principal continua sendo o Umbrel adaptado para Android. O projeto
+auxiliar Moby/Termux fornece uma camada experimental para imagens OCI e processos
+via PRoot; ele não é Docker Engine completo e não oferece isolamento de
+containers. A integração e os limites técnicos estão documentados em
+[MOBY_INTEGRATION.md](MOBY_INTEGRATION.md).
+
 ## Segurança
 
 Não coloque tokens do GitHub, senhas ou chaves privadas nos scripts. Se futuramente forem necessários tokens para CI, use GitHub Actions Secrets com permissões mínimas.
