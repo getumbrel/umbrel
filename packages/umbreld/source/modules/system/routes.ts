@@ -131,7 +131,7 @@ export default router({
 	version: publicProcedure.query(async ({ctx}) => {
 		return {
 			version: ctx.umbreld.version,
-			name: ctx.umbreld.versionName,
+			name: isAndroidTermux ? 'Umbrel Mobile' : ctx.umbreld.versionName,
 			previousVersion: await ctx.umbreld.store.get('previousVersion'),
 		}
 	}),
