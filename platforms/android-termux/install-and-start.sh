@@ -55,7 +55,7 @@ say "Compilando o serviço Termux Engine (opcional nesta etapa)..."
 mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
 if (
   cd "$MOBY_ROOT/platforms/android-termux"
-  GOTOOLCHAIN=local go build -trimpath -o "$MOBY_ROOT/dist/termux-engine" ./cmd/termux-engine
+  GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$MOBY_ROOT/dist/termux-engine" ./cmd/termux-engine
 ); then
   say "Termux Engine compilado."
 else
