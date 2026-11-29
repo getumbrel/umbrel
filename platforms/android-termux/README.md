@@ -30,9 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/brawlstarsarthurgg415-byte/umbrel-o
 
 O script instala Node.js, Git, Go e utilitários; atualiza/clona este repositório
 e o fork Moby/Termux; compila e inicia o Termux Engine; e inicia o backend
-original do Umbrel com a interface web adaptada para celular. A interface fica
-em `http://127.0.0.1:3000`; para acessar pela rede local, use o IP que o Vite
-mostrar no terminal.
+original do Umbrel com a interface web adaptada para celular. A instalação também cria o comando `umbrel` no Termux e inicia um console interativo. O console mostra os endereços de acesso, incluindo `http://umbrel.local:3000` (mDNS, quando permitido) e `http://IP-DO-APARELHO:3000` (fallback confiável). Outros aparelhos precisam estar na mesma rede Wi-Fi.
 
 **Importante:** "Umbrel Mobile" nesta etapa é a interface web original servida
 para o navegador do Android, não um APK nativo. O Termux Engine é iniciado como
@@ -42,7 +40,7 @@ instalador não configura `DOCKER_HOST` para uma API parcial e não afirma que
 os apps Docker do catálogo já podem iniciar. Recursos sem suporte são mantidos
 desativados em vez de simulados.
 
-Para encerrar os processos iniciados pelo script, pressione Ctrl+C.
+O console aceita `status`, `logs [n]`, `start`, `restart`, `stop`/`desligar`, `help` e `sair`. O comando `sair` encerra o serviço. Depois da instalação, basta executar `umbrel` para iniciar e abrir o console.
 
 ## Instalação inicial
 
@@ -103,7 +101,7 @@ O serviço escuta somente em `127.0.0.1`; não o exponha à rede.
 - O umbrelOS completo ainda não inicia diretamente no Termux.
 - Serviços que dependem de systemd, D-Bus do host, privilégios de kernel ou Docker precisam de substitutos ou adaptações específicas.
 - Aplicativos do catálogo Umbrel não são automaticamente compatíveis com Android.
-- O endereço `.local` depende de mDNS na rede e do suporte do Android/roteador; não será anunciado até existir um serviço mDNS testado.
+- O endereço `.local` é anunciado por um respondedor mDNS experimental; Android, roteadores e pontos de acesso podem bloquear multicast. Se não resolver, use o IP local impresso no console.
 - O painel original só será conectado depois de identificarmos e adaptarmos as dependências do `umbreld` e da UI.
 
 ## Próximas etapas
@@ -155,22 +153,7 @@ e scripts destinados ao sistema operacional UmbrelOS, podendo danificar uma
 instalação Termux. O Android usa atualizações próprias, provenientes das branches
 `android-termux` dos repositórios Umbrel e Moby/Termux.
 
-Antes de atualizar, encerre o Umbrel no terminal com Ctrl+C. Depois execute:
+No Android, a própria tela original **Configurações → Atualização de software** consulta os dois repositórios `android-termux`. Ao confirmar, o console supervisor interrompe os serviços, aplica somente os commits que foram mostrados na verificação, recompila o motor, reinstala dependências, executa TypeScript typecheck e inicia novamente o Umbrel Mobile. Se a validação falhar depois da troca de código, o script tenta restaurar os commits anteriores. Os dados ficam separados do código.
 
-```sh
-bash ~/umbrel-on-android/platforms/android-termux/update-mobile.sh
-```
-
-O atualizador:
-- recusa executar enquanto o servidor estiver ativo;
-- exige as duas cópias Git limpas e na branch correta;
-- aceita somente avanço fast-forward;
-- guarda os commits atuais e restaura o código se compilação/dependências falharem;
-- recompila o Termux Engine;
-- mantém os dados do Umbrel em `UMBREL_DATA_DIR` separados do código.
-
-Depois, inicie novamente com o comando normal do Umbrel Mobile. Este é um
-primeiro atualizador com rollback de código; ainda não é uma atualização
-transacional de APK/serviço, nem substitui testes de compatibilidade em cada
-versão. Nunca instale releases do UmbrelOS pelo painel no Android.
+O atualizador de releases do UmbrelOS continua bloqueado no Android. O fluxo Mobile é experimental e ainda precisa de testes reais no aparelho; não é uma atualização transacional de APK/serviço e não substitui backups dos dados.
 
