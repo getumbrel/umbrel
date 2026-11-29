@@ -58,14 +58,18 @@ say "Validando/compilando o motor Android..."
 mkdir -p "$MOBY_ROOT/dist"
 (cd "$MOBY_ROOT" && go build -trimpath -o "$ENGINE_OUT" ./platforms/android-termux/cmd/termux-engine)
 
-say "Verificando dependências do Umbreld..."
-if ! (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import.meta.resolve('arg')" >/dev/null 2>&1); then
-  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='url.https://github.com/.insteadOf' GIT_CONFIG_VALUE_0='ssh://git@github.com/' \
-    npm install --prefix "$ROOT/packages/umbreld" --allow-git=root || fail "Dependências do Umbreld falharam."
-fi
-if [[ ! -d "$ROOT/packages/ui/node_modules" ]]; then
-  npm ci --prefix "$ROOT/packages/ui" || fail "Dependências da interface falharam."
-fi
+say "Atualizando dependências do backend..."
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='url.https://github.com/.insteadOf' GIT_CONFIG_VALUE_0='ssh://git@github.com/' \
+  npm install --prefix "$ROOT/packages/umbreld" --allow-git=root || fail "Dependências do Umbreld falharam."
+
+say "Atualizando dependências da interface..."
+npm ci --prefix "$ROOT/packages/ui" || fail "Dependências da interface falharam."
+
+say "Executando validação TypeScript do backend..."
+npm run typecheck --prefix "$ROOT/packages/umbreld" || fail "A validação TypeScript do Umbreld falhou; rollback será aplicado."
+
+say "Executando validação TypeScript da interface..."
+npm run typecheck --prefix "$ROOT/packages/ui" || fail "A validação TypeScript da interface falhou; rollback será aplicado."
 
 UPDATED=0
 say "Atualização instalada e motor compilado."
