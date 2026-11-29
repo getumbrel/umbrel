@@ -65,7 +65,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   const values = names.map((name) => trpcResult(procedures[name]()))
-  return send(res, 200, names.length === 1 ? values[0] : values)
+  return send(res, 200, url.searchParams.get('batch') === '1' ? values : values[0])
 })
 
 server.listen(PORT, '127.0.0.1', () => {
