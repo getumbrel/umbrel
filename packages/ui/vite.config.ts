@@ -34,6 +34,16 @@ export default defineConfig({
 	// This only affects the dev server, not production builds.
 	server: {
 		allowedHosts: true,
+		// In Android/Termux the UI can run as a separate Vite process while
+		// the compatibility backend listens on localhost:3001. Keep the same
+		// origin for tRPC and forward WebSocket upgrades as well.
+		proxy: {
+			'/trpc': {
+				target: process.env.UMBREL_API_ORIGIN || 'http://127.0.0.1:3001',
+				changeOrigin: true,
+				ws: true,
+			},
+		},
 	},
 	resolve: {
 		alias: {
