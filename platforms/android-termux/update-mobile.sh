@@ -63,17 +63,25 @@ say "Validando/compilando o motor Android..."
 mkdir -p "$MOBY_ROOT/dist"
 (cd "$MOBY_ROOT/platforms/android-termux" && GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$ENGINE_OUT" ./cmd/termux-engine)
 
-say "Atualizando dependências do backend..."
-GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='url.https://github.com/.insteadOf' GIT_CONFIG_VALUE_0='ssh://git@github.com/' \
-  npm ci --prefix "$ROOT/packages/umbreld" --allow-git=root || fail "Dependências do Umbreld falharam."
+# Só reinstalar dependências quando os manifestos/lockfiles realmente mudarem.
+# Atualizações comuns de código não devem baixar/reinstalar centenas de pacotes.
+if ! git -C "$ROOT" diff --quiet "$OLD_UMBREL" HEAD -- packages/umbreld/package.json packages/umbreld/package-lock.json; then
+  say "Manifestos do backend mudaram; atualizando dependências..."
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='url.https://github.com/.insteadOf' GIT_CONFIG_VALUE_0='ssh://git@github.com/' \
+    npm ci --prefix "$ROOT/packages/umbreld" --allow-git=root || fail "Dependências do Umbreld falharam."
+else
+  say "Dependências do backend inalteradas; pulando instalação."
+fi
 
-say "Atualizando dependências da interface..."
-npm ci --prefix "$ROOT/packages/ui" || fail "Dependências da interface falharam."
+if ! git -C "$ROOT" diff --quiet "$OLD_UMBREL" HEAD -- packages/ui/package.json packages/ui/package-lock.json; then
+  say "Manifestos da interface mudaram; atualizando dependências..."
+  npm ci --prefix "$ROOT/packages/ui" || fail "Dependências da interface falharam."
+else
+  say "Dependências da interface inalteradas; pulando instalação."
+fi
 
-say "Executando validação TypeScript do backend..."
+say "Validando o código atualizado..."
 npm run typecheck --prefix "$ROOT/packages/umbreld" || fail "A validação TypeScript do Umbreld falhou; rollback será aplicado."
-
-say "Executando validação TypeScript da interface..."
 npm run typecheck --prefix "$ROOT/packages/ui" || fail "A validação TypeScript da interface falhou; rollback será aplicado."
 
 UPDATED=0
