@@ -301,6 +301,16 @@ export async function getMemoryUsage(umbreld: Umbreld): Promise<{
 	apps: MemoryUsage[]
 	machines: Array<{id: string; name: string; osId: string; used: number}>
 }> {
+	// Android/Termux has no Umbrel-managed Docker containers or machine cgroups.
+	// The home-screen monitor still needs real device-wide RAM figures, so use
+	// /proc/meminfo directly and report the un-attributed amount as system usage.
+	// Never query Docker or the machine runtime in this mode: those services are
+	// intentionally absent and would make the dashboard's memory query fail.
+	if (isAndroidTermux) {
+		const {size, totalUsed} = await getSystemMemoryFromMeminfo()
+		return {size, totalUsed, system: totalUsed, apps: [], machines: []}
+	}
+
 	// Attribution model:
 	// - totalUsed: system-wide pressure-relevant used memory from MemAvailable
 	// - app.used: cgroup memory.current + (memory.swap.current * avg zram RAM ratio)
