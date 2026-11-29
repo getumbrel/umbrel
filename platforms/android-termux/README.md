@@ -10,7 +10,7 @@ Esta pasta inicia a adaptação do Umbrel para Android ARM64 usando o Termux.
 - Criar uma camada de execução própria para Android/Termux.
 - Priorizar ARM64 (aarch64).
 - Oferecer instalação simples, diagnóstico claro e inicialização controlada.
-- Usar `http://umbrel.local` quando a descoberta mDNS estiver implementada e disponível; até lá, o acesso será pelo endereço IP local e porta exibidos pelo serviço.
+- Anunciar `umbrel.local` por mDNS experimental e sempre exibir o endereço IP local como alternativa.
 
 ## Requisitos
 
