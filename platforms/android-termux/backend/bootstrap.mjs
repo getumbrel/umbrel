@@ -24,7 +24,7 @@ const procedures = {
 }
 
 function trpcResult(value) {
-  return { result: { data: { json: value } } }
+  return { result: { data: value } }
 }
 
 function send(res, status, body) {
