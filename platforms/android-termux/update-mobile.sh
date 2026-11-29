@@ -65,7 +65,7 @@ mkdir -p "$MOBY_ROOT/dist"
 
 say "Atualizando dependências do backend..."
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='url.https://github.com/.insteadOf' GIT_CONFIG_VALUE_0='ssh://git@github.com/' \
-  npm install --prefix "$ROOT/packages/umbreld" --allow-git=root || fail "Dependências do Umbreld falharam."
+  npm ci --prefix "$ROOT/packages/umbreld" --allow-git=root || fail "Dependências do Umbreld falharam."
 
 say "Atualizando dependências da interface..."
 npm ci --prefix "$ROOT/packages/ui" || fail "Dependências da interface falharam."
