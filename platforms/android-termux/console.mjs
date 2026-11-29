@@ -122,7 +122,7 @@ function help() {
   line('  restart         Reiniciar Umbrel')
   line('  stop / desligar Encerrar Umbrel')
   line('  help / ajuda    Mostrar comandos')
-  line('  sair / exit     Fechar este console (não desliga o Umbrel)')
+  line('  sair / exit     Encerrar o Umbrel e fechar o console')
   line('')
 }
 
@@ -176,7 +176,7 @@ async function runCommand(input) {
     case 'restart': case 'reiniciar': await stop(); return start()
     case 'stop': case 'desligar': return stop()
     case 'help': case 'ajuda': return help()
-    case 'sair': case 'exit': case 'quit': stopping=true; return
+    case 'sair': case 'exit': case 'quit': await stop(); stopping=true; return
     default: line('[comando] Não reconhecido: '+cmd+'. Digite help.')
   }
 }
@@ -189,4 +189,4 @@ for await (const input of rl) {
   if(stopping) { rl.close(); break }
   rl.prompt()
 }
-if(mdns) mdns.close()
+if(!stopping) await stop(true)\nif(mdns) mdns.close()\ncontrolServer.close()
