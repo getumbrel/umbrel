@@ -227,7 +227,7 @@ async function runMobileUpdate(umbrelSha,mobySha) {
     try {
       await log.write('\n===== Atualização iniciada '+new Date().toISOString()+' =====\n')
       updater=spawn('bash',[path.join(ROOT,'platforms/android-termux/update-mobile.sh')],{
-        cwd:ROOT,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_EXPECTED_UMBREL_SHA:umbrelSha,UMBREL_EXPECTED_MOBY_SHA:mobySha}
+        cwd:ROOT,detached:true,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_EXPECTED_UMBREL_SHA:umbrelSha,UMBREL_EXPECTED_MOBY_SHA:mobySha}
       })
       await saveUpdateStatus({running:true,progress:20,description:'Executando atualização protegida por backup...',error:false,updaterPid:updater.pid})
       const code=await new Promise((resolve,reject)=>{
