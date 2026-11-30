@@ -113,7 +113,7 @@ const procedures = {
 	install: releaseProcedure.mutation(async ({ctx, input}) => {
 		if (isAndroidTermux) {
 			if (mobileUpdateStatus.running) throw new TRPCError({code: 'CONFLICT', message: 'Uma atualização já está em andamento.'})
-			const release = await getMobileReleaseInfo()
+			const release = await getMobileReleaseInfo(ctx.umbreld.version)
 			if (!release.available || (input?.manifestHash && release.manifestHash !== input.manifestHash)) {
 				throw new TRPCError({code: 'CONFLICT', message: 'A versão mudou desde a verificação. Verifique novamente.'})
 			}
