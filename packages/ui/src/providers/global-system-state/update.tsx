@@ -9,8 +9,9 @@ export function useUpdate({onMutate, onSuccess}: {onMutate?: () => void; onSucce
 		onSuccess,
 	})
 
-	// Given the manifestHash of the release the user was shown, umbreld only installs that one
-	const update = (manifestHash?: string) => updateVersionMut.mutate({manifestHash})
+	// Mobile updates must carry an explicit confirmation from the install button.
+	// The backend enforces this flag only on Android/Termux.
+	const update = (manifestHash?: string) => updateVersionMut.mutate({manifestHash, manualConfirmation: true})
 
 	return update
 }
