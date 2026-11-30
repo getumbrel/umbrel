@@ -189,6 +189,46 @@ async function errors(arg) {
   } catch { line('[erros] Ainda não existe log.') }
 }
 
+function runLocalScript(scriptName,args=[]) {
+  return new Promise((resolve,reject)=>{
+    const script=path.join(ROOT,'platforms/android-termux',scriptName)
+    const proc=spawn('bash',[script,...args],{cwd:ROOT,stdio:'inherit',env:process.env})
+    proc.once('error',reject)
+    proc.once('exit',(code,signal)=>resolve(code??(signal?128:1)))
+  })
+}
+async function createLocalBackup() {
+  await stop(true)
+  try {
+    const code=await runLocalScript('backup-mobile.sh')
+    if(code!==0) throw new Error('Backup falhou (código '+code+').')
+    line('[backup] Backup local verificado. Use "rollback" para restaurá-lo.')
+  } finally { await start() }
+}
+async function rollbackLocalBackup(backupPath) {
+  await stop(true)
+  try {
+    const args=backupPath?[backupPath]:[]
+    const code=await runLocalScript('rollback-mobile-backup.sh',args)
+    if(code!==0) throw new Error('Rollback falhou (código '+code+').')
+    line('[rollback] Versão e dados restaurados do backup.')
+  } finally { await start() }
+}
+async function resetInstallation(token) {
+  if(token!=='CONFIRMAR') {
+    line('[reset] Para apagar a instalação atual e reinstalar, digite exatamente: reset CONFIRMAR')
+    return
+  }
+  await stop(true)
+  const code=await runLocalScript('reset-mobile.sh')
+  if(code!==0) {
+    line('[reset] Reset não terminou. A instalação anterior foi preservada no arquivo de reset; consulte logs.')
+    return
+  }
+  line('[reset] Instalação limpa concluída. Iniciando Umbrel...')
+  await start()
+}
+
 function help() {
   line('\nComandos disponíveis:')
   line('  status          Estado do Umbrel e das portas')
@@ -196,6 +236,9 @@ function help() {
   line('  erros [n]       Últimas mensagens de erro')
   line('  start           Iniciar Umbrel')
   line('  restart         Reiniciar Umbrel')
+  line('  backup          Fazer backup local completo e verificado')
+  line('  rollback [pasta] Restaurar o último backup (ou o indicado)')
+  line('  reset CONFIRMAR  Fazer backup e reinstalar do zero')
   line('  stop / desligar Encerrar Umbrel')
   line('  help / ajuda    Mostrar comandos')
   line('  sair / exit     Encerrar o Umbrel e fechar o console')
@@ -298,6 +341,9 @@ async function runCommand(input) {
     case 'erros': case 'errors': return errors(args[0])
     case 'start': case 'iniciar': return start()
     case 'restart': case 'reiniciar': await stop(); return start()
+    case 'backup': case 'backup-now': return createLocalBackup()
+    case 'rollback': case 'restore': return rollbackLocalBackup(args.join(' ')||undefined)
+    case 'reset': return resetInstallation(args[0])
     case 'stop': case 'desligar': return stop()
     case 'help': case 'ajuda': return help()
     case 'sair': case 'exit': case 'quit': await stop(); stopping=true; return
