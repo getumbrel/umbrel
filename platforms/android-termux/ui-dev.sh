@@ -27,25 +27,13 @@ if curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1 || curl -fsS 
   fail "A porta ${API_PORT} já está ocupada. Feche o outro processo antes de continuar."
 fi
 
-# Build the UI before starting Umbreld: Vite/Rollup can use several GB of
-# memory, and compiling alongside the backend needlessly increases peak RAM.
-# Build the UI once per source tree, then serve the optimized production bundle.
-# This avoids Vite's development module transform/HMR overhead on every browser visit.
-UI_TREE="$(git rev-parse HEAD:packages/ui)"
-UI_BUILD_MARKER="$ROOT/.git/termux-ui-build-tree"
-if [[ ! -f "$ROOT/packages/ui/dist/index.html" ]] || [[ "$(cat "$UI_BUILD_MARKER" 2>/dev/null || true)" != "$UI_TREE" ]]; then
-  say "Gerando a interface otimizada para produção (somente quando o código mudar)..."
-  # Android may expose a conservative default V8 heap (~1 GB). Give Vite a larger,
-  # configurable heap for the one-time production build without changing runtime limits.
-  UI_BUILD_HEAP_MB="${UMBREL_UI_BUILD_HEAP_MB:-4096}"
-  say "Limite de memória JavaScript para o build: ${UI_BUILD_HEAP_MB} MB."
-  NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=${UI_BUILD_HEAP_MB}" \
-    UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run build --prefix packages/ui || fail "A compilação da interface falhou. O painel não será iniciado em modo lento como alternativa."
-  printf '%s\n' "$UI_TREE" > "$UI_BUILD_MARKER"
-else
-  say "Interface de produção já compilada; pulando compilação."
-fi
-
+# A compilação de produção da UI ultrapassa a memória disponível em vários
+# aparelhos Android (o bundle do Umbrel transforma milhares de módulos).
+# No Termux usamos o servidor Vite diretamente: ele transforma os módulos sob
+# demanda e já encaminha /trpc + WebSocket para o backend local.
+# Isso evita o pico de memória do Rollup e mantém o painel acessível no telefone.
+UI_DEV_HEAP_MB="${UMBREL_UI_DEV_HEAP_MB:-1536}"
+say "Iniciando a interface Android em modo leve (Vite sob demanda; heap até ${UI_DEV_HEAP_MB} MB)."
 
 if [[ "${UMBREL_USE_REAL_BACKEND:-0}" == "1" ]]; then
   [[ -f "$ROOT/packages/umbreld/source/cli.ts" ]] || fail "Código original do Umbreld não encontrado."
