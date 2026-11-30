@@ -73,6 +73,18 @@ const COUNT_EVERY_MS = 5000
 // memory (nothing is counted off meanwhile) or while nobody is looking.
 // `status` says when to start again: more to read, or the wait over.
 export function useSearchWork(surface: SearchSurface, status: SearchStatus | undefined): SearchWork | null {
+	return useSearchWorkState(surface, status).work
+}
+
+// The same, with whether it is known yet: `settled` is false from the first
+// look until this look's own count is in (or it is plain there is none to
+// wait for: Search is not reading, or the count could not be had). A page
+// that makes room for the work can wait a moment for that before it lays
+// itself out, so that nothing on it moves when the count lands.
+export function useSearchWorkState(
+	surface: SearchSurface,
+	status: SearchStatus | undefined,
+): {work: SearchWork | null; settled: boolean} {
 	const reading = status?.available === true && !status.indexing.off
 	const {total, waitingForMemory = false} = status?.indexing ?? {}
 	const indexing = trpcReact.search.indexing.useQuery(undefined, {
@@ -95,8 +107,9 @@ export function useSearchWork(surface: SearchSurface, status: SearchStatus | und
 	if (!reading && before !== indexing.dataUpdatedAt) setBefore(indexing.dataUpdatedAt)
 	const counted = reading && !indexing.isError && indexing.dataUpdatedAt > before ? indexing.data : undefined
 	const work = searchWork(counted, surface)
+	const settled = status !== undefined && (!reading || indexing.isError || counted !== undefined)
 
-	return work?.substantial ? work : null
+	return {work: work?.substantial ? work : null, settled}
 }
 
 const TOLD_NAMES_ONLY_STORAGE_KEY = 'search:told-names-only'

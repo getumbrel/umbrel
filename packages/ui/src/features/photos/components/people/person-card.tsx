@@ -1,10 +1,12 @@
 import {Check, MoreHorizontal} from 'lucide-react'
-import {useRef, useState} from 'react'
+import {memo, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 
 import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger} from '@/components/ui/context-menu'
+import {CountText} from '@/components/ui/count-text'
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
 import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
+import {flightSource, flightTarget} from '@/features/photos/components/people/merge-flight'
 import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
 import {PersonName} from '@/features/photos/components/people/person-name'
 import {usePersonMenu} from '@/features/photos/components/people/use-person-menu'
@@ -21,18 +23,30 @@ import {formatNumberI18n} from '@/utils/number'
 // that appears with it. Rename waits for the menu to close: while it is open
 // a menu takes the focus back from the name field, and a field left is a
 // field done, so the edit begins as the menu lets the focus go.
-export function PersonCard({
+//
+// In a merge (see merge-flight) a person is either leaving or receiving.
+// Leaving, their face has lifted off as a copy that flies, so the circle
+// here is empty and their name goes with it; the card keeps its place until
+// the faces have landed. Receiving, their circle is what the faces fly to,
+// and carries the ring that goes out from it.
+//
+// Drawn again only when something of its own changes: a grid of a couple of
+// hundred people is otherwise all drawn again for each one found.
+export const PersonCard = memo(function PersonCard({
 	person,
 	selecting,
 	selected,
+	merging,
 	onOpen,
 	onToggle,
 }: {
 	person: Person
 	selecting: boolean
 	selected: boolean
-	onOpen: () => void
-	onToggle: () => void
+	merging?: 'leaving' | 'receiving'
+	// Given the person's id, so one function serves every card
+	onOpen: (personId: string) => void
+	onToggle: (personId: string) => void
 }) {
 	const {t, i18n} = useTranslation()
 	const isTouchDevice = useIsTouchDevice()
@@ -50,18 +64,21 @@ export function PersonCard({
 		event.preventDefault()
 		setEditing(true)
 	}
-	const count = t('photos-collections.count', {
-		count: person.count,
-		formattedCount: formatNumberI18n({n: person.count, showDecimals: false, locale: i18n.language}),
-	})
+	const formattedCount = formatNumberI18n({n: person.count, showDecimals: false, locale: i18n.language})
+	const count = t('photos-collections.count', {count: person.count, formattedCount})
+	const leaving = merging === 'leaving'
 
 	return (
-		<div className='group relative flex min-w-0 flex-col items-center gap-2'>
+		<div
+			className={cn('group relative flex min-w-0 flex-col items-center gap-2', leaving && 'pointer-events-none')}
+			inert={leaving || undefined}
+		>
 			<ContextMenu>
 				<ContextMenuTrigger asChild>
 					<button
 						type='button'
-						onClick={selecting ? onToggle : onOpen}
+						{...flightTarget(person.id)}
+						onClick={() => (selecting ? onToggle : onOpen)(person.id)}
 						aria-label={[person.name ?? t('photos-people.unnamed'), count].join(', ')}
 						aria-pressed={selecting ? selected : undefined}
 						className={cn(
@@ -70,22 +87,40 @@ export function PersonCard({
 							// Lifts a touch on hover, gives under the pointer while pressed — as the album cards do
 							'motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out motion-safe:group-hover:scale-[1.03] motion-safe:active:scale-[0.98] motion-safe:active:duration-100',
 							// The rim, drawn over the photograph (an inset ring under it would be hidden)
-							'after:pointer-events-none after:absolute after:inset-0 after:rounded-full after:ring-1 after:ring-white/12 after:transition-shadow after:duration-150 after:ring-inset focus-visible:after:ring-2 focus-visible:after:ring-white/60',
+							'after:pointer-events-none after:absolute after:inset-0 after:rounded-full after:ring-1 after:ring-white/12 after:transition-shadow after:duration-150 after:ring-inset focus-visible:after:ring-[3px] focus-visible:after:ring-white/85',
 							selected && 'after:ring-[3px] after:ring-brand',
 							person.isHidden && 'opacity-50 transition-opacity hover:opacity-100',
+							leaving && 'after:hidden',
 						)}
 					>
-						<PersonAvatar person={person} size={180} fluid className='aspect-square w-full shadow-lg' />
-						{/* Where the circle's edge meets its top-left diagonal: the tiles' selection mark */}
-						{selecting && (
+						<span {...flightSource(person.id)} className={cn('block rounded-full', leaving && 'invisible')}>
+							<PersonAvatar person={person} size={180} fluid className='aspect-square w-full shadow-lg' />
+						</span>
+						{merging === 'receiving' && (
+							<span
+								data-merge-ring
+								aria-hidden
+								className='pointer-events-none absolute inset-0 rounded-full border-[1.5px] border-white/80 opacity-0'
+							/>
+						)}
+						{/* The tiles' selection mark, centred on the circle's edge where its
+						    top-left diagonal meets it, whatever the circle's size (14.64% in
+						    from each side is that point), and over the ring that passes
+						    under it: beneath the ring, the ring crossed out the check. */}
+						{selecting && !leaving && (
 							<span
 								aria-hidden
 								className={cn(
-									'absolute top-[8%] left-[8%] flex size-[22px] items-center justify-center rounded-full shadow-[0_1px_3px_rgb(0_0_0/0.35)]',
+									'absolute top-[14.64%] left-[14.64%] z-10 flex size-[22px] -translate-1/2 items-center justify-center rounded-full shadow-[0_1px_3px_rgb(0_0_0/0.35)] transition-colors duration-150',
 									selected ? 'bg-brand text-white' : 'border-[1.5px] border-white/85 bg-black/30',
 								)}
 							>
-								{selected && <Check className='size-3.5' strokeWidth={3} />}
+								{selected && (
+									<Check
+										className='size-3.5 motion-safe:animate-in motion-safe:duration-150 motion-safe:zoom-in-50'
+										strokeWidth={3}
+									/>
+								)}
 							</span>
 						)}
 					</button>
@@ -98,7 +133,12 @@ export function PersonCard({
 					))}
 				</ContextMenuContent>
 			</ContextMenu>
-			<div className='flex w-full min-w-0 flex-col items-center'>
+			<div
+				className={cn(
+					'flex w-full min-w-0 flex-col items-center transition-opacity duration-200 ease-out motion-reduce:transition-none',
+					leaving && 'opacity-0',
+				)}
+			>
 				{person.isHidden ? (
 					<span className='block h-6 max-w-full truncate px-1.5 text-13 leading-6 font-medium text-white/60'>
 						{person.name ?? t('photos-people.unnamed')}
@@ -111,11 +151,14 @@ export function PersonCard({
 						className='text-13 leading-6 font-medium'
 					/>
 				)}
-				<span className='text-12 text-white/45 tabular-nums'>{count}</span>
+				{/* The count rolls when it changes: after a merge it is what says they are one now */}
+				<span className='text-12 text-white/45 tabular-nums'>
+					<CountText text={count} number={formattedCount} />
+				</span>
 			</div>
 			{/* The person's menu, where a hover can summon it. Touch has the long
 			    press instead: a disc over every face is all a phone's grid would be. */}
-			{!selecting && !isTouchDevice && (
+			{!selecting && !isTouchDevice && !leaving && (
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
 						<button
@@ -137,4 +180,4 @@ export function PersonCard({
 			)}
 		</div>
 	)
-}
+})

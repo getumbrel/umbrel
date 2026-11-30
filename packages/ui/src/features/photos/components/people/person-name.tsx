@@ -3,6 +3,7 @@ import {useTranslation} from 'react-i18next'
 
 import {Popover, PopoverAnchor, PopoverContent} from '@/components/ui/popover'
 import {toast} from '@/components/ui/toast'
+import {failMergeFlight, startMergeFlight} from '@/features/photos/components/people/merge-flight'
 import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
 import {useConfirmMerge} from '@/features/photos/components/people/use-confirm-merge'
 import {findNamesake, usePeople, usePeopleActions, type Person} from '@/features/photos/hooks/use-people'
@@ -73,9 +74,13 @@ export function PersonName({
 	const merge = async (into: Person) => {
 		setEditing(false)
 		if (!(await confirmMerge(2, into))) return
+		startMergeFlight({into: into.id, ids: [person.id]})
 		mergePeople({into: into.id, ids: [person.id]})
 			.then(() => onMerged?.(into.id))
-			.catch(failed)
+			.catch(() => {
+				failMergeFlight()
+				failed()
+			})
 	}
 
 	if (!editing)
@@ -143,9 +148,10 @@ export function PersonName({
 					sideOffset={8}
 					onOpenAutoFocus={(event) => event.preventDefault()}
 					onCloseAutoFocus={(event) => event.preventDefault()}
-					className='flex w-auto items-center gap-2.5 rounded-full py-1.5 pr-1.5 pl-2'
+					className='flex w-auto items-center gap-2.5 rounded-full py-1.5 pr-1.5 pl-1.5'
 				>
-					<PersonAvatar person={namesake} size={24} />
+					{/* Large enough to be sure it is them: a merge cannot be undone */}
+					<PersonAvatar person={namesake} size={36} />
 					<span className='text-13 whitespace-nowrap text-white/90'>
 						{t('photos-people.merge-with', {name: namesake.name})}
 					</span>

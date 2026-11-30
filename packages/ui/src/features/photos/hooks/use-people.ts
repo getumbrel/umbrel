@@ -67,7 +67,13 @@ export function usePersonSuggestions({enabled = true}: {enabled?: boolean} = {})
 			if (isLastToSettle(queryClient)) void utils.photos.people.invalidate()
 		},
 	})
-	return {suggestions: query.data ?? [], answered, dismiss: dismiss.mutateAsync}
+	return {
+		suggestions: query.data ?? [],
+		// Whether it is known yet if there is anything to ask: a read that failed asks nothing
+		isLoading: enabled && query.isLoading,
+		answered,
+		dismiss: dismiss.mutateAsync,
+	}
 }
 
 const PEOPLE_KEY = getQueryKey(trpcReact.photos.people)

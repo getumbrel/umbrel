@@ -3,6 +3,7 @@ import {useTranslation} from 'react-i18next'
 
 import {PillButton} from '@/components/ui/edge-controls'
 import {toast} from '@/components/ui/toast'
+import {failMergeFlight, startMergeFlight} from '@/features/photos/components/people/merge-flight'
 import {useConfirmMerge} from '@/features/photos/components/people/use-confirm-merge'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
 import {mergeTarget, usePeople, usePeopleActions} from '@/features/photos/hooks/use-people'
@@ -27,9 +28,16 @@ export function PeopleSelectionActions() {
 		const into = mergeTarget(selected)
 		if (!into || selected.length < 2) return
 		if (!(await confirmMerge(selected.length, into))) return
-		mergePeople({into: into.id, ids: selected.filter((person) => person !== into).map((person) => person.id)})
+		const ids = selected.filter((person) => person !== into).map((person) => person.id)
+		// Leaving selection gives the page back its question, which moves the
+		// grid: not while faces are flying across it
+		const landed = startMergeFlight({into: into.id, ids})
+		Promise.all([mergePeople({into: into.id, ids}), landed])
 			.then(done)
-			.catch(failed)
+			.catch(() => {
+				failMergeFlight()
+				failed()
+			})
 	}
 	const hide = () =>
 		Promise.all(selected.map((person) => setPersonHidden({id: person.id, hidden: true})))
