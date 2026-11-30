@@ -2,6 +2,10 @@ name: CI
 
 on: push
 
+# Keep only the newest CI run for each branch. Older queued pushes are obsolete.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 # The umbrelOS image builds share Docker layers through BuildKit's GitHub Actions
 # cache. Only the default branch writes the umbrelos-<variant> scopes. Every other
 # ref (branches, tags, master) writes umbrelos-<variant>-branch instead and reads
@@ -193,7 +197,7 @@ jobs:
     name: Build umbrelOS amd64
     needs: detect-changes
     if: needs.detect-changes.outputs.ui-only != 'true'
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v4
@@ -210,7 +214,7 @@ jobs:
     name: Build umbrelOS arm64
     needs: detect-changes
     if: needs.detect-changes.outputs.ui-only != 'true'
-    runs-on: ubicloud-standard-4-arm-ubuntu-2404
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v4
@@ -227,7 +231,7 @@ jobs:
     name: Build umbrelOS Pi
     needs: detect-changes
     if: needs.detect-changes.outputs.ui-only != 'true'
-    runs-on: ubicloud-standard-4-arm-ubuntu-2404
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v4
@@ -253,13 +257,13 @@ jobs:
       matrix:
         include:
           - variant: amd64
-            runner: ubicloud-standard-4-ubuntu-2404
+            runner: ubuntu-24.04
             build-args: --platform linux/amd64
           - variant: arm64
-            runner: ubicloud-standard-4-arm-ubuntu-2404
+            runner: ubuntu-24.04-arm
             build-args: --platform linux/arm64
           - variant: pi
-            runner: ubicloud-standard-4-arm-ubuntu-2404
+            runner: ubuntu-24.04-arm
             build-args: --platform linux/arm64 --build-arg BASE_VARIANT=-pi
     runs-on: ${{ matrix.runner }}
     steps:
@@ -276,7 +280,7 @@ jobs:
     name: Build umbrelOS amd64 VM image
     needs: [detect-changes, umbrelos-amd64-cache]
     if: needs.detect-changes.outputs.ui-only != 'true'
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       image-key: ${{ steps.image-key.outputs.key }}
       update-bundle-key: ${{ steps.update-bundle-key.outputs.key }}
@@ -377,7 +381,7 @@ jobs:
     name: Build umbrelOS Pi VM image
     needs: [detect-changes, umbrelos-pi-cache]
     if: needs.detect-changes.outputs.ui-only != 'true' && needs.detect-changes.outputs.run-pi-tests == 'true'
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       image-key: ${{ steps.image-key.outputs.key }}
     steps:
@@ -509,7 +513,7 @@ jobs:
     name: VM test (${{ matrix.test.name }})
     needs: [detect-changes, umbrelos-amd64-vm-image-build, discover-vm-tests]
     if: needs.detect-changes.outputs.ui-only != 'true'
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -610,7 +614,7 @@ jobs:
   umbrelos-pi-vm:
     name: Pi VM test (${{ matrix.test.name }})
     needs: [umbrelos-pi-vm-image-build, discover-pi-vm-tests]
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     env:
       # nixpkgs revision QEMU is built from (nixos-26.05 as of 2026-07). Bump
       # deliberately to change the emulator version — the cache key below
@@ -717,7 +721,7 @@ jobs:
     name: Integration test (${{ matrix.test.name }})
     needs: [detect-changes, discover-integration-tests, umbrelos-amd64-cache]
     if: needs.detect-changes.outputs.ui-only != 'true'
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -917,7 +921,7 @@ jobs:
     name: Create release on tag
     if: startsWith(github.ref, 'refs/tags/')
     needs: [umbrelos-amd64-cache, umbrelos-arm64-cache, umbrelos-pi-cache]
-    runs-on: ubicloud-standard-16-ubuntu-2404
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: packages/os
