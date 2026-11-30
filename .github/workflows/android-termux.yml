@@ -33,6 +33,8 @@ jobs:
         run: |
           bash -n platforms/android-termux/install.sh
           bash -n platforms/android-termux/backup-mobile.sh
+          bash -n platforms/android-termux/rollback-mobile-backup.sh
+          bash -n platforms/android-termux/reset-mobile.sh
           bash -n platforms/android-termux/recover-mobile-update.sh
           bash -n platforms/android-termux/restore-mobile-backup.sh
           bash -n platforms/android-termux/tests/backup-update-recovery.test.sh
