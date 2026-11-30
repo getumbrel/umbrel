@@ -39,35 +39,44 @@ const releaseProcedure = privateProcedure.input(releaseInput).use(({ctx, input, 
 const execFileAsync = promisify(execFile)
 let mobileUpdateStatus: ProgressStatus = {running: false, progress: 0, description: '', error: false}
 
+async function getRemoteBranchHead(repository: string) {
+  const remote = `https://github.com/brawlstarsarthurgg415-byte/${repository}.git`
+  const result = await execFileAsync(
+    'git',
+    ['ls-remote', '--heads', remote, 'refs/heads/android-termux'],
+    {timeout: 12000, maxBuffer: 1024 * 1024},
+  )
+  const match = result.stdout.trim().match(/^([0-9a-f]{40})\s+refs\/heads\/android-termux$/m)
+  if (!match) throw new Error(`Não foi possível localizar a branch android-termux de ${repository} no GitHub.`)
+  return match[1]
+}
+
 async function getMobileReleaseInfo() {
   const home = process.env.HOME || ''
   const repos = [
     {name: 'umbrel-on-android', path: process.env.UMBREL_ROOT || path.join(home, 'umbrel-on-android')},
     {name: 'moby-for-umbrel-on-android', path: process.env.MOBY_ROOT || path.join(home, 'moby-for-umbrel-on-android')},
   ]
-  const [localHeads, remoteBranches] = await Promise.all([
+  const [localHeads, remoteHeads] = await Promise.all([
     Promise.all(repos.map(async (repo) => {
-      const result = await execFileAsync('git', ['rev-parse', 'HEAD'], {cwd: repo.path})
+      const result = await execFileAsync('git', ['rev-parse', '--verify', 'HEAD'], {
+        cwd: repo.path,
+        timeout: 5000,
+        maxBuffer: 1024 * 1024,
+      })
       return result.stdout.trim()
     })),
-    Promise.all(repos.map(async (repo) => {
-      const response = await fetch(`https://api.github.com/repos/brawlstarsarthurgg415-byte/${repo.name}/branches/android-termux`, {
-        headers: {Accept: 'application/vnd.github+json', 'User-Agent': 'Umbrel-Mobile-Updater'},
-        signal: AbortSignal.timeout(12000),
-      })
-      if (!response.ok) throw new Error(`GitHub respondeu HTTP ${response.status} ao consultar ${repo.name}`)
-      return await response.json() as {commit: {sha: string; commit?: {message?: string}}}
-    })),
+    Promise.all(repos.map((repo) => getRemoteBranchHead(repo.name))),
   ])
-  const umbrelSha = remoteBranches[0].commit.sha
-  const mobySha = remoteBranches[1].commit.sha
+  const umbrelSha = remoteHeads[0]
+  const mobySha = remoteHeads[1]
   const manifestHash = createHash('sha256').update(`${umbrelSha}:${mobySha}`).digest('hex')
   const available = umbrelSha !== localHeads[0] || mobySha !== localHeads[1]
   const notes = [
     '## Atualização do Umbrel Mobile',
     '',
-    `Umbrel: ${remoteBranches[0].commit.commit?.message?.split('\n')[0] || umbrelSha.slice(0, 7)}`,
-    `Motor Android: ${remoteBranches[1].commit.commit?.message?.split('\n')[0] || mobySha.slice(0, 7)}`,
+    `Umbrel: ${umbrelSha.slice(0, 7)}`,
+    `Motor Android: ${mobySha.slice(0, 7)}`,
     '',
     'A atualização valida os commits, recompila o motor e tenta restaurar os commits anteriores se a validação falhar.',
   ].join('\n')
