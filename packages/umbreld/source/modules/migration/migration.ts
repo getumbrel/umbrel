@@ -21,7 +21,9 @@ type MigrationDrive = { device: string; isUSB: boolean; isRemovable: boolean; is
 async function listMigrationDrives(): Promise<MigrationDrive[]> {
 	if (isAndroidTermux) return (await import('../../platforms/android-termux/compat/drivelist.ts')).list()
 	const {default: drivelist} = await import('drivelist')
-	return drivelist.list()
+	const drives = await drivelist.list()
+	// drivelist types isUSB as boolean | null; migration logic needs a definite boolean.
+	return drives.map((drive) => ({...drive, isUSB: drive.isUSB ?? false}))
 }
 
 let migrationStatus: ProgressStatus = {
