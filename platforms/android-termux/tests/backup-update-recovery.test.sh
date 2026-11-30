@@ -57,6 +57,7 @@ OLD_MOBY="$(git -C "$MOBY_ROOT" rev-parse HEAD)"
 printf 'new-backend-deps\n' > "$UMBREL_ROOT/packages/umbreld/node_modules/example/state"
 printf 'new-ui-deps\n' > "$UMBREL_ROOT/packages/ui/node_modules/example/state"
 printf 'new-engine\n' > "$MOBY_ROOT/dist/termux-engine"
+printf 'changed-engine-state\n' > "$HOME/.local/share/termux-engine/state.txt"
 for dir in "$UMBREL_ROOT" "$MOBY_ROOT"; do
   printf 'changed\n' >> "$dir/file.txt"
   git -C "$dir" add file.txt
