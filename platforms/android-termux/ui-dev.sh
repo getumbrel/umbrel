@@ -10,6 +10,13 @@ fail() { printf '\n[ERRO] %s\n' "$*" >&2; exit 1; }
 [[ "${PREFIX:-}" == *com.termux* ]] || fail "Execute no Termux nativo, não dentro do Ubuntu/PRoot."
 command -v node >/dev/null 2>&1 || fail "Node.js não instalado. Execute platforms/android-termux/install.sh."
 command -v npm >/dev/null 2>&1 || fail "npm não encontrado."
+
+# Se o Android encerrou o processo durante uma atualização, recuperar os
+# commits anteriores antes de iniciar qualquer serviço do Umbrel.
+if [[ -f "${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}/update-journal.env" ]]; then
+  say "Detectada atualização interrompida; recuperando a versão anterior..."
+  bash "$ROOT/platforms/android-termux/recover-mobile-update.sh" || fail "Não foi possível recuperar a atualização interrompida. Umbrel não será iniciado sobre código inconsistente."
+fi
 node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22 || (a===22 && b>=13) ? 0 : 1)' || fail "A UI exige Node.js >= 22.13.0. Atualize o Node pelo pkg."
 
 if [[ ! -d packages/ui/node_modules ]]; then
