@@ -295,7 +295,9 @@ async function resetInstallation(token) {
   await stopEngine()
   const code=await runLocalScript('reset-mobile.sh')
   if(code!==0) {
-    line('[reset] Reset não terminou. A instalação anterior foi preservada no arquivo de reset; consulte logs.')
+    line('[reset] Reset não terminou. A instalação anterior foi preservada no arquivo de reset; tentando iniciar o que ainda estiver disponível.')
+    await startEngine().catch(error=>line('[engine] '+error.message))
+    await start().catch(error=>line('[start] '+error.message))
     return
   }
   line('[reset] Instalação limpa concluída. Iniciando Umbrel...')
