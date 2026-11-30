@@ -99,7 +99,7 @@ UI_BUILD_MARKER="$ROOT/.git/termux-ui-build-tree"
 if [[ ! -f "$ROOT/packages/ui/dist/index.html" ]] || [[ "$(cat "$UI_BUILD_MARKER" 2>/dev/null || true)" != "$UI_TREE" ]]; then
   say "Gerando a interface otimizada para produção (somente quando o código mudar)..."
   UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run build --prefix packages/ui || fail "A compilação da interface falhou. O painel não será iniciado em modo lento como alternativa."
-  printf '%s\\n' "$UI_TREE" > "$UI_BUILD_MARKER"
+  printf '%s\n' "$UI_TREE" > "$UI_BUILD_MARKER"
 else
   say "Interface de produção já compilada; pulando compilação."
 fi
