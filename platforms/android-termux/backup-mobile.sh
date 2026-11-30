@@ -19,7 +19,11 @@ mkdir "$DEST" 2>/dev/null || die "Já existe backup com este horário: $DEST"
 # Reserve enough free space for an uncompressed data archive plus repository bundles.
 DATA_BYTES="$(du -sk "$DATA_DIR" | awk '{print $1 * 1024}')"
 AVAILABLE_BYTES="$(df -Pk "$BACKUP_ROOT" | awk 'NR==2 {print $4 * 1024}')"
-REQUIRED_BYTES=$((DATA_BYTES + 268435456))
+DEPENDENCY_BYTES=0
+for dep in "$ROOT/packages/umbreld/node_modules" "$ROOT/packages/ui/node_modules"; do
+  [[ -d "$dep" ]] && DEPENDENCY_BYTES=$((DEPENDENCY_BYTES + $(du -sk "$dep" | awk '{print $1 * 1024}')))
+done
+REQUIRED_BYTES=$((DATA_BYTES + DEPENDENCY_BYTES + 268435456))
 (( AVAILABLE_BYTES > REQUIRED_BYTES )) || die "Espaço insuficiente. Dados estimados: $((DATA_BYTES/1024/1024)) MiB; livre: $((AVAILABLE_BYTES/1024/1024)) MiB."
 cleanup(){ local rc=$?; if (( rc != 0 )); then say "Backup incompleto preservado para diagnóstico em $DEST (não use para restauração)."; fi; exit "$rc"; }
 trap cleanup EXIT
@@ -28,6 +32,18 @@ git -C "$ROOT" bundle create "$DEST/umbrel.bundle" --all
 git -C "$MOBY_ROOT" bundle create "$DEST/moby.bundle" --all
 git -C "$ROOT" rev-parse HEAD > "$DEST/umbrel.commit"
 git -C "$MOBY_ROOT" rev-parse HEAD > "$DEST/moby.commit"
+say "Salvando dependências instaladas para permitir rollback completo..."
+if [[ -d "$ROOT/packages/umbreld/node_modules" ]]; then
+  tar -cpf "$DEST/umbreld-node-modules.tar" -C "$ROOT/packages/umbreld" node_modules
+  tar -tf "$DEST/umbreld-node-modules.tar" >/dev/null
+  UMBRELD_DEPS=present
+else UMBRELD_DEPS=absent; fi
+if [[ -d "$ROOT/packages/ui/node_modules" ]]; then
+  tar -cpf "$DEST/ui-node-modules.tar" -C "$ROOT/packages/ui" node_modules
+  tar -tf "$DEST/ui-node-modules.tar" >/dev/null
+  UI_DEPS=present
+else UI_DEPS=absent; fi
+printf 'umbreld_node_modules=%s\nui_node_modules=%s\n' "$UMBRELD_DEPS" "$UI_DEPS" > "$DEST/deps-state.env"
 say "Copiando dados do Umbrel sem interromper nem alterar a origem..."
 tar -cpf "$DEST/umbrel-data.tar" -C "$(dirname "$DATA_DIR")" "$(basename "$DATA_DIR")"
 tar -tf "$DEST/umbrel-data.tar" >/dev/null
@@ -51,10 +67,12 @@ fi
   printf 'moby_commit=%s\n' "$(cat "$DEST/moby.commit")"
   printf 'data_bytes_estimate=%s\n' "$DATA_BYTES"
   printf 'engine_present=%s\n' "$ENGINE_PRESENT"
+  printf 'umbreld_node_modules=%s\n' "$UMBRELD_DEPS"
+  printf 'ui_node_modules=%s\n' "$UI_DEPS"
 } > "$DEST/manifest.txt"
 (
   cd "$DEST"
-  files=( *.bundle *.commit *.tar manifest.txt )
+  files=( *.bundle *.commit *.tar *.env manifest.txt )
   [[ -f termux-engine ]] && files+=(termux-engine)
   sha256sum "${files[@]}" > SHA256SUMS
 )
