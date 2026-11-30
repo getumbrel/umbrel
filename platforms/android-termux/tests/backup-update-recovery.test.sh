@@ -17,6 +17,7 @@ git_init(){
 }
 git_init "$TMP/umbrel"
 git_init "$TMP/moby"
+cp "$ROOT_DIR/platforms/android-termux/backup-mobile.sh" "$TMP/umbrel/platforms/android-termux/backup-mobile.sh"
 printf 'old-backend-deps\n' > "$TMP/umbrel/packages/umbreld/node_modules/example/state"
 printf 'old-ui-deps\n' > "$TMP/umbrel/packages/ui/node_modules/example/state"
 printf 'old-engine\n' > "$TMP/moby/dist/termux-engine"
@@ -32,6 +33,8 @@ BACKUP="$(cat "$UMBREL_BACKUP_DIR/LATEST")"
 tar -xOf "$BACKUP/umbrel-data.tar" "umbrel-data/state.txt" | grep -qx 'persistent-state'
 test -s "$BACKUP/umbrel.bundle"
 test -s "$BACKUP/moby.bundle"
+test -s "$BACKUP/umbrel-repository.tar"
+test -s "$BACKUP/moby-repository.tar"
 test -s "$BACKUP/termux-engine"
 test -s "$BACKUP/umbreld-node-modules.tar"
 test -s "$BACKUP/ui-node-modules.tar"
