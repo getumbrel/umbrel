@@ -102,7 +102,7 @@ if [[ ! -f "$ROOT/packages/ui/dist/index.html" ]] || [[ "$(cat "$UI_BUILD_MARKER
   # configurable heap for the one-time production build without changing runtime limits.
   UI_BUILD_HEAP_MB="${UMBREL_UI_BUILD_HEAP_MB:-2048}"
   say "Limite de memória JavaScript para o build: ${UI_BUILD_HEAP_MB} MB."
-  NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=${UI_BUILD_HEAP_MB}" \\
+  NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=${UI_BUILD_HEAP_MB}" \
     UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run build --prefix packages/ui || fail "A compilação da interface falhou. O painel não será iniciado em modo lento como alternativa."
   printf '%s\n' "$UI_TREE" > "$UI_BUILD_MARKER"
 else
