@@ -1,7 +1,6 @@
 name: CI
 
-on: push
-
+on: [push, workflow_dispatch]
 # Keep only the newest CI run for each branch. Older queued pushes are obsolete.
 concurrency:
   group: ci-${{ github.ref }}
