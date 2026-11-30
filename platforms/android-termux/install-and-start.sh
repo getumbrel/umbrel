@@ -81,10 +81,10 @@ cd "$ROOT"
 
 say "Instalando o comando global umbrel..."
 mkdir -p "$PREFIX/bin"
-cat > "$PREFIX/bin/umbrel" <<EOF
+cat > "$PREFIX/bin/umbrel" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
-ROOT="$ROOT"
-exec node "\$ROOT/platforms/android-termux/console.mjs" "\$@"
+ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
+exec node "$ROOT/platforms/android-termux/console.mjs" "$@"
 EOF
 chmod 700 "$PREFIX/bin/umbrel"
 
@@ -92,6 +92,10 @@ chmod 700 "$PREFIX/bin/umbrel"
 # para status/logs/stop/restart e anuncia o endereço LAN. O motor fica ativo
 # após sair do instalador.
 say "Comando instalado: umbrel"
+if [[ "${UMBREL_RESET_NO_CONSOLE:-0}" == "1" ]]; then
+  say "Instalação limpa preparada. Execute 'umbrel' para iniciar o console."
+  exit 0
+fi
 say "Iniciando Umbrel Mobile no console interativo..."
 # Não mate o motor quando o instalador ceder o terminal ao console.
 trap - EXIT INT TERM
