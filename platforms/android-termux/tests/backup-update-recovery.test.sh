@@ -5,6 +5,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"
 mkdir -p "$HOME" "$TMP/umbrel" "$TMP/moby" "$HOME/umbrel-data" "$HOME/.config/umbrel-termux"
+mkdir -p "$TMP/umbrel/packages/umbreld/node_modules/example" "$TMP/umbrel/packages/ui/node_modules/example" "$TMP/moby/dist"
 git_init(){
   local dir="$1"
   git -C "$dir" init -q
@@ -16,6 +17,9 @@ git_init(){
 }
 git_init "$TMP/umbrel"
 git_init "$TMP/moby"
+printf 'old-backend-deps\n' > "$TMP/umbrel/packages/umbreld/node_modules/example/state"
+printf 'old-ui-deps\n' > "$TMP/umbrel/packages/ui/node_modules/example/state"
+printf 'old-engine\n' > "$TMP/moby/dist/termux-engine"
 printf 'persistent-state\n' > "$HOME/umbrel-data/state.txt"
 printf 'mobile-config\n' > "$HOME/.config/umbrel-termux/config"
 export UMBREL_ROOT="$TMP/umbrel"
@@ -28,14 +32,23 @@ BACKUP="$(cat "$UMBREL_BACKUP_DIR/LATEST")"
 tar -xOf "$BACKUP/umbrel-data.tar" "umbrel-data/state.txt" | grep -qx 'persistent-state'
 test -s "$BACKUP/umbrel.bundle"
 test -s "$BACKUP/moby.bundle"
+test -s "$BACKUP/termux-engine"
 RESTORED="$HOME/umbrel-data-restored-test"
 bash "$ROOT_DIR/platforms/android-termux/restore-mobile-backup.sh" "$BACKUP" "$RESTORED"
 test "$(cat "$RESTORED/state.txt")" = 'persistent-state'
 test "$(cat "$UMBREL_DATA_DIR/state.txt")" = 'persistent-state'
 
-# Simulate a process killed after moving both checkouts forward.
+# Simulate the updater's dependency snapshot before npm ci.
+tar -cpf "$BACKUP/umbreld-node-modules.tar" -C "$TMP/umbrel/packages/umbreld" node_modules
+tar -cpf "$BACKUP/ui-node-modules.tar" -C "$TMP/umbrel/packages/ui" node_modules
+printf 'umbreld_node_modules=present\nui_node_modules=present\n' > "$BACKUP/deps-state.env"
+(cd "$BACKUP" && sha256sum *.bundle *.commit *.tar manifest.txt termux-engine deps-state.env > SHA256SUMS)
+
 OLD_UMBREL="$(git -C "$UMBREL_ROOT" rev-parse HEAD)"
 OLD_MOBY="$(git -C "$MOBY_ROOT" rev-parse HEAD)"
+printf 'new-backend-deps\n' > "$UMBREL_ROOT/packages/umbreld/node_modules/example/state"
+printf 'new-ui-deps\n' > "$UMBREL_ROOT/packages/ui/node_modules/example/state"
+printf 'new-engine\n' > "$MOBY_ROOT/dist/termux-engine"
 for dir in "$UMBREL_ROOT" "$MOBY_ROOT"; do
   printf 'changed\n' >> "$dir/file.txt"
   git -C "$dir" add file.txt
@@ -43,10 +56,13 @@ for dir in "$UMBREL_ROOT" "$MOBY_ROOT"; do
 done
 STATE="$HOME/.local/state/umbrel-mobile"
 mkdir -p "$STATE"
-printf 'PHASE=building\nOLD_UMBREL=%s\nOLD_MOBY=%s\nBACKUP=%s\n' "$OLD_UMBREL" "$OLD_MOBY" "$BACKUP" > "$STATE/update-journal.env"
+printf 'PHASE=dependencies-changing\nOLD_UMBREL=%s\nOLD_MOBY=%s\nBACKUP=%s\n' "$OLD_UMBREL" "$OLD_MOBY" "$BACKUP" > "$STATE/update-journal.env"
 UMBREL_UPDATE_STATE_DIR="$STATE" bash "$ROOT_DIR/platforms/android-termux/recover-mobile-update.sh"
 test "$(git -C "$UMBREL_ROOT" rev-parse HEAD)" = "$OLD_UMBREL"
 test "$(git -C "$MOBY_ROOT" rev-parse HEAD)" = "$OLD_MOBY"
 test ! -e "$STATE/update-journal.env"
 test "$(cat "$UMBREL_DATA_DIR/state.txt")" = 'persistent-state'
-echo "backup + checksum + interrupted-update recovery: PASS"
+test "$(cat "$UMBREL_ROOT/packages/umbreld/node_modules/example/state")" = 'old-backend-deps'
+test "$(cat "$UMBREL_ROOT/packages/ui/node_modules/example/state")" = 'old-ui-deps'
+test "$(cat "$MOBY_ROOT/dist/termux-engine")" = 'old-engine'
+echo "backup + checksum + non-destructive restore + code/dependency/engine crash recovery: PASS"
