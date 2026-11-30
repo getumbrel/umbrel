@@ -209,29 +209,65 @@ async function runMobileUpdate(umbrelSha,mobySha) {
   line('[atualização] Atualização solicitada pela interface web.')
   let errorMessage=false
   try {
+    // Never launch the updater while the previous Umbrel process may still be
+    // mutating files. If it cannot stop cleanly, abort and let finally restart.
+    const previous=child
+    const previousExit=previous ? new Promise(resolve=>previous.once('exit',resolve)) : Promise.resolve()
     await stop(true)
+    if(previous && previous.exitCode===null) {
+      await Promise.race([previousExit,new Promise(resolve=>setTimeout(resolve,10_000))])
+      if(previous.exitCode===null) {
+        try { process.kill(-previous.pid,'SIGKILL') } catch { try { previous.kill('SIGKILL') } catch {} }
+        await Promise.race([previousExit,new Promise(resolve=>setTimeout(resolve,5_000))])
+      }
+      if(previous.exitCode===null) throw new Error('Umbrel não encerrou; atualização cancelada para evitar alterações concorrentes.')
+    }
     const log=await open(LOG,'a')
-    await log.write('\n===== Atualização iniciada '+new Date().toISOString()+' =====\n')
-    const updater=spawn('bash',[path.join(ROOT,'platforms/android-termux/update-mobile.sh')],{
-      cwd:ROOT,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_EXPECTED_UMBREL_SHA:umbrelSha,UMBREL_EXPECTED_MOBY_SHA:mobySha}
-    })
-    await log.close()
-    await saveUpdateStatus({running:true,progress:20,description:'Executando atualização do Umbrel Mobile...',error:false,updaterPid:updater.pid})
-    const code=await new Promise(resolve=>updater.once('exit',resolve))
-    if(code!==0) {
-      errorMessage='A atualização falhou. O Umbrel Mobile tentou restaurar a versão anterior. Consulte os logs.'
-      line('[atualização] Falhou (código '+code+'). O atualizador tentou rollback; iniciando a versão disponível.')
-    } else {
-      line('[atualização] Código atualizado e motor recompilado.')
+    let updater
+    try {
+      await log.write('\n===== Atualização iniciada '+new Date().toISOString()+' =====\n')
+      updater=spawn('bash',[path.join(ROOT,'platforms/android-termux/update-mobile.sh')],{
+        cwd:ROOT,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_EXPECTED_UMBREL_SHA:umbrelSha,UMBREL_EXPECTED_MOBY_SHA:mobySha}
+      })
+      await saveUpdateStatus({running:true,progress:20,description:'Executando atualização protegida por backup...',error:false,updaterPid:updater.pid})
+      const code=await new Promise((resolve,reject)=>{
+        let timedOut=false
+        const timer=setTimeout(()=>{
+          timedOut=true
+          line('[atualização] Tempo limite de 20 minutos excedido; encerrando o atualizador com segurança.')
+          try { process.kill(-updater.pid,'SIGTERM') } catch { try { updater.kill('SIGTERM') } catch {} }
+          setTimeout(()=>{
+            if(updater.exitCode===null) {
+              try { process.kill(-updater.pid,'SIGKILL') } catch { try { updater.kill('SIGKILL') } catch {} }
+            }
+          },5_000).unref?.()
+        },20*60*1000)
+        updater.once('error',error=>{clearTimeout(timer);reject(error)})
+        updater.once('exit',(code,signal)=>{
+          clearTimeout(timer)
+          resolve(timedOut ? 124 : (code ?? (signal ? 128 : 1)))
+        })
+      })
+      if(code!==0) {
+        errorMessage=code===124
+          ? 'A atualização excedeu 20 minutos e foi interrompida. A recuperação automática será executada antes da próxima tentativa.'
+          : 'A atualização falhou. A recuperação automática restaurará o código anterior; consulte os logs.'
+        line('[atualização] Falhou (código '+code+').')
+      } else {
+        line('[atualização] Atualização validada e motor compilado.')
+      }
+    } finally {
+      await log.close()
     }
   } catch(e) {
     errorMessage='Erro durante a atualização: '+(e?.message||String(e))
     line('[atualização] '+(e?.stack||e))
   } finally {
     await saveUpdateStatus(errorMessage
-      ? {running:false,progress:0,description:'Falha na atualização',error:errorMessage}
+      ? {running:false,progress:0,description:'Falha na atualização; recuperação necessária',error:errorMessage}
       : {running:false,progress:100,description:'Atualização concluída',error:false})
     updateRunning=false
+    // Always attempt to bring Umbrel back, even after timeout or rollback.
     await start()
   }
 }
