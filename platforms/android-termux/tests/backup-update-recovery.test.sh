@@ -33,6 +33,9 @@ tar -xOf "$BACKUP/umbrel-data.tar" "umbrel-data/state.txt" | grep -qx 'persisten
 test -s "$BACKUP/umbrel.bundle"
 test -s "$BACKUP/moby.bundle"
 test -s "$BACKUP/termux-engine"
+test -s "$BACKUP/umbreld-node-modules.tar"
+test -s "$BACKUP/ui-node-modules.tar"
+test -s "$BACKUP/termux-config.tar"
 RESTORED="$HOME/umbrel-data-restored-test"
 bash "$ROOT_DIR/platforms/android-termux/restore-mobile-backup.sh" "$BACKUP" "$RESTORED"
 test "$(cat "$RESTORED/state.txt")" = 'persistent-state'
@@ -65,4 +68,22 @@ test "$(cat "$UMBREL_DATA_DIR/state.txt")" = 'persistent-state'
 test "$(cat "$UMBREL_ROOT/packages/umbreld/node_modules/example/state")" = 'old-backend-deps'
 test "$(cat "$UMBREL_ROOT/packages/ui/node_modules/example/state")" = 'old-ui-deps'
 test "$(cat "$MOBY_ROOT/dist/termux-engine")" = 'old-engine'
-echo "backup + checksum + non-destructive restore + code/dependency/engine crash recovery: PASS"
+
+# Verify rollback restores the complete snapshot.
+printf 'new-persistent-state\n' > "$UMBREL_DATA_DIR/state.txt"
+printf 'changed-config\n' > "$HOME/.config/umbrel-termux/config"
+printf 'new-backend-deps\n' > "$UMBREL_ROOT/packages/umbreld/node_modules/example/state"
+printf 'new-ui-deps\n' > "$UMBREL_ROOT/packages/ui/node_modules/example/state"
+printf 'new-engine\n' > "$MOBY_ROOT/dist/termux-engine"
+for dir in "$UMBREL_ROOT" "$MOBY_ROOT"; do
+  printf 'rollback-test\n' >> "$dir/file.txt"
+  git -C "$dir" add file.txt
+  git -C "$dir" commit -qm rollback-test
+done
+bash "$ROOT_DIR/platforms/android-termux/rollback-mobile-backup.sh" "$BACKUP"
+test "$(cat "$UMBREL_DATA_DIR/state.txt")" = 'persistent-state'
+test "$(cat "$HOME/.config/umbrel-termux/config")" = 'mobile-config'
+test "$(cat "$UMBREL_ROOT/packages/umbreld/node_modules/example/state")" = 'old-backend-deps'
+test "$(cat "$UMBREL_ROOT/packages/ui/node_modules/example/state")" = 'old-ui-deps'
+test "$(cat "$MOBY_ROOT/dist/termux-engine")" = 'old-engine'
+echo "backup + checksum + non-destructive restore + crash recovery + full rollback: PASS"
