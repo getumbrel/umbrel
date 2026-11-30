@@ -13,6 +13,15 @@ die(){ printf '[backup][ERRO] %s\n' "$*" >&2; exit 1; }
 command -v git >/dev/null || die "git não encontrado"
 command -v tar >/dev/null || die "tar não encontrado"
 command -v sha256sum >/dev/null || die "sha256sum não encontrado"
+command -v curl >/dev/null || die "curl não encontrado"
+for port in 3000 3001; do
+  if curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 || curl -fsS "http://127.0.0.1:$port/trpc/system.online" >/dev/null 2>&1; then
+    die "Umbrel ainda está ativo na porta $port. Use o comando backup no console para pausar os serviços."
+  fi
+done
+if curl -fsS "http://127.0.0.1:2375/_ping" >/dev/null 2>&1; then
+  die "Termux Engine ainda está ativo. Use o comando backup no console para pausar o motor com segurança."
+fi
 [[ -d "$ROOT/.git" && -d "$MOBY_ROOT/.git" ]] || die "Repositórios do Umbrel/Moby não encontrados"
 [[ -d "$DATA_DIR" ]] || die "Diretório de dados não encontrado: $DATA_DIR. Defina UMBREL_DATA_DIR corretamente; nenhum dado foi alterado."
 mkdir -p "$BACKUP_ROOT"
