@@ -18,25 +18,42 @@ EXPECTED_ROOT="$(sed -n 's/^umbrel_root=//p' "$TARGET/manifest.txt" | head -n1)"
 EXPECTED_MOBY="$(sed -n 's/^moby_root=//p' "$TARGET/manifest.txt" | head -n1)"
 EXPECTED_DATA="$(sed -n 's/^data_dir=//p' "$TARGET/manifest.txt" | head -n1)"
 [[ "$EXPECTED_ROOT" == "$ROOT" && "$EXPECTED_MOBY" == "$MOBY_ROOT" && "$EXPECTED_DATA" == "$DATA_DIR" ]] || die "Backup pertence a outra instalação."
-[[ -d "$ROOT/.git" && -d "$MOBY_ROOT/.git" ]] || die "Repositórios não encontrados."
-OLD_UMBREL="$(cat "$TARGET/umbrel.commit")"
-OLD_MOBY="$(cat "$TARGET/moby.commit")"
-[[ "$OLD_UMBREL" =~ ^[a-f0-9]{40}$ && "$OLD_MOBY" =~ ^[a-f0-9]{40}$ ]] || die "SHA inválido."
-git -C "$ROOT" fetch "$TARGET/umbrel.bundle" "$OLD_UMBREL"
-git -C "$MOBY_ROOT" fetch "$TARGET/moby.bundle" "$OLD_MOBY"
-git -C "$ROOT" cat-file -e "$OLD_UMBREL^{commit}" || die "Commit Umbrel ausente."
-git -C "$MOBY_ROOT" cat-file -e "$OLD_MOBY^{commit}" || die "Commit Moby ausente."
+for archive in umbrel-repository.tar moby-repository.tar umbrel-data.tar; do
+  [[ -s "$TARGET/$archive" ]] || die "Arquivo obrigatório ausente: $archive"
+done
+safe_archive(){
+  local archive="$1" expected="$2"
+  tar -tf "$archive" | awk -v root="$expected" '
+    $0 == root || index($0, root "/") == 1 {
+      if ($0 ~ /(^|\/)\.\.(\/|$)/ || $0 ~ /^\//) exit 1
+      next
+    }
+    { exit 1 }
+  ' || die "Caminhos inesperados no arquivo $archive"
+}
+safe_archive "$TARGET/umbrel-repository.tar" "$(basename "$ROOT")"
+safe_archive "$TARGET/moby-repository.tar" "$(basename "$MOBY_ROOT")"
+safe_archive "$TARGET/umbrel-data.tar" "$(basename "$DATA_DIR")"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-PARENT="$(dirname "$DATA_DIR")"
-TMP="$(mktemp -d "$PARENT/.umbrel-rollback.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
-tar -xpf "$TARGET/umbrel-data.tar" -C "$TMP"
-BASE="$(basename "$DATA_DIR")"
-[[ -d "$TMP/$BASE" ]] || die "Dados do backup não encontrados."
+TMP_ROOT="$(mktemp -d "$(dirname "$ROOT")/.umbrel-code-restore.XXXXXX")"
+TMP_MOBY="$(mktemp -d "$(dirname "$MOBY_ROOT")/.moby-code-restore.XXXXXX")"
+TMP_DATA="$(mktemp -d "$(dirname "$DATA_DIR")/.umbrel-data-restore.XXXXXX")"
+cleanup(){ rm -rf "$TMP_ROOT" "$TMP_MOBY" "$TMP_DATA"; }
+trap cleanup EXIT
+tar -xpf "$TARGET/umbrel-repository.tar" -C "$TMP_ROOT"
+tar -xpf "$TARGET/moby-repository.tar" -C "$TMP_MOBY"
+tar -xpf "$TARGET/umbrel-data.tar" -C "$TMP_DATA"
+[[ -d "$TMP_ROOT/$(basename "$ROOT")/.git" ]] || die "Repositório Umbrel no backup inválido."
+[[ -d "$TMP_MOBY/$(basename "$MOBY_ROOT")/.git" ]] || die "Repositório Moby no backup inválido."
+[[ -d "$TMP_DATA/$(basename "$DATA_DIR")" ]] || die "Dados do Umbrel no backup inválidos."
+# Keep current installations beside the restored copy. Never delete them.
+[[ ! -e "${ROOT}.before-rollback-$STAMP" && ! -e "${MOBY_ROOT}.before-rollback-$STAMP" && ! -e "${DATA_DIR}.before-rollback-$STAMP" ]] || die "Colisão no nome do arquivo de segurança."
+if [[ -e "$ROOT" ]]; then mv "$ROOT" "${ROOT}.before-rollback-$STAMP"; fi
+mv "$TMP_ROOT/$(basename "$ROOT")" "$ROOT"
+if [[ -e "$MOBY_ROOT" ]]; then mv "$MOBY_ROOT" "${MOBY_ROOT}.before-rollback-$STAMP"; fi
+mv "$TMP_MOBY/$(basename "$MOBY_ROOT")" "$MOBY_ROOT"
 if [[ -e "$DATA_DIR" ]]; then mv "$DATA_DIR" "${DATA_DIR}.before-rollback-$STAMP"; fi
-mv "$TMP/$BASE" "$DATA_DIR"
-git -C "$ROOT" reset --hard "$OLD_UMBREL"
-git -C "$MOBY_ROOT" reset --hard "$OLD_MOBY"
+mv "$TMP_DATA/$(basename "$DATA_DIR")" "$DATA_DIR"
 ENGINE_STATE="$(sed -n 's/^engine_present=//p' "$TARGET/manifest.txt" | head -n1)"
 mkdir -p "$MOBY_ROOT/dist"
 if [[ "$ENGINE_STATE" == "true" ]]; then cp -p "$TARGET/termux-engine" "$MOBY_ROOT/dist/termux-engine"
@@ -45,16 +62,16 @@ else die "Manifesto não informa o estado do motor."; fi
 if [[ -f "$TARGET/deps-state.env" ]]; then
   UMBREL_DEPS="$(sed -n 's/^umbreld_node_modules=//p' "$TARGET/deps-state.env" | head -n1)"
   UI_DEPS="$(sed -n 's/^ui_node_modules=//p' "$TARGET/deps-state.env" | head -n1)"
-  rm -rf "$ROOT/packages/umbreld/node_modules" "$ROOT/packages/ui/node_modules"
-  if [[ "$UMBREL_DEPS" == "present" ]]; then tar -xpf "$TARGET/umbreld-node-modules.tar" -C "$ROOT/packages/umbreld"; fi
-  if [[ "$UI_DEPS" == "present" ]]; then tar -xpf "$TARGET/ui-node-modules.tar" -C "$ROOT/packages/ui"; fi
+  if [[ "$UMBREL_DEPS" == "present" ]]; then tar -xpf "$TARGET/umbreld-node-modules.tar" -C "$ROOT/packages/umbreld"
+  elif [[ "$UMBREL_DEPS" != "absent" ]]; then die "Estado das dependências Umbrel inválido."; fi
+  if [[ "$UI_DEPS" == "present" ]]; then tar -xpf "$TARGET/ui-node-modules.tar" -C "$ROOT/packages/ui"
+  elif [[ "$UI_DEPS" != "absent" ]]; then die "Estado das dependências UI inválido."; fi
 fi
 if [[ -f "$TARGET/termux-config.tar" ]]; then
-  CONFIG_DIR="$HOME/.config/umbrel-termux"
-  if [[ -e "$CONFIG_DIR" ]]; then mv "$CONFIG_DIR" "${CONFIG_DIR}.before-rollback-$STAMP"; fi
   mkdir -p "$HOME/.config"
+  if [[ -e "$HOME/.config/umbrel-termux" ]]; then mv "$HOME/.config/umbrel-termux" "$HOME/.config/umbrel-termux.before-rollback-$STAMP"; fi
   tar -xpf "$TARGET/termux-config.tar" -C "$HOME/.config"
 fi
-say "Rollback concluído para $TARGET."
-say "Dados anteriores ao rollback preservados em ${DATA_DIR}.before-rollback-$STAMP (se existiam)."
-say "Backup de segurança do estado anterior ao rollback também foi mantido."
+say "Rollback completo concluído para $TARGET."
+say "Instalações anteriores foram preservadas com o sufixo .before-rollback-$STAMP."
+say "O backup de segurança do estado anterior ao rollback também foi mantido."
