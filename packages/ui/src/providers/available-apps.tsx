@@ -30,12 +30,6 @@ export function AvailableAppsProvider({children}: {children: React.ReactNode}) {
 	})
 	const repos = appsQ.data ?? []
 
-	if (appsQ.isLoading) return null
-
-	if (appsQ.isError || !appsQ.data) {
-		throw new Error('Failed to fetch apps.')
-	}
-
 	const reposKeyed = indexBy(repos, (repo) => repo?.meta.id)
 	const {appsKeyed, ambiguousAppIds} = indexRegistryApps(repos)
 	const apps = repos.flatMap((repo) => repo?.apps ?? []).filter((app) => !ambiguousAppIds.has(app.id))
