@@ -32,6 +32,8 @@ jobs:
       - name: Check shell syntax
         run: |
           bash -n platforms/android-termux/install.sh
+          bash -n platforms/android-termux/backup-mobile.sh
+          bash -n platforms/android-termux/update-mobile.sh
           bash -n platforms/android-termux/doctor.sh
           bash -n platforms/android-termux/runtime/full-diagnostics.sh
           bash -n platforms/android-termux/ui-dev.sh
