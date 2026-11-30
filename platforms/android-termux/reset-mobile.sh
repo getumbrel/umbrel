@@ -2,23 +2,23 @@
 set -Eeuo pipefail
 OWNER="brawlstarsarthurgg415-byte"
 BRANCH="android-termux"
-ROOT="\${UMBREL_ROOT:-$HOME/umbrel-on-android}"
-MOBY_ROOT="\${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
-DATA_DIR="\${UMBREL_DATA_DIR:-$HOME/umbrel-data}"
-ARCHIVE_ROOT="\${UMBREL_RESET_ARCHIVE_DIR:-$HOME/.local/share/umbrel-termux/reset-archives}"
-STATE="\${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
+ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
+MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
+DATA_DIR="${UMBREL_DATA_DIR:-$HOME/umbrel-data}"
+ARCHIVE_ROOT="${UMBREL_RESET_ARCHIVE_DIR:-$HOME/.local/share/umbrel-termux/reset-archives}"
+STATE="${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 ARCHIVE="$ARCHIVE_ROOT/$STAMP"
 die(){ echo "[reset][ERRO] $*" >&2; exit 1; }
 say(){ echo "[reset] $*"; }
-[[ "\${PREFIX:-}" == *com.termux* ]] || die "Execute no Termux nativo."
+[[ "${PREFIX:-}" == *com.termux* ]] || die "Execute no Termux nativo."
 for p in "$ROOT" "$MOBY_ROOT" "$DATA_DIR"; do
   [[ "$p" != "$HOME" && "$p" != "/" && "$p" != "$PREFIX" ]] || die "Caminho perigoso recusado: $p"
 done
 mkdir -p "$ARCHIVE"
 say "Criando backup completo antes do reset..."
 bash "$ROOT/platforms/android-termux/backup-mobile.sh"
-BACKUP_ROOT="\${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}"
+BACKUP_ROOT="${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}"
 BACKUP="$(cat "$BACKUP_ROOT/LATEST")"
 (cd "$BACKUP" && sha256sum -c SHA256SUMS >/dev/null) || die "Backup não validado; reset cancelado."
 printf '%s\n' "$BACKUP" > "$ARCHIVE/BACKUP_PATH"
