@@ -5,9 +5,18 @@ BRANCH="android-termux"
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
 MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
 ENGINE_OUT="$MOBY_ROOT/dist/termux-engine"
-OLD_UMBREL=""
-OLD_MOBY=""
-UPDATED=0
+# Quando o atualizador atualiza o próprio arquivo, o Bash continua executando
+# a cópia antiga já carregada na memória. Reexecutamos a cópia nova e
+# carregamos os SHAs anteriores para que o rollback continue funcionando.
+if [[ "${UMBREL_UPDATER_REEXEC:-0}" == "1" ]]; then
+  OLD_UMBREL="${UMBREL_PREVIOUS_UMBREL_SHA:?SHA anterior do Umbrel ausente}"
+  OLD_MOBY="${UMBREL_PREVIOUS_MOBY_SHA:?SHA anterior do motor ausente}"
+  UPDATED=1
+else
+  OLD_UMBREL=""
+  OLD_MOBY=""
+  UPDATED=0
+fi
 
 say(){ printf '\n[Umbrel Mobile Updater] %s\n' "$*"; }
 fail(){ printf '\n[ERRO] %s\n' "$*" >&2; exit 1; }
@@ -40,8 +49,10 @@ for dir in "$ROOT" "$MOBY_ROOT"; do
   [[ -z "$(git -C "$dir" status --porcelain)" ]] || fail "Há alterações locais em $dir. Faça backup/commit antes; o atualizador não vai sobrescrevê-las."
   [[ "$(git -C "$dir" branch --show-current)" == "$BRANCH" ]] || fail "$dir não está na branch $BRANCH."
 done
-OLD_UMBREL="$(git -C "$ROOT" rev-parse HEAD)"
-OLD_MOBY="$(git -C "$MOBY_ROOT" rev-parse HEAD)"
+if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
+  OLD_UMBREL="$(git -C "$ROOT" rev-parse HEAD)"
+  OLD_MOBY="$(git -C "$MOBY_ROOT" rev-parse HEAD)"
+fi
 
 say "Buscando atualizações oficiais do Umbrel Mobile..."
 git -C "$ROOT" fetch origin "$BRANCH"
@@ -58,6 +69,16 @@ git -C "$MOBY_ROOT" merge-base --is-ancestor "$OLD_MOBY" "origin/$BRANCH" || fai
 UPDATED=1
 git -C "$ROOT" merge --ff-only "origin/$BRANCH"
 git -C "$MOBY_ROOT" merge --ff-only "origin/$BRANCH"
+
+# Recarrega o script atualizado antes de validar. Sem isso, esta execução
+# ainda usa a versão antiga do atualizador (inclusive o typecheck antigo).
+if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
+  say "Reiniciando com a versão atualizada do próprio atualizador..."
+  UMBREL_UPDATER_REEXEC=1 \
+  UMBREL_PREVIOUS_UMBREL_SHA="$OLD_UMBREL" \
+  UMBREL_PREVIOUS_MOBY_SHA="$OLD_MOBY" \
+    exec bash "$ROOT/platforms/android-termux/update-mobile.sh"
+fi
 
 say "Validando/compilando o motor Android..."
 mkdir -p "$MOBY_ROOT/dist"
