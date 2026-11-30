@@ -28,6 +28,10 @@ BACKUP="$(cat "$UMBREL_BACKUP_DIR/LATEST")"
 tar -xOf "$BACKUP/umbrel-data.tar" "umbrel-data/state.txt" | grep -qx 'persistent-state'
 test -s "$BACKUP/umbrel.bundle"
 test -s "$BACKUP/moby.bundle"
+RESTORED="$HOME/umbrel-data-restored-test"
+bash "$ROOT_DIR/platforms/android-termux/restore-mobile-backup.sh" "$BACKUP" "$RESTORED"
+test "$(cat "$RESTORED/state.txt")" = 'persistent-state'
+test "$(cat "$UMBREL_DATA_DIR/state.txt")" = 'persistent-state'
 
 # Simulate a process killed after moving both checkouts forward.
 OLD_UMBREL="$(git -C "$UMBREL_ROOT" rev-parse HEAD)"
