@@ -8,6 +8,11 @@ ENGINE_DATA_DIR="${UMBREL_ENGINE_DATA_DIR:-$HOME/.local/share/termux-engine}"
 BACKUP_ROOT="${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DEST="$BACKUP_ROOT/$STAMP"
+SUFFIX=0
+while [[ -e "$DEST" ]]; do
+  SUFFIX=$((SUFFIX + 1))
+  DEST="$BACKUP_ROOT/${STAMP}-${SUFFIX}"
+done
 say(){ printf '[backup] %s\n' "$*"; }
 die(){ printf '[backup][ERRO] %s\n' "$*" >&2; exit 1; }
 command -v git >/dev/null || die "git não encontrado"
