@@ -1,0 +1,51 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Creates a recoverable snapshot before a mobile update. Never modifies source data.
+set -Eeuo pipefail
+ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
+MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
+DATA_DIR="${UMBREL_DATA_DIR:-$HOME/umbrel-data}"
+BACKUP_ROOT="${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+DEST="$BACKUP_ROOT/$STAMP"
+say(){ printf '[backup] %s\n' "$*"; }
+die(){ printf '[backup][ERRO] %s\n' "$*" >&2; exit 1; }
+command -v git >/dev/null || die "git não encontrado"
+command -v tar >/dev/null || die "tar não encontrado"
+command -v sha256sum >/dev/null || die "sha256sum não encontrado"
+[[ -d "$ROOT/.git" && -d "$MOBY_ROOT/.git" ]] || die "Repositórios do Umbrel/Moby não encontrados"
+[[ -d "$DATA_DIR" ]] || die "Diretório de dados não encontrado: $DATA_DIR. Defina UMBREL_DATA_DIR corretamente; nenhum dado foi alterado."
+mkdir -p "$BACKUP_ROOT"
+mkdir "$DEST" 2>/dev/null || die "Já existe backup com este horário: $DEST"
+# Reserve enough free space for an uncompressed data archive plus repository bundles.
+DATA_BYTES="$(du -sk "$DATA_DIR" | awk '{print $1 * 1024}')"
+AVAILABLE_BYTES="$(df -Pk "$BACKUP_ROOT" | awk 'NR==2 {print $4 * 1024}')"
+REQUIRED_BYTES=$((DATA_BYTES + 268435456))
+(( AVAILABLE_BYTES > REQUIRED_BYTES )) || die "Espaço insuficiente. Dados estimados: $((DATA_BYTES/1024/1024)) MiB; livre: $((AVAILABLE_BYTES/1024/1024)) MiB."
+cleanup(){ local rc=$?; if (( rc != 0 )); then say "Backup incompleto preservado para diagnóstico em $DEST (não use para restauração)."; fi; exit "$rc"; }
+trap cleanup EXIT
+say "Salvando referências Git..."
+git -C "$ROOT" bundle create "$DEST/umbrel.bundle" --all
+git -C "$MOBY_ROOT" bundle create "$DEST/moby.bundle" --all
+git -C "$ROOT" rev-parse HEAD > "$DEST/umbrel.commit"
+git -C "$MOBY_ROOT" rev-parse HEAD > "$DEST/moby.commit"
+say "Copiando dados do Umbrel sem interromper nem alterar a origem..."
+tar -cpf "$DEST/umbrel-data.tar" -C "$(dirname "$DATA_DIR")" "$(basename "$DATA_DIR")"
+tar -tf "$DEST/umbrel-data.tar" >/dev/null
+if [[ -d "$HOME/.config/umbrel-termux" ]]; then
+  tar -cpf "$DEST/termux-config.tar" -C "$HOME/.config" umbrel-termux
+  tar -tf "$DEST/termux-config.tar" >/dev/null
+fi
+{
+  printf 'created_utc=%s\n' "$STAMP"
+  printf 'umbrel_root=%s\n' "$ROOT"
+  printf 'moby_root=%s\n' "$MOBY_ROOT"
+  printf 'data_dir=%s\n' "$DATA_DIR"
+  printf 'umbrel_commit=%s\n' "$(cat "$DEST/umbrel.commit")"
+  printf 'moby_commit=%s\n' "$(cat "$DEST/moby.commit")"
+  printf 'data_bytes_estimate=%s\n' "$DATA_BYTES"
+} > "$DEST/manifest.txt"
+(cd "$DEST" && sha256sum *.bundle *.commit *.tar manifest.txt > SHA256SUMS)
+(cd "$DEST" && sha256sum -c SHA256SUMS >/dev/null)
+printf '%s\n' "$DEST" > "$BACKUP_ROOT/LATEST"
+say "Backup completo e checksum verificado: $DEST"
+say "Os dados originais permaneceram no lugar."
