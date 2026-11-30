@@ -4,7 +4,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"
-mkdir -p "$HOME" "$TMP/umbrel" "$TMP/moby" "$HOME/umbrel-data" "$HOME/.config/umbrel-termux"
+mkdir -p "$HOME" "$TMP/umbrel" "$TMP/moby" "$HOME/umbrel-data" "$HOME/.config/umbrel-termux" "$HOME/.local/share/termux-engine" "$TMP/umbrel/platforms/android-termux"
 mkdir -p "$TMP/umbrel/packages/umbreld/node_modules/example" "$TMP/umbrel/packages/ui/node_modules/example" "$TMP/moby/dist"
 git_init(){
   local dir="$1"
