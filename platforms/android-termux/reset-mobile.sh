@@ -5,6 +5,7 @@ BRANCH="android-termux"
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
 MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
 DATA_DIR="${UMBREL_DATA_DIR:-$HOME/umbrel-data}"
+ENGINE_DATA_DIR="${UMBREL_ENGINE_DATA_DIR:-$HOME/.local/share/termux-engine}"
 ARCHIVE_ROOT="${UMBREL_RESET_ARCHIVE_DIR:-$HOME/.local/share/umbrel-termux/reset-archives}"
 STATE="${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -26,6 +27,7 @@ archive_path(){ local src="$1" name="$2"; if [[ -e "$src" ]]; then mv "$src" "$A
 archive_path "$ROOT" umbrel-repository
 archive_path "$MOBY_ROOT" moby-repository
 archive_path "$DATA_DIR" umbrel-data
+archive_path "$ENGINE_DATA_DIR" termux-engine-data
 archive_path "$HOME/.config/umbrel-termux" termux-config
 archive_path "$STATE" updater-state
 mkdir -p "$(dirname "$ROOT")" "$(dirname "$MOBY_ROOT")" "$(dirname "$DATA_DIR")" "$DATA_DIR"
