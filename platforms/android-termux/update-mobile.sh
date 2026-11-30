@@ -15,8 +15,8 @@ rollback(){
   local status=$?
   if [[ $status -ne 0 && $UPDATED -eq 1 ]]; then
     say "Falha detectada. Restaurando os commits anteriores..."
-    [[ -n "$OLD_UMBREL" ]] && git -C "$ROOT" reset --hard "$OLD_UMBREL" || true
-    [[ -n "$OLD_MOBY" ]] && git -C "$MOBY_ROOT" reset --hard "$OLD_MOBY" || true
+    [[ -n "$OLD_UMBREL" ]] && git -C "$ROOT" reset --hard "$OLD_UMBREL" || true # policy-ok: rollback only inside the code folder, to the saved pre-update commit; never touches user data
+    [[ -n "$OLD_MOBY" ]] && git -C "$MOBY_ROOT" reset --hard "$OLD_MOBY" || true # policy-ok: rollback only inside the engine code folder; never touches user data
     say "Código restaurado. Seus dados em UMBREL_DATA_DIR não foram alterados."
   fi
   exit "$status"
