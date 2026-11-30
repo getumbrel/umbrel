@@ -1,10 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
-ROOT="\${UMBREL_ROOT:-$HOME/umbrel-on-android}"
-MOBY_ROOT="\${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
-DATA_DIR="\${UMBREL_DATA_DIR:-$HOME/umbrel-data}"
-BACKUP_ROOT="\${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}"
-TARGET="\${1:-$(cat "$BACKUP_ROOT/LATEST" 2>/dev/null || true)}"
+ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
+MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
+DATA_DIR="${UMBREL_DATA_DIR:-$HOME/umbrel-data}"
+BACKUP_ROOT="${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}"
+TARGET="${1:-$(cat "$BACKUP_ROOT/LATEST" 2>/dev/null || true)}"
 die(){ echo "[rollback][ERRO] $*" >&2; exit 1; }
 say(){ echo "[rollback] $*"; }
 [[ -n "$TARGET" && -d "$TARGET" ]] || die "Backup não encontrado. Use: rollback [pasta-do-backup]"
@@ -33,7 +33,7 @@ trap 'rm -rf "$TMP"' EXIT
 tar -xpf "$TARGET/umbrel-data.tar" -C "$TMP"
 BASE="$(basename "$DATA_DIR")"
 [[ -d "$TMP/$BASE" ]] || die "Dados do backup não encontrados."
-if [[ -e "$DATA_DIR" ]]; then mv "$DATA_DIR" "\${DATA_DIR}.before-rollback-$STAMP"; fi
+if [[ -e "$DATA_DIR" ]]; then mv "$DATA_DIR" "${DATA_DIR}.before-rollback-$STAMP"; fi
 mv "$TMP/$BASE" "$DATA_DIR"
 git -C "$ROOT" reset --hard "$OLD_UMBREL"
 git -C "$MOBY_ROOT" reset --hard "$OLD_MOBY"
@@ -56,5 +56,5 @@ if [[ -f "$TARGET/termux-config.tar" ]]; then
   tar -xpf "$TARGET/termux-config.tar" -C "$HOME/.config"
 fi
 say "Rollback concluído para $TARGET."
-say "Dados anteriores ao rollback preservados em \${DATA_DIR}.before-rollback-$STAMP (se existiam)."
+say "Dados anteriores ao rollback preservados em ${DATA_DIR}.before-rollback-$STAMP (se existiam)."
 say "Backup de segurança do estado anterior ao rollback também foi mantido."
