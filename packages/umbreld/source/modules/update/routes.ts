@@ -51,7 +51,7 @@ async function getRemoteBranchHead(repository: string) {
   return match[1]
 }
 
-async function getMobileReleaseInfo() {
+async function getMobileReleaseInfo(version: string) {
   const home = process.env.HOME || ''
   const repos = [
     {name: 'umbrel-on-android', path: process.env.UMBREL_ROOT || path.join(home, 'umbrel-on-android')},
@@ -80,7 +80,7 @@ async function getMobileReleaseInfo() {
     '',
     'A atualização valida os commits, recompila o motor e tenta restaurar os commits anteriores se a validação falhar.',
   ].join('\n')
-  return {available, name: `Umbrel Mobile ${umbrelSha.slice(0, 7)}`, releaseNotes: notes, manifestHash, umbrelSha, mobySha}
+  return {available, version, name: `Umbrel Mobile ${umbrelSha.slice(0, 7)}`, releaseNotes: notes, manifestHash, umbrelSha, mobySha}
 }
 
 async function requestMobileUpdate(umbrelSha: string, mobySha: string) {
@@ -105,7 +105,7 @@ const procedures = {
 		}
 	}),
 	check: releaseProcedure.query(({ctx, input}) => {
-		if (isAndroidTermux) return getMobileReleaseInfo()
+		if (isAndroidTermux) return getMobileReleaseInfo(ctx.umbreld.version)
 		return ctx.umbreld.update.checkUpdate(input)
 	}),
 	// Always verifies the release. Skipping verification is only possible as root through
