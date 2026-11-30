@@ -23,6 +23,7 @@ printf 'old-ui-deps\n' > "$TMP/umbrel/packages/ui/node_modules/example/state"
 printf 'old-engine\n' > "$TMP/moby/dist/termux-engine"
 printf 'persistent-state\n' > "$HOME/umbrel-data/state.txt"
 printf 'mobile-config\n' > "$HOME/.config/umbrel-termux/config"
+printf 'engine-state\n' > "$HOME/.local/share/termux-engine/state.txt"
 export UMBREL_ROOT="$TMP/umbrel"
 export MOBY_ROOT="$TMP/moby"
 export UMBREL_DATA_DIR="$HOME/umbrel-data"
@@ -39,6 +40,7 @@ test -s "$BACKUP/termux-engine"
 test -s "$BACKUP/umbreld-node-modules.tar"
 test -s "$BACKUP/ui-node-modules.tar"
 test -s "$BACKUP/termux-config.tar"
+test -s "$BACKUP/termux-engine-data.tar"
 RESTORED="$HOME/umbrel-data-restored-test"
 bash "$ROOT_DIR/platforms/android-termux/restore-mobile-backup.sh" "$BACKUP" "$RESTORED"
 test "$(cat "$RESTORED/state.txt")" = 'persistent-state'
@@ -89,4 +91,5 @@ test "$(cat "$HOME/.config/umbrel-termux/config")" = 'mobile-config'
 test "$(cat "$UMBREL_ROOT/packages/umbreld/node_modules/example/state")" = 'old-backend-deps'
 test "$(cat "$UMBREL_ROOT/packages/ui/node_modules/example/state")" = 'old-ui-deps'
 test "$(cat "$MOBY_ROOT/dist/termux-engine")" = 'old-engine'
+test "$(cat "$HOME/.local/share/termux-engine/state.txt")" = 'engine-state'
 echo "backup + checksum + non-destructive restore + crash recovery + full rollback: PASS"
