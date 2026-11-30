@@ -33,10 +33,15 @@ jobs:
         run: |
           bash -n platforms/android-termux/install.sh
           bash -n platforms/android-termux/backup-mobile.sh
+          bash -n platforms/android-termux/recover-mobile-update.sh
+          bash -n platforms/android-termux/tests/backup-update-recovery.test.sh
           bash -n platforms/android-termux/update-mobile.sh
           bash -n platforms/android-termux/doctor.sh
           bash -n platforms/android-termux/runtime/full-diagnostics.sh
           bash -n platforms/android-termux/ui-dev.sh
+
+      - name: Test backup integrity and crash recovery
+        run: bash platforms/android-termux/tests/backup-update-recovery.test.sh
 
       - name: Check runtime JavaScript
         run: |
