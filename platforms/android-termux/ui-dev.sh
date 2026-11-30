@@ -102,4 +102,4 @@ curl -fsS "$API_READY_URL" >/dev/null || fail "A API não respondeu no endpoint 
 say "API ativa em 127.0.0.1:${API_PORT}."
 say "Iniciando a interface de produção. Abra http://127.0.0.1:3000"
 if [[ "${UMBREL_USE_REAL_BACKEND:-0}" != "1" ]]; then say "ATENÇÃO: bootstrap limitado; não implementa login, instalação de apps nem controles reais."; fi
-UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run preview --prefix packages/ui -- --host 0.0.0.0 --port 3000 --strictPort
+NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=${UI_DEV_HEAP_MB}" UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run dev --prefix packages/ui -- --host 0.0.0.0 --strictPort
