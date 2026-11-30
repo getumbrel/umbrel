@@ -30,11 +30,10 @@ tar -xpf "$BACKUP/umbrel-data.tar" -C "$TMP"
 mv "$TMP/$BASE" "$DEST"
 if [[ -f "$BACKUP/termux-config.tar" ]]; then
   CONFIG_DEST="$HOME/.config/umbrel-termux-restored-$STAMP"
-  mkdir -p "$HOME/.config"
-  tar -xpf "$BACKUP/termux-config.tar" -C "$HOME/.config"
-  if [[ -d "$HOME/.config/umbrel-termux" ]]; then
-    mv "$HOME/.config/umbrel-termux" "$CONFIG_DEST"
-  fi
+  mkdir -p "$TMP/config" "$HOME/.config"
+  tar -xpf "$BACKUP/termux-config.tar" -C "$TMP/config"
+  [[ -d "$TMP/config/umbrel-termux" ]] || { echo "[restore][ERRO] Configuração não encontrada no arquivo." >&2; exit 1; }
+  mv "$TMP/config/umbrel-termux" "$CONFIG_DEST"
 fi
 printf '[restore] Dados restaurados em uma pasta separada: %s\n' "$DEST"
 printf '[restore] A pasta original permaneceu intacta. Revise a cópia antes de qualquer substituição manual.\n'
