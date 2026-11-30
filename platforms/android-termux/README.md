@@ -157,3 +157,30 @@ No Android, a tela **Configurações → Atualização de software** apenas cons
 
 O atualizador de releases do UmbrelOS continua bloqueado no Android. O fluxo Mobile é experimental e ainda precisa de testes reais no aparelho; não é uma atualização transacional de APK/serviço e não substitui backups dos dados.
 
+
+
+## Backup, rollback e reset pelo console
+
+No console interativo iniciado com `umbrel`, estão disponíveis:
+
+| Comando | Ação |
+|---|---|
+| `backup` | Para os serviços, cria backup local verificado e inicia o Umbrel novamente |
+| `rollback` | Faz um backup de segurança do estado atual e restaura o último backup |
+| `rollback /caminho/do/backup` | Restaura um backup específico |
+| `reset CONFIRMAR` | Faz backup, arquiva a instalação atual e prepara uma instalação limpa |
+
+Os backups ficam em `~/.local/share/umbrel-termux/backups`; o arquivo `LATEST`
+aponta para o backup mais recente. Cada snapshot inclui os dois repositórios
+(inclusive alterações locais no diretório de trabalho), histórico Git, dados
+`umbrel-data`, configurações Termux, dependências instaladas, binário do motor
+e dados persistentes do Termux Engine. Os arquivos recebem SHA-256 e são
+verificados antes de qualquer restauração.
+
+O rollback mantém a instalação e os dados que estavam ativos antes da operação
+com o sufixo `.before-rollback-<data>`. O reset preserva a instalação antiga
+em `~/.local/share/umbrel-termux/reset-archives` e mantém a pasta de backups.
+O reset pede a palavra de confirmação literal `CONFIRMAR`; sem ela não executa
+a reinstalação. Nenhuma operação promete recuperação se o armazenamento físico
+falhar ou se o Android encerrar o processo durante uma gravação; mantenha espaço
+livre e não remova manualmente os backups.
