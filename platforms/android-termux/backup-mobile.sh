@@ -4,6 +4,7 @@ set -Eeuo pipefail
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
 MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
 DATA_DIR="${UMBREL_DATA_DIR:-$HOME/umbrel-data}"
+ENGINE_DATA_DIR="${UMBREL_ENGINE_DATA_DIR:-$HOME/.local/share/termux-engine}"
 BACKUP_ROOT="${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DEST="$BACKUP_ROOT/$STAMP"
@@ -18,6 +19,8 @@ mkdir -p "$BACKUP_ROOT"
 mkdir "$DEST" 2>/dev/null || die "Já existe backup com este horário: $DEST"
 # Reserve enough free space for an uncompressed data archive plus repository bundles.
 DATA_BYTES="$(du -sk "$DATA_DIR" | awk '{print $1 * 1024}')"
+ENGINE_DATA_BYTES=0
+[[ -d "$ENGINE_DATA_DIR" ]] && ENGINE_DATA_BYTES="$(du -sk "$ENGINE_DATA_DIR" | awk '{print $1 * 1024}')"
 AVAILABLE_BYTES="$(df -Pk "$BACKUP_ROOT" | awk 'NR==2 {print $4 * 1024}')"
 DEPENDENCY_BYTES=0
 for dep in "$ROOT/packages/umbreld/node_modules" "$ROOT/packages/ui/node_modules"; do
@@ -27,7 +30,7 @@ REPOSITORY_BYTES=0
 for repo_dir in "$ROOT" "$MOBY_ROOT"; do
   REPOSITORY_BYTES=$((REPOSITORY_BYTES + $(du -sk --exclude=node_modules --exclude=dist "$repo_dir" | awk '{print $1 * 1024}')))
 done
-REQUIRED_BYTES=$((DATA_BYTES + DEPENDENCY_BYTES + REPOSITORY_BYTES + 268435456))
+REQUIRED_BYTES=$((DATA_BYTES + ENGINE_DATA_BYTES + DEPENDENCY_BYTES + REPOSITORY_BYTES + 268435456))
 (( AVAILABLE_BYTES > REQUIRED_BYTES )) || die "Espaço insuficiente. Dados estimados: $((DATA_BYTES/1024/1024)) MiB; livre: $((AVAILABLE_BYTES/1024/1024)) MiB."
 cleanup(){ local rc=$?; if (( rc != 0 )); then say "Backup incompleto preservado para diagnóstico em $DEST (não use para restauração)."; fi; exit "$rc"; }
 trap cleanup EXIT
@@ -55,6 +58,11 @@ printf 'umbreld_node_modules=%s\nui_node_modules=%s\n' "$UMBRELD_DEPS" "$UI_DEPS
 say "Copiando dados do Umbrel sem interromper nem alterar a origem..."
 tar -cpf "$DEST/umbrel-data.tar" -C "$(dirname "$DATA_DIR")" "$(basename "$DATA_DIR")"
 tar -tf "$DEST/umbrel-data.tar" >/dev/null
+if [[ -d "$ENGINE_DATA_DIR" ]]; then
+  tar -cpf "$DEST/termux-engine-data.tar" -C "$(dirname "$ENGINE_DATA_DIR")" "$(basename "$ENGINE_DATA_DIR")"
+  tar -tf "$DEST/termux-engine-data.tar" >/dev/null
+  ENGINE_DATA_PRESENT=true
+else ENGINE_DATA_PRESENT=false; fi
 if [[ -d "$HOME/.config/umbrel-termux" ]]; then
   tar -cpf "$DEST/termux-config.tar" -C "$HOME/.config" umbrel-termux
   tar -tf "$DEST/termux-config.tar" >/dev/null
@@ -71,6 +79,8 @@ fi
   printf 'umbrel_root=%s\n' "$ROOT"
   printf 'moby_root=%s\n' "$MOBY_ROOT"
   printf 'data_dir=%s\n' "$DATA_DIR"
+  printf 'engine_data_dir=%s\n' "$ENGINE_DATA_DIR"
+  printf 'engine_data_present=%s\n' "$ENGINE_DATA_PRESENT"
   printf 'umbrel_commit=%s\n' "$(cat "$DEST/umbrel.commit")"
   printf 'moby_commit=%s\n' "$(cat "$DEST/moby.commit")"
   printf 'data_bytes_estimate=%s\n' "$DATA_BYTES"
