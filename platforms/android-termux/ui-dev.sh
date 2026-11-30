@@ -92,6 +92,18 @@ done
 curl -fsS "$API_READY_URL" >/dev/null || fail "A API não respondeu no endpoint de prontidão esperado: $API_READY_URL"
 
 say "API ativa em 127.0.0.1:${API_PORT}."
-say "Iniciando a interface original. Abra http://127.0.0.1:3000"
+# Build the UI once per source tree, then serve the optimized production bundle.
+# This avoids Vite's development module transform/HMR overhead on every browser visit.
+UI_TREE="$(git rev-parse HEAD:packages/ui)"
+UI_BUILD_MARKER="$ROOT/.git/termux-ui-build-tree"
+if [[ ! -f "$ROOT/packages/ui/dist/index.html" ]] || [[ "$(cat "$UI_BUILD_MARKER" 2>/dev/null || true)" != "$UI_TREE" ]]; then
+  say "Gerando a interface otimizada para produção (somente quando o código mudar)..."
+  UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run build --prefix packages/ui || fail "A compilação da interface falhou. O painel não será iniciado em modo lento como alternativa."
+  printf '%s\\n' "$UI_TREE" > "$UI_BUILD_MARKER"
+else
+  say "Interface de produção já compilada; pulando compilação."
+fi
+
+say "Iniciando a interface de produção. Abra http://127.0.0.1:3000"
 if [[ "${UMBREL_USE_REAL_BACKEND:-0}" != "1" ]]; then say "ATENÇÃO: bootstrap limitado; não implementa login, instalação de apps nem controles reais."; fi
-UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run dev --prefix packages/ui -- --host 0.0.0.0
+UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run preview --prefix packages/ui -- --host 0.0.0.0 --port 3000 --strictPort
