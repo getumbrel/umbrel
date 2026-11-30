@@ -82,9 +82,13 @@ fi
 
 say "Validando o código atualizado..."
 npm run typecheck --prefix "$ROOT/packages/umbreld" || fail "A validação TypeScript do Umbreld falhou; rollback será aplicado."
-# O TypeScript da interface pode ultrapassar o heap padrão do Node no Android.
-# 2048 MB por padrão; pode ser ajustado via UMBREL_TYPECHECK_HEAP_MB.
-NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=${UMBREL_TYPECHECK_HEAP_MB:-2048}" npm run typecheck --prefix "$ROOT/packages/ui" || fail "A validação TypeScript da interface falhou; rollback será aplicado."
+# Chamar o tsc diretamente com a flag do Node: evita que npm/shell wrappers
+# iniciem o compilador com o limite padrão de heap detectado no Android.
+# 1536 MB por padrão; ajustável via UMBREL_TYPECHECK_HEAP_MB.
+(
+  cd "$ROOT/packages/ui"
+  node --max-old-space-size="${UMBREL_TYPECHECK_HEAP_MB:-1536}" ./node_modules/typescript/bin/tsc --noEmit
+) || fail "A validação TypeScript da interface falhou; rollback será aplicado."
 
 UPDATED=0
 say "Atualização instalada e motor compilado."
