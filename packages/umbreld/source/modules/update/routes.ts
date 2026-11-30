@@ -22,6 +22,7 @@ import type {ProgressStatus} from '../apps/schema.ts'
 const releaseInput = z
 	.object({
 		releaseUrl: z.string().url().optional(),
+		manualConfirmation: z.literal(true).optional(),
 		manifestHash: z
 			.string()
 			.regex(/^[0-9a-f]{64}$/)
@@ -112,6 +113,11 @@ const procedures = {
 	// `umbreld update --skip-signature-check`, which never goes through the API.
 	install: releaseProcedure.mutation(async ({ctx, input}) => {
 		if (isAndroidTermux) {
+			// Never start an Umbrel Mobile update from a background/implicit call.
+			// The Android UI's explicit “install now” action must send this confirmation.
+			if (input?.manualConfirmation !== true) {
+				throw new TRPCError({code: 'FORBIDDEN', message: 'A atualização do Umbrel Mobile só pode ser iniciada após confirmação manual.'})
+			}
 			if (mobileUpdateStatus.running) throw new TRPCError({code: 'CONFLICT', message: 'Uma atualização já está em andamento.'})
 			const release = await getMobileReleaseInfo(ctx.umbreld.version)
 			if (!release.available || (input?.manifestHash && release.manifestHash !== input.manifestHash)) {
