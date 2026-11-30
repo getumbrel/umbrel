@@ -35,6 +35,13 @@ if [[ -d "$HOME/.config/umbrel-termux" ]]; then
   tar -cpf "$DEST/termux-config.tar" -C "$HOME/.config" umbrel-termux
   tar -tf "$DEST/termux-config.tar" >/dev/null
 fi
+ENGINE_OUT="$MOBY_ROOT/dist/termux-engine"
+if [[ -f "$ENGINE_OUT" ]]; then
+  cp -p "$ENGINE_OUT" "$DEST/termux-engine"
+  ENGINE_PRESENT=true
+else
+  ENGINE_PRESENT=false
+fi
 {
   printf 'created_utc=%s\n' "$STAMP"
   printf 'umbrel_root=%s\n' "$ROOT"
@@ -43,8 +50,14 @@ fi
   printf 'umbrel_commit=%s\n' "$(cat "$DEST/umbrel.commit")"
   printf 'moby_commit=%s\n' "$(cat "$DEST/moby.commit")"
   printf 'data_bytes_estimate=%s\n' "$DATA_BYTES"
+  printf 'engine_present=%s\n' "$ENGINE_PRESENT"
 } > "$DEST/manifest.txt"
-(cd "$DEST" && sha256sum *.bundle *.commit *.tar manifest.txt > SHA256SUMS)
+(
+  cd "$DEST"
+  files=( *.bundle *.commit *.tar manifest.txt )
+  [[ -f termux-engine ]] && files+=(termux-engine)
+  sha256sum "${files[@]}" > SHA256SUMS
+)
 (cd "$DEST" && sha256sum -c SHA256SUMS >/dev/null)
 printf '%s\n' "$DEST" > "$BACKUP_ROOT/LATEST"
 say "Backup completo e checksum verificado: $DEST"
