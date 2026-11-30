@@ -5,7 +5,7 @@ name: Android Termux signed release
 on:
   workflow_dispatch:
   push:
-    branches: [android-termux]
+    branches: [android-termux, claude-patches-review-2026-11-29]
     paths:
       - 'platforms/android-termux/**'
       - 'packages/**'
