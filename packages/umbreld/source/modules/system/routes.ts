@@ -51,6 +51,19 @@ export function setSystemStatus(status: SystemStatus) {
 	systemStatus = status
 }
 
+// A persisted update flag is not proof that an updater is still alive. Check
+// both the PID and its command line to avoid treating a recycled PID as active.
+async function isExpectedMobileProcess(pid: unknown, command: string): Promise<boolean> {
+	if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
+	try {
+		process.kill(pid, 0)
+		const commandLine = await fse.readFile(`/proc/${pid}/cmdline`, 'utf8')
+		return commandLine.includes(command)
+	} catch {
+		return false
+	}
+}
+
 function startPowerAction(
 	umbreld: Umbreld,
 	response: Parameters<typeof runAfterResponse>[0],
@@ -137,9 +150,27 @@ export default router({
 	}),
 	status: publicProcedure.query(async () => {
 		if (isAndroidTermux) {
+			const updatePath = path.join(process.env.HOME || '', '.local/state/umbrel-mobile/update-status.json')
 			try {
-				const update = await fse.readJson(path.join(process.env.HOME || '', '.local/state/umbrel-mobile/update-status.json'))
-				if (update.running || update.error) return 'updating' as const
+				const update = await fse.readJson(updatePath)
+				if (update.running) {
+					const [supervisorAlive, updaterAlive] = await Promise.all([
+						isExpectedMobileProcess(update.supervisorPid, 'console.mjs'),
+						isExpectedMobileProcess(update.updaterPid, 'update-mobile.sh'),
+					])
+					if (supervisorAlive || updaterAlive) return 'updating' as const
+					// Older releases did not record process ownership. A missing/dead
+					// owner means this is an abandoned flag, not an active update.
+					await fse.writeJson(updatePath, {
+						running: false,
+						progress: 0,
+						description: 'A atualização anterior foi interrompida.',
+						error: false,
+						completed: false,
+					}, {spaces: 2})
+				} else if (update.error) {
+					return 'updating' as const
+				}
 			} catch {}
 		}
 		return systemStatus
