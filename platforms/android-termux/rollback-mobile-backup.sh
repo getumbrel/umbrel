@@ -49,6 +49,12 @@ if [[ -f "$TARGET/deps-state.env" ]]; then
   if [[ "$UMBREL_DEPS" == "present" ]]; then tar -xpf "$TARGET/umbreld-node-modules.tar" -C "$ROOT/packages/umbreld"; fi
   if [[ "$UI_DEPS" == "present" ]]; then tar -xpf "$TARGET/ui-node-modules.tar" -C "$ROOT/packages/ui"; fi
 fi
+if [[ -f "$TARGET/termux-config.tar" ]]; then
+  CONFIG_DIR="$HOME/.config/umbrel-termux"
+  if [[ -e "$CONFIG_DIR" ]]; then mv "$CONFIG_DIR" "${CONFIG_DIR}.before-rollback-$STAMP"; fi
+  mkdir -p "$HOME/.config"
+  tar -xpf "$TARGET/termux-config.tar" -C "$HOME/.config"
+fi
 say "Rollback concluído para $TARGET."
 say "Dados anteriores ao rollback preservados em \${DATA_DIR}.before-rollback-$STAMP (se existiam)."
 say "Backup de segurança do estado anterior ao rollback também foi mantido."
