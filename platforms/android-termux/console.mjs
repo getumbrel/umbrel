@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
-import {open, mkdir, readFile, writeFile, unlink, readdir} from 'node:fs/promises'
+import {open, mkdir, readFile, writeFile, unlink, readdir, access} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -174,7 +174,10 @@ async function startEngine() {
     line('[engine] Serviço já responde, mas não consegui identificar seu processo; não vou iniciar uma segunda instância.')
     return
   }
+  try { await access(ENGINE_BIN) } catch { line('[engine] Binário não instalado; seguindo sem o motor.'); return }
   const proc=spawn(ENGINE_BIN,['--root',ENGINE_ROOT,'--listen','127.0.0.1:2375'],{detached:true,stdio:'ignore',env:process.env})
+  const spawnError=await new Promise(resolve=>{proc.once('spawn',()=>resolve(null));proc.once('error',resolve)})
+  if(spawnError) { line('[engine] Não foi possível iniciar o motor: '+spawnError.message); return }
   proc.unref()
   await mkdir(ENGINE_ROOT,{recursive:true})
   await writeFile(ENGINE_PIDFILE,String(proc.pid)+'\\n',{mode:0o600})
@@ -189,6 +192,7 @@ async function startEngine() {
 }
 
 async function start() {
+  await startEngine()
   if (child && child.exitCode===null) { line('[ok] Umbrel já está em execução.'); return }
   await mkdir(STATE,{recursive:true})
   const log=await open(LOG,'a')
@@ -265,20 +269,22 @@ function runLocalScript(scriptName,args=[]) {
 }
 async function createLocalBackup() {
   await stop(true)
+  await stopEngine()
   try {
     const code=await runLocalScript('backup-mobile.sh')
     if(code!==0) throw new Error('Backup falhou (código '+code+').')
     line('[backup] Backup local verificado. Use "rollback" para restaurá-lo.')
-  } finally { await start() }
+  } finally { await startEngine(); await start() }
 }
 async function rollbackLocalBackup(backupPath) {
   await stop(true)
+  await stopEngine()
   try {
     const args=backupPath?[backupPath]:[]
     const code=await runLocalScript('rollback-mobile-backup.sh',args)
     if(code!==0) throw new Error('Rollback falhou (código '+code+').')
     line('[rollback] Versão e dados restaurados do backup.')
-  } finally { await start() }
+  } finally { await startEngine(); await start() }
 }
 async function resetInstallation(token) {
   if(token!=='CONFIRMAR') {
@@ -286,12 +292,14 @@ async function resetInstallation(token) {
     return
   }
   await stop(true)
+  await stopEngine()
   const code=await runLocalScript('reset-mobile.sh')
   if(code!==0) {
     line('[reset] Reset não terminou. A instalação anterior foi preservada no arquivo de reset; consulte logs.')
     return
   }
   line('[reset] Instalação limpa concluída. Iniciando Umbrel...')
+  await startEngine()
   await start()
 }
 
