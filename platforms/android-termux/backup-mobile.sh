@@ -27,9 +27,7 @@ for dep in "$ROOT/packages/umbreld/node_modules" "$ROOT/packages/ui/node_modules
   [[ -d "$dep" ]] && DEPENDENCY_BYTES=$((DEPENDENCY_BYTES + $(du -sk "$dep" | awk '{print $1 * 1024}')))
 done
 REPOSITORY_BYTES=0
-for repo_dir in "$ROOT" "$MOBY_ROOT"; do
-  REPOSITORY_BYTES=$((REPOSITORY_BYTES + $(du -sk --exclude=node_modules --exclude=dist "$repo_dir" | awk '{print $1 * 1024}')))
-done
+REPOSITORY_BYTES=$(( $(du -sk --exclude=node_modules "$ROOT" | awk '{print $1 * 1024}') + $(du -sk --exclude=node_modules --exclude=dist "$MOBY_ROOT" | awk '{print $1 * 1024}') ))
 REQUIRED_BYTES=$((DATA_BYTES + ENGINE_DATA_BYTES + DEPENDENCY_BYTES + REPOSITORY_BYTES + 268435456))
 (( AVAILABLE_BYTES > REQUIRED_BYTES )) || die "Espaço insuficiente. Dados estimados: $((DATA_BYTES/1024/1024)) MiB; livre: $((AVAILABLE_BYTES/1024/1024)) MiB."
 cleanup(){ local rc=$?; if (( rc != 0 )); then say "Backup incompleto preservado para diagnóstico em $DEST (não use para restauração)."; fi; exit "$rc"; }
@@ -37,7 +35,7 @@ trap cleanup EXIT
 say "Salvando referências Git e cópias exatas dos diretórios de código..."
 git -C "$ROOT" bundle create "$DEST/umbrel.bundle" --all
 git -C "$MOBY_ROOT" bundle create "$DEST/moby.bundle" --all
-tar -cpf "$DEST/umbrel-repository.tar" --exclude=node_modules --exclude=dist -C "$(dirname "$ROOT")" "$(basename "$ROOT")"
+tar -cpf "$DEST/umbrel-repository.tar" --exclude=node_modules -C "$(dirname "$ROOT")" "$(basename "$ROOT")"
 tar -cpf "$DEST/moby-repository.tar" --exclude=node_modules --exclude=dist -C "$(dirname "$MOBY_ROOT")" "$(basename "$MOBY_ROOT")"
 tar -tf "$DEST/umbrel-repository.tar" >/dev/null
 tar -tf "$DEST/moby-repository.tar" >/dev/null
