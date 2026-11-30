@@ -32,6 +32,33 @@ rollback(){
 }
 trap rollback EXIT
 
+STATE="${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
+JOURNAL="$STATE/update-journal.env"
+LOCK="$STATE/update.lock"
+mkdir -p "$STATE"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  LOCK_PID="$(cat "$LOCK/pid" 2>/dev/null || true)"
+  if [[ "$LOCK_PID" =~ ^[0-9]+$ ]] && kill -0 "$LOCK_PID" 2>/dev/null; then
+    fail "Outra atualização já está em execução (PID $LOCK_PID)."
+  fi
+  rm -rf "$LOCK"
+  mkdir "$LOCK" || fail "Não foi possível obter o bloqueio de atualização."
+fi
+printf '%s\n' "$" > "$LOCK/pid"
+release_lock(){ rm -rf "$LOCK"; }
+trap release_lock EXIT
+
+# Recupera uma execução interrompida (por exemplo, Android encerrou o processo).
+bash "$ROOT/platforms/android-termux/recover-mobile-update.sh" || fail "Recuperação pendente; atualização cancelada."
+
+write_journal(){
+  local phase="$1"
+  umask 077
+  printf 'PHASE=%s\nOLD_UMBREL=%s\nOLD_MOBY=%s\nBACKUP=%s\nUPDATED_AT=%s\n' \
+    "$phase" "$OLD_UMBREL" "$OLD_MOBY" "${BACKUP_PATH:-}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$JOURNAL.tmp"
+  mv "$JOURNAL.tmp" "$JOURNAL"
+}
+
 [[ "${PREFIX:-}" == *com.termux* ]] || fail "Execute no Termux nativo."
 for bin in git node npm go curl; do command -v "$bin" >/dev/null 2>&1 || fail "Ferramenta ausente: $bin. Execute o instalador primeiro."; done
 [[ -d "$ROOT/.git" && -d "$MOBY_ROOT/.git" ]] || fail "Umbrel ou motor não encontrado. Execute install-and-start.sh primeiro."
@@ -61,6 +88,8 @@ if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
   bash "$ROOT/platforms/android-termux/backup-mobile.sh" || fail "Backup não concluído; atualização cancelada sem alterações."
   BACKUP_PATH="$(cat "${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}/LATEST")"
   say "Backup confirmado em: $BACKUP_PATH"
+  (cd "$BACKUP_PATH" && sha256sum -c SHA256SUMS >/dev/null) || fail "O checksum do backup não confere."
+  write_journal "prepared"
 fi
 
 say "Buscando atualizações oficiais do Umbrel Mobile..."
@@ -76,8 +105,10 @@ git -C "$ROOT" merge-base --is-ancestor "$OLD_UMBREL" "origin/$BRANCH" || fail "
 git -C "$MOBY_ROOT" merge-base --is-ancestor "$OLD_MOBY" "origin/$BRANCH" || fail "Atualização do motor não é fast-forward; nenhuma alteração aplicada."
 
 UPDATED=1
+write_journal "applying"
 git -C "$ROOT" merge --ff-only "origin/$BRANCH"
 git -C "$MOBY_ROOT" merge --ff-only "origin/$BRANCH"
+write_journal "building"
 
 # Recarrega o script atualizado antes de validar. Sem isso, esta execução
 # ainda usa a versão antiga do atualizador (inclusive o typecheck antigo).
@@ -91,7 +122,11 @@ fi
 
 say "Validando/compilando o motor Android..."
 mkdir -p "$MOBY_ROOT/dist"
-(cd "$MOBY_ROOT/platforms/android-termux" && GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$ENGINE_OUT" ./cmd/termux-engine)
+ENGINE_TMP="$ENGINE_OUT.tmp.$"
+rm -f "$ENGINE_TMP"
+(cd "$MOBY_ROOT/platforms/android-termux" && GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$ENGINE_TMP" ./cmd/termux-engine)
+chmod 0755 "$ENGINE_TMP"
+mv -f "$ENGINE_TMP" "$ENGINE_OUT"
 
 # Só reinstalar dependências quando os manifestos/lockfiles realmente mudarem.
 # Atualizações comuns de código não devem baixar/reinstalar centenas de pacotes.
@@ -120,7 +155,9 @@ npm run typecheck --prefix "$ROOT/packages/umbreld" || fail "A validação TypeS
   node --max-old-space-size="${UMBREL_TYPECHECK_HEAP_MB:-1536}" ./node_modules/typescript/bin/tsc --noEmit
 ) || fail "A validação TypeScript da interface falhou; rollback será aplicado."
 
+write_journal "committed"
 UPDATED=0
+rm -f "$JOURNAL"
 say "Atualização instalada e motor compilado."
 say "Inicie novamente com: UMBREL_USE_REAL_BACKEND=1 bash \"$ROOT/platforms/android-termux/ui-dev.sh\""
 say "Dados e configurações em UMBREL_DATA_DIR foram preservados."
