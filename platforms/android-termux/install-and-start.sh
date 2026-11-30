@@ -94,6 +94,7 @@ chmod 700 "$PREFIX/bin/umbrel"
 say "Comando instalado: umbrel"
 if [[ "${UMBREL_RESET_NO_CONSOLE:-0}" == "1" ]]; then
   say "Instalação limpa preparada. Execute 'umbrel' para iniciar o console."
+  trap - EXIT INT TERM
   exit 0
 fi
 say "Iniciando Umbrel Mobile no console interativo..."
