@@ -46,7 +46,15 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 printf '%s\n' "$" > "$LOCK/pid"
 release_lock(){ rm -rf "$LOCK"; }
-trap release_lock EXIT
+on_exit(){
+  local rc=$?
+  release_lock
+  if (( rc != 0 )); then
+    (exit "$rc")
+    rollback
+  fi
+}
+trap on_exit EXIT
 
 # Recupera uma execução interrompida (por exemplo, Android encerrou o processo).
 bash "$ROOT/platforms/android-termux/recover-mobile-update.sh" || fail "Recuperação pendente; atualização cancelada."
