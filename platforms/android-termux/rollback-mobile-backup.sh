@@ -63,6 +63,8 @@ mv "$TMP_DATA/$(basename "$DATA_DIR")" "$DATA_DIR"
 if [[ "$ENGINE_DATA_PRESENT" == "true" ]]; then
   if [[ -e "$ENGINE_DATA_DIR" ]]; then mv "$ENGINE_DATA_DIR" "${ENGINE_DATA_DIR}.before-rollback-$STAMP"; fi
   mv "$TMP_ENGINE/$(basename "$ENGINE_DATA_DIR")" "$ENGINE_DATA_DIR"
+elif [[ -e "$ENGINE_DATA_DIR" ]]; then
+  mv "$ENGINE_DATA_DIR" "${ENGINE_DATA_DIR}.before-rollback-$STAMP"
 fi
 ENGINE_STATE="$(sed -n 's/^engine_present=//p' "$TARGET/manifest.txt" | head -n1)"
 mkdir -p "$MOBY_ROOT/dist"
