@@ -1,6 +1,7 @@
 import {useTranslation} from 'react-i18next'
 
 import {Cover, CoverRetryActions} from '@/components/ui/cover'
+import {AUTH_TOKEN_LOCAL_STORAGE_KEY} from '@/modules/auth/shared'
 import {RouterOutput, trpcReact} from '@/trpc/trpc'
 
 export function useUpdate({onMutate, onSuccess}: {onMutate?: () => void; onSuccess?: (didWork: boolean) => void}) {
@@ -18,10 +19,15 @@ export function useUpdate({onMutate, onSuccess}: {onMutate?: () => void; onSucce
 
 export function UpdatingCover({onRetry}: {onRetry: () => void}) {
 	const {t} = useTranslation()
-	const latestVersionQ = trpcReact.update.check.useQuery()
+	// The system status endpoint is public, so an interrupted update can show
+	// this cover before the user has logged in. Do not call private update/user
+	// procedures until a browser credential is available.
+	const hasAuthToken = Boolean(localStorage.getItem(AUTH_TOKEN_LOCAL_STORAGE_KEY))
+	const latestVersionQ = trpcReact.update.check.useQuery(undefined, {enabled: hasAuthToken})
 	const utils = trpcReact.useUtils()
-	const isOwner = trpcReact.user.get.useQuery().data?.role === 'owner'
+	const isOwner = trpcReact.user.get.useQuery(undefined, {enabled: hasAuthToken}).data?.role === 'owner'
 	const updateStatusQ = trpcReact.update.status.useQuery(undefined, {
+		enabled: hasAuthToken,
 		refetchInterval: 500,
 	})
 	// Events keep progress moving between polls. Polling stays as the fallback
@@ -30,7 +36,7 @@ export function UpdatingCover({onRetry}: {onRetry: () => void}) {
 	trpcReact.eventBus.listen.useSubscription(
 		{event: 'system:update-status'},
 		{
-			enabled: isOwner,
+			enabled: hasAuthToken && isOwner,
 			onData: (data) => {
 				utils.update.status.cancel()
 				utils.update.status.setData(undefined, data as RouterOutput['update']['status'])
