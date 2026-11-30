@@ -339,6 +339,7 @@ async function runMobileUpdate(umbrelSha,mobySha) {
       }
       if(previous.exitCode===null) throw new Error('Umbrel não encerrou; atualização cancelada para evitar alterações concorrentes.')
     }
+    await stopEngine()
     const log=await open(LOG,'a')
     let updater
     try {
@@ -384,7 +385,8 @@ async function runMobileUpdate(umbrelSha,mobySha) {
       ? {running:false,progress:0,description:'Falha na atualização; recuperação necessária',error:errorMessage}
       : {running:false,progress:100,description:'Atualização concluída',error:false})
     updateRunning=false
-    // Always attempt to bring Umbrel back, even after timeout or rollback.
+    // Restore the engine and Umbrel even after timeout or rollback.
+    await startEngine()
     await start()
   }
 }
