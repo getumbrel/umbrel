@@ -29,7 +29,7 @@ command -v pkg >/dev/null 2>&1 || fail "Gerenciador pkg do Termux não encontrad
 
 say "Instalando ferramentas-base (Node, Git, Go e utilitários)..."
 pkg update -y
-pkg install -y nodejs-lts git curl jq golang
+pkg install -y nodejs-lts git curl jq golang rsync
 
 if [[ ! -d "$ROOT/.git" ]]; then
   say "Baixando Umbrel Android..."
