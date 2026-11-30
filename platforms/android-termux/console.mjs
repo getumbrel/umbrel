@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
-import {open, mkdir, readFile, writeFile, unlink} from 'node:fs/promises'
+import {open, mkdir, readFile, writeFile, unlink, readdir} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -13,6 +13,10 @@ import {randomBytes} from 'node:crypto'
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..')
 const SCRIPT = path.join(ROOT, 'platforms/android-termux/ui-dev.sh')
 const STATE = path.join(os.homedir(), '.local/state/umbrel-mobile')
+const MOBY_ROOT = process.env.MOBY_ROOT || path.join(os.homedir(),'moby-for-umbrel-on-android')
+const ENGINE_ROOT = process.env.UMBREL_ENGINE_DATA_DIR || path.join(os.homedir(),'.local/share/termux-engine')
+const ENGINE_BIN = path.join(MOBY_ROOT,'dist/termux-engine')
+const ENGINE_PIDFILE = path.join(ENGINE_ROOT,'engine.pid')
 const LOG = path.join(STATE, 'umbrel.log')
 const PIDFILE = path.join(STATE, 'supervisor.json')
 const UPDATE_STATUS = path.join(STATE, 'update-status.json')
@@ -122,6 +126,68 @@ async function saveState() {
   await mkdir(STATE,{recursive:true})
   await writeFile(PIDFILE,JSON.stringify({pid:child?.pid||null,startedAt:new Date().toISOString(),log:LOG},null,2))
 }
+async function findEnginePid() {
+  const entries=await readdir('/proc').catch(()=>[])
+  for(const entry of entries) {
+    if(!/^\\d+$/.test(entry)) continue
+    const cmd=await readFile('/proc/'+entry+'/cmdline','utf8').catch(()=> '')
+    if(cmd.includes(ENGINE_BIN) && cmd.includes(ENGINE_ROOT)) return Number(entry)
+  }
+  return null
+}
+async function enginePing() {
+  try { const response=await fetch('http://127.0.0.1:2375/_ping',{signal:AbortSignal.timeout(700)}); return response.ok }
+  catch { return false }
+}
+async function stopEngine() {
+  const pid=await findEnginePid()
+  if(!pid) {
+    if(await enginePing()) throw new Error('Termux Engine respondeu, mas não consegui identificar com segurança o processo. Não vou arquivar os dados enquanto ele pode estar ativo.')
+    try { await unlink(ENGINE_PIDFILE) } catch {}
+    return
+  }
+  line('[engine] Pausando o Termux Engine para proteger o snapshot...')
+  try { process.kill(pid,'SIGTERM') } catch {}
+  for(let i=0;i<50;i++) {
+    if(!(await findEnginePid())) break
+    await new Promise(resolve=>setTimeout(resolve,100))
+  }
+  const stillRunning=await findEnginePid()
+  if(stillRunning) {
+    try { process.kill(stillRunning,'SIGKILL') } catch {}
+    for(let i=0;i<20;i++) {
+      if(!(await findEnginePid())) break
+      await new Promise(resolve=>setTimeout(resolve,100))
+    }
+  }
+  if(await findEnginePid()) throw new Error('Não foi possível parar o Termux Engine; backup/rollback/reset cancelado.')
+  try { await unlink(ENGINE_PIDFILE) } catch {}
+}
+async function startEngine() {
+  if(await findEnginePid()) {
+    const pid=await findEnginePid()
+    await mkdir(ENGINE_ROOT,{recursive:true})
+    await writeFile(ENGINE_PIDFILE,String(pid)+'\\n',{mode:0o600})
+    return
+  }
+  if(await enginePing()) {
+    line('[engine] Serviço já responde, mas não consegui identificar seu processo; não vou iniciar uma segunda instância.')
+    return
+  }
+  const proc=spawn(ENGINE_BIN,['--root',ENGINE_ROOT,'--listen','127.0.0.1:2375'],{detached:true,stdio:'ignore',env:process.env})
+  proc.unref()
+  await mkdir(ENGINE_ROOT,{recursive:true})
+  await writeFile(ENGINE_PIDFILE,String(proc.pid)+'\\n',{mode:0o600})
+  for(let i=0;i<50;i++) {
+    if(await enginePing()) { line('[engine] Termux Engine ativo.'); return }
+    if(proc.exitCode!==null) break
+    await new Promise(resolve=>setTimeout(resolve,200))
+  }
+  try { process.kill(proc.pid,'SIGTERM') } catch {}
+  try { await unlink(ENGINE_PIDFILE) } catch {}
+  line('[engine] Motor indisponível; Umbrel seguirá sem ele.')
+}
+
 async function start() {
   if (child && child.exitCode===null) { line('[ok] Umbrel já está em execução.'); return }
   await mkdir(STATE,{recursive:true})
