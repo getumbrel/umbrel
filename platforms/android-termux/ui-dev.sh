@@ -98,7 +98,12 @@ UI_TREE="$(git rev-parse HEAD:packages/ui)"
 UI_BUILD_MARKER="$ROOT/.git/termux-ui-build-tree"
 if [[ ! -f "$ROOT/packages/ui/dist/index.html" ]] || [[ "$(cat "$UI_BUILD_MARKER" 2>/dev/null || true)" != "$UI_TREE" ]]; then
   say "Gerando a interface otimizada para produção (somente quando o código mudar)..."
-  UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run build --prefix packages/ui || fail "A compilação da interface falhou. O painel não será iniciado em modo lento como alternativa."
+  # Android may expose a conservative default V8 heap (~1 GB). Give Vite a larger,
+  # configurable heap for the one-time production build without changing runtime limits.
+  UI_BUILD_HEAP_MB="${UMBREL_UI_BUILD_HEAP_MB:-2048}"
+  say "Limite de memória JavaScript para o build: ${UI_BUILD_HEAP_MB} MB."
+  NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=${UI_BUILD_HEAP_MB}" \\
+    UMBREL_TERMUX_UI=1 UMBREL_API_ORIGIN="http://127.0.0.1:${API_PORT}" npm run build --prefix packages/ui || fail "A compilação da interface falhou. O painel não será iniciado em modo lento como alternativa."
   printf '%s\n' "$UI_TREE" > "$UI_BUILD_MARKER"
 else
   say "Interface de produção já compilada; pulando compilação."
