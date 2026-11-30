@@ -2,16 +2,16 @@
 set -Eeuo pipefail
 
 BRANCH="android-termux"
-ROOT="\${UMBREL_ROOT:-$HOME/umbrel-on-android}"
-MOBY_ROOT="\${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
+ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
+MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
 ENGINE_OUT="$MOBY_ROOT/dist/termux-engine"
-STATE="\${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
+STATE="${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
 JOURNAL="$STATE/update-journal.env"
 LOCK="$STATE/update.lock"
-BACKUP_PATH="\${UMBREL_BACKUP_PATH:-}"
-if [[ "\${UMBREL_UPDATER_REEXEC:-0}" == "1" ]]; then
-  OLD_UMBREL="\${UMBREL_PREVIOUS_UMBREL_SHA:?SHA anterior do Umbrel ausente}"
-  OLD_MOBY="\${UMBREL_PREVIOUS_MOBY_SHA:?SHA anterior do motor ausente}"
+BACKUP_PATH="${UMBREL_BACKUP_PATH:-}"
+if [[ "${UMBREL_UPDATER_REEXEC:-0}" == "1" ]]; then
+  OLD_UMBREL="${UMBREL_PREVIOUS_UMBREL_SHA:?SHA anterior do Umbrel ausente}"
+  OLD_MOBY="${UMBREL_PREVIOUS_MOBY_SHA:?SHA anterior do motor ausente}"
   UPDATED=1
 else
   OLD_UMBREL=""
@@ -81,12 +81,12 @@ else
 fi
 trap on_exit EXIT
 
-[[ "\${PREFIX:-}" == *com.termux* ]] || fail "Execute no Termux nativo."
+[[ "${PREFIX:-}" == *com.termux* ]] || fail "Execute no Termux nativo."
 for bin in git node npm go curl tar sha256sum; do command -v "$bin" >/dev/null 2>&1 || fail "Ferramenta ausente: $bin. Execute o instalador primeiro."; done
 [[ -d "$ROOT/.git" && -d "$MOBY_ROOT/.git" ]] || fail "Umbrel ou motor não encontrado. Execute install-and-start.sh primeiro."
 
 # A process killed by Android leaves a journal. Recover it before any new update.
-if [[ "\${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
+if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
   bash "$ROOT/platforms/android-termux/recover-mobile-update.sh" || fail "Recuperação pendente; atualização cancelada."
 fi
 
@@ -102,7 +102,7 @@ for dir in "$ROOT" "$MOBY_ROOT"; do
   [[ -z "$(git -C "$dir" status --porcelain)" ]] || fail "Há alterações locais em $dir. O atualizador não vai sobrescrevê-las."
   [[ "$(git -C "$dir" branch --show-current)" == "$BRANCH" ]] || fail "$dir não está na branch $BRANCH."
 done
-if [[ "\${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
+if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
   OLD_UMBREL="$(git -C "$ROOT" rev-parse HEAD)"
   OLD_MOBY="$(git -C "$MOBY_ROOT" rev-parse HEAD)"
 fi
@@ -122,7 +122,7 @@ refresh_backup_checksums(){
     [[ -f deps-state.env ]] && files+=(deps-state.env)
     [[ -f umbreld-node-modules.tar ]] && files+=(umbreld-node-modules.tar)
     [[ -f ui-node-modules.tar ]] && files+=(ui-node-modules.tar)
-    sha256sum "\${files[@]}" > SHA256SUMS.tmp
+    sha256sum "${files[@]}" > SHA256SUMS.tmp
     mv SHA256SUMS.tmp SHA256SUMS
   )
 }
@@ -158,10 +158,10 @@ snapshot_dependencies(){
   write_journal "dependencies-changing"
 }
 
-if [[ "\${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
+if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
   say "Criando backup verificável antes de atualizar..."
   bash "$ROOT/platforms/android-termux/backup-mobile.sh" || fail "Backup não concluído; atualização cancelada."
-  BACKUP_PATH="$(cat "\${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}/LATEST")"
+  BACKUP_PATH="$(cat "${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}/LATEST")"
   (cd "$BACKUP_PATH" && sha256sum -c SHA256SUMS >/dev/null) || fail "O checksum do backup não confere."
   write_journal "prepared"
 else
@@ -172,10 +172,10 @@ fi
 say "Buscando atualizações oficiais do Umbrel Mobile..."
 git -C "$ROOT" fetch origin "$BRANCH"
 git -C "$MOBY_ROOT" fetch origin "$BRANCH"
-if [[ -n "\${UMBREL_EXPECTED_UMBREL_SHA:-}" && "$(git -C "$ROOT" rev-parse "origin/$BRANCH")" != "$UMBREL_EXPECTED_UMBREL_SHA" ]]; then
+if [[ -n "${UMBREL_EXPECTED_UMBREL_SHA:-}" && "$(git -C "$ROOT" rev-parse "origin/$BRANCH")" != "$UMBREL_EXPECTED_UMBREL_SHA" ]]; then
   fail "A branch do Umbrel mudou depois da verificação. Verifique novamente."
 fi
-if [[ -n "\${UMBREL_EXPECTED_MOBY_SHA:-}" && "$(git -C "$MOBY_ROOT" rev-parse "origin/$BRANCH")" != "$UMBREL_EXPECTED_MOBY_SHA" ]]; then
+if [[ -n "${UMBREL_EXPECTED_MOBY_SHA:-}" && "$(git -C "$MOBY_ROOT" rev-parse "origin/$BRANCH")" != "$UMBREL_EXPECTED_MOBY_SHA" ]]; then
   fail "A branch do motor mudou depois da verificação. Verifique novamente."
 fi
 git -C "$ROOT" merge-base --is-ancestor "$OLD_UMBREL" "origin/$BRANCH" || fail "Atualização do Umbrel não é fast-forward."
@@ -188,7 +188,7 @@ git -C "$MOBY_ROOT" merge --ff-only "origin/$BRANCH"
 write_journal "building"
 
 # Re-exec the newly downloaded updater while preserving lock, backup and old commits.
-if [[ "\${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
+if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
   say "Reiniciando com a versão atualizada do atualizador..."
   exec env \
     UMBREL_UPDATER_REEXEC=1 \
@@ -221,7 +221,7 @@ say "Validando o código atualizado..."
 npm run typecheck --prefix "$ROOT/packages/umbreld" || fail "A validação TypeScript do Umbreld falhou."
 (
   cd "$ROOT/packages/ui"
-  node --max-old-space-size="\${UMBREL_TYPECHECK_HEAP_MB:-1536}" ./node_modules/typescript/bin/tsc --noEmit
+  node --max-old-space-size="${UMBREL_TYPECHECK_HEAP_MB:-1536}" ./node_modules/typescript/bin/tsc --noEmit
 ) || fail "A validação TypeScript da interface falhou."
 
 write_journal "committed"
