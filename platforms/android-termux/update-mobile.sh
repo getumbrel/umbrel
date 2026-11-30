@@ -54,6 +54,15 @@ if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
   OLD_MOBY="$(git -C "$MOBY_ROOT" rev-parse HEAD)"
 fi
 
+# O snapshot vem ANTES de fetch/merge/build. Se faltar espaço ou o backup falhar,
+# a atualização aborta sem tocar nos repositórios nem nos dados.
+if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
+  say "Criando backup verificável antes de atualizar..."
+  bash "$ROOT/platforms/android-termux/backup-mobile.sh" || fail "Backup não concluído; atualização cancelada sem alterações."
+  BACKUP_PATH="$(cat "${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}/LATEST")"
+  say "Backup confirmado em: $BACKUP_PATH"
+fi
+
 say "Buscando atualizações oficiais do Umbrel Mobile..."
 git -C "$ROOT" fetch origin "$BRANCH"
 git -C "$MOBY_ROOT" fetch origin "$BRANCH"
