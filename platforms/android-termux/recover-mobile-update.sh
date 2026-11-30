@@ -1,8 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
-ROOT="\${UMBREL_ROOT:-$HOME/umbrel-on-android}"
-MOBY_ROOT="\${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
-STATE="\${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
+ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
+MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
+STATE="${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
 JOURNAL="$STATE/update-journal.env"
 LOCK="$STATE/update.lock"
 say(){ printf '[recovery] %s\n' "$*"; }
