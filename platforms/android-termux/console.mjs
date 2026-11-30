@@ -113,7 +113,11 @@ async function startMdns() {
   try { socket.addMembership('224.0.0.251'); socket.setMulticastTTL(255); mdns=socket; line('[rede] Anunciando umbrel.local via mDNS (melhor esforço).') }
   catch(e){ socket.close(); line('[rede] mDNS não permitido pelo Android: '+e.message) }
 }
-async function saveUpdateStatus(status) { await mkdir(STATE,{recursive:true}); await writeFile(UPDATE_STATUS,JSON.stringify(status,null,2),{mode:0o600}) }
+async function saveUpdateStatus(status) {
+  await mkdir(STATE,{recursive:true})
+  const persisted = status.running ? {...status,supervisorPid:process.pid} : status
+  await writeFile(UPDATE_STATUS,JSON.stringify(persisted,null,2),{mode:0o600})
+}
 async function saveState() {
   await mkdir(STATE,{recursive:true})
   await writeFile(PIDFILE,JSON.stringify({pid:child?.pid||null,startedAt:new Date().toISOString(),log:LOG},null,2))
@@ -212,6 +216,7 @@ async function runMobileUpdate(umbrelSha,mobySha) {
       cwd:ROOT,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_EXPECTED_UMBREL_SHA:umbrelSha,UMBREL_EXPECTED_MOBY_SHA:mobySha}
     })
     await log.close()
+    await saveUpdateStatus({running:true,progress:20,description:'Executando atualização do Umbrel Mobile...',error:false,updaterPid:updater.pid})
     const code=await new Promise(resolve=>updater.once('exit',resolve))
     if(code!==0) {
       errorMessage='A atualização falhou. O Umbrel Mobile tentou restaurar a versão anterior. Consulte os logs.'
