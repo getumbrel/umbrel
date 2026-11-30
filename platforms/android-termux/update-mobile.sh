@@ -27,7 +27,7 @@ restore_snapshot_payload(){
     say "Backup não passou na verificação; não vou extrair arquivos dele."
     return 1
   }
-  if [[ -f "$BACKUP_PATH/deps-state.env" ]]; then
+  if [[ -f "$BACKUP_PATH/deps-state.env" && -f "$JOURNAL" ]] && grep -qx 'PHASE=dependencies-changing' "$JOURNAL"; then
     local umbrel_state ui_state
     umbrel_state="$(sed -n 's/^umbreld_node_modules=//p' "$BACKUP_PATH/deps-state.env" | head -n1)"
     ui_state="$(sed -n 's/^ui_node_modules=//p' "$BACKUP_PATH/deps-state.env" | head -n1)"
@@ -155,6 +155,7 @@ snapshot_dependencies(){
   refresh_backup_checksums
   (cd "$BACKUP_PATH" && sha256sum -c SHA256SUMS >/dev/null) || fail "Snapshot de dependências não passou na verificação."
   say "Dependências atuais protegidas no backup."
+  write_journal "dependencies-changing"
 }
 
 if [[ "\${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
