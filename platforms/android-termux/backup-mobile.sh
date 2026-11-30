@@ -38,8 +38,6 @@ tar -cpf "$DEST/umbrel-repository.tar" --exclude=node_modules --exclude=dist -C 
 tar -cpf "$DEST/moby-repository.tar" --exclude=node_modules --exclude=dist -C "$(dirname "$MOBY_ROOT")" "$(basename "$MOBY_ROOT")"
 tar -tf "$DEST/umbrel-repository.tar" >/dev/null
 tar -tf "$DEST/moby-repository.tar" >/dev/null
-git -C "$ROOT" bundle create "$DEST/umbrel.bundle" --all
-git -C "$MOBY_ROOT" bundle create "$DEST/moby.bundle" --all
 git -C "$ROOT" rev-parse HEAD > "$DEST/umbrel.commit"
 git -C "$MOBY_ROOT" rev-parse HEAD > "$DEST/moby.commit"
 say "Salvando dependências instaladas para permitir rollback completo..."
