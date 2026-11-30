@@ -35,20 +35,16 @@ if [[ ! -d "$ROOT/.git" ]]; then
   say "Baixando Umbrel Android..."
   git clone --branch "$BRANCH" --single-branch "$UMBREL_REPO" "$ROOT"
 else
-  say "Atualizando Umbrel Android..."
-  git -C "$ROOT" fetch origin "$BRANCH"
-  git -C "$ROOT" checkout "$BRANCH"
-  git -C "$ROOT" pull --ff-only origin "$BRANCH"
+  say "Mantendo a versão instalada do Umbrel Android. Nenhuma atualização será baixada automaticamente."
+  [[ "$(git -C "$ROOT" branch --show-current)" == "$BRANCH" ]] || fail "O Umbrel instalado não está na branch $BRANCH. Nenhuma atualização foi aplicada."
 fi
 
 if [[ ! -d "$MOBY_ROOT/.git" ]]; then
   say "Baixando o motor Moby/Termux..."
   git clone --branch "$BRANCH" --single-branch "$MOBY_REPO" "$MOBY_ROOT"
 else
-  say "Atualizando o motor Moby/Termux..."
-  git -C "$MOBY_ROOT" fetch origin "$BRANCH"
-  git -C "$MOBY_ROOT" checkout "$BRANCH"
-  git -C "$MOBY_ROOT" pull --ff-only origin "$BRANCH"
+  say "Mantendo a versão instalada do motor Moby/Termux. Nenhuma atualização será baixada automaticamente."
+  [[ "$(git -C "$MOBY_ROOT" branch --show-current)" == "$BRANCH" ]] || fail "O motor instalado não está na branch $BRANCH. Nenhuma atualização foi aplicada."
 fi
 
 say "Compilando o serviço Termux Engine (opcional nesta etapa)..."
