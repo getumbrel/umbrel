@@ -94,14 +94,16 @@ const TEXT_FILE_BYTES = 1024 * 1024
 // A recording is listened to this much at a time: about 10 MB of sound
 const SPEECH_WINDOW_SECONDS = 300
 // A video longer than this that is only in Downloads, where the apps that
-// fetch films and episodes put them, is not written down: a collection of
-// them is days of speech that nobody looks for by what is said
+// fetch films and episodes put them, is read by no model: a collection of
+// them is days of frames and of speech that nobody looks for by what is shown
+// or said, and the faces in them are nobody the library's owner knows. It is
+// found by its name.
 const FETCHED_FILM_MS = 18 * 60_000
 // Where an entry is, for that: anywhere but in an account's Downloads, a
 // folder in it, or the Trash
 const OUTSIDE_DOWNLOADS_SQL = `index_roots.kind != 'trash'
 	AND NOT (index_roots.kind = 'home' AND entries.relative_path GLOB 'Downloads/*')`
-// How often the films left unwritten are looked at again, in case one is
+// How often the films left unread are looked at again, in case one is
 // somewhere else by now
 const FETCHED_FILMS_LOOK_AGAIN_MS = 60 * 60_000
 // A model that goes away this many times running on one content is taken to
@@ -407,8 +409,8 @@ export default class FileIndexEnrichment {
 	#speechStep?: 'writing' | 'meaning'
 	// The passage the model that reads what speech means last went away at, and how many times running
 	#meaningWentAway?: {passage: number; times: number}
-	// When the films left unwritten were last looked at again (see #queueMovedFilms)
-	#filmsLookedAt = 0
+	// When the films each lane left unread were last looked at again (see #queueMovedFilms)
+	#filmsLookedAt = new Map<ModelWork, number>()
 	// Whether speech is written down on a GPU when one is free (see #hear)
 	#speechOnGpu = true
 	// Whether speech has written anything down on the GPU in this turn of its
@@ -1505,11 +1507,11 @@ export default class FileIndexEnrichment {
 				| (FailureState & {id: number; hash: string; kind: PhotoKind | null; durationMs: number | null})
 				| undefined
 		}, BACKGROUND_DATABASE_PRIORITY)
-		// With nothing left to write down, what was said is read for what it
-		// means, and a film that has left Downloads is written down after all
+		// With nothing left to read, what was said is read for what it means,
+		// and a film that has left Downloads is read after all
 		if (!content) {
-			if (work !== 'speech') return false
-			return (await this.#readNextMeaning(store)) || this.#queueMovedFilms(store)
+			if (work === 'speech' && (await this.#readNextMeaning(store))) return true
+			return this.#queueMovedFilms(store, work)
 		}
 		// With something to read, the lane has its turn at the models first
 		// (see #modelRoom). What is next is looked for again once it has: the
@@ -1524,8 +1526,10 @@ export default class FileIndexEnrichment {
 		// not read again
 		const there =
 			work === 'embedding' ? !moments && store.has(hash) : store.wasRead(hash, work === 'faces' ? 'faces' : work)
+		// Nor is a film an app fetched read at all
+		const film = await this.#isFetchedFilm(content)
 		try {
-			if (there) {
+			if (there || film) {
 				// Nothing to do
 			} else if (work === 'embedding') {
 				if (moments) {
@@ -1548,8 +1552,7 @@ export default class FileIndexEnrichment {
 					)
 				}
 			} else if (work === 'speech') {
-				const film = await this.#isFetchedFilm(content)
-				if (!film && !(await this.#writeDownSpeech(store, content.id, hash))) return false
+				if (!(await this.#writeDownSpeech(store, content.id, hash))) return false
 			} else if (content.kind === 'photo') {
 				const preview = await this.#preview(content.hash, work)
 				store.setPassages(
@@ -1798,8 +1801,7 @@ export default class FileIndexEnrichment {
 
 	// Whether a video is a film or an episode an app fetched: a long one (see
 	// FETCHED_FILM_MS) that is nowhere but in an account's Downloads, or a
-	// folder in it, or the Trash. Its frames and faces are read like any
-	// other video's.
+	// folder in it, or the Trash.
 	async #isFetchedFilm({id, kind, durationMs}: {id: number; kind: PhotoKind | null; durationMs: number | null}) {
 		if (kind !== 'video' || (durationMs ?? 0) <= FETCHED_FILM_MS) return false
 		const elsewhere = await this.#selectDatabase(
@@ -1816,22 +1818,25 @@ export default class FileIndexEnrichment {
 		return !elsewhere
 	}
 
-	// A film that was left unwritten and is somewhere other than Downloads now
-	// is queued to be written down after all. Looked for now and then while
-	// there is nothing else to write down: one read of the index, and a look in
-	// the store for each long video. Resolves to whether any was queued.
-	async #queueMovedFilms(store: EmbeddingsStore) {
-		if (Date.now() - this.#filmsLookedAt < FETCHED_FILMS_LOOK_AGAIN_MS) return false
-		this.#filmsLookedAt = Date.now()
-		// The long videos somewhere else whose speech is down as done ...
+	// A film that a lane left unread and is somewhere other than Downloads now
+	// is queued for it to read after all. Looked for now and then while the
+	// lane has nothing else to read: one read of the index, and a look in the
+	// store for each long video. Resolves to whether any was queued.
+	async #queueMovedFilms(store: EmbeddingsStore, work: ModelWork) {
+		// Text is not read off a video
+		if (work === 'text') return false
+		if (Date.now() - (this.#filmsLookedAt.get(work) ?? 0) < FETCHED_FILMS_LOOK_AGAIN_MS) return false
+		this.#filmsLookedAt.set(work, Date.now())
+		// The long videos somewhere else that the lane has down as done ...
 		const done = (await this.#selectDatabase(
 			async (database) =>
 				database
 					.prepare(
-						`SELECT model_work.content_id AS id, lower(hex(contents.blake3)) AS hash
+						`SELECT model_work.content_id AS id, lower(hex(contents.blake3)) AS hash,
+							media_metadata.duration_ms AS durationMs
 						FROM media_metadata
 						JOIN model_work ON model_work.content_id = media_metadata.content_id
-							AND model_work.model = 'speech' AND model_work.state = 'ready'
+							AND model_work.model = ? AND model_work.state = 'ready'
 						JOIN contents ON contents.id = media_metadata.content_id
 						WHERE media_metadata.kind = 'video' AND media_metadata.duration_ms > ?
 							AND EXISTS (
@@ -1839,18 +1844,22 @@ export default class FileIndexEnrichment {
 								WHERE entries.content_id = media_metadata.content_id AND ${OUTSIDE_DOWNLOADS_SQL}
 							)`,
 					)
-					.all(FETCHED_FILM_MS),
+					.all(work, FETCHED_FILM_MS),
 			BACKGROUND_DATABASE_PRIORITY,
-		)) as Array<{id: number; hash: string}>
-		// ... of which the ones nothing was written down of were left as films
-		const moved = done.filter(({hash}) => !store.wasRead(Buffer.from(hash, 'hex'), 'speech'))
+		)) as Array<{id: number; hash: string; durationMs: number}>
+		// ... of which the ones it has not read through were left as films
+		const moved = done.filter(({hash, durationMs}) => {
+			const content = Buffer.from(hash, 'hex')
+			if (work === 'embedding') return store.count(content) < videoMoments(durationMs).length
+			return !store.wasRead(content, work)
+		})
 		if (moved.length === 0) return false
 		await this.#withDatabase((database) => {
 			const queue = database.prepare(
-				`UPDATE model_work SET state = 'pending' WHERE model = 'speech' AND state = 'ready'
+				`UPDATE model_work SET state = 'pending' WHERE model = ? AND state = 'ready'
 				AND content_id = (SELECT id FROM contents WHERE id = ? AND blake3 = ?)`,
 			)
-			for (const {id, hash} of moved) queue.run(id, Buffer.from(hash, 'hex'))
+			for (const {id, hash} of moved) queue.run(work, id, Buffer.from(hash, 'hex'))
 		}, BACKGROUND_DATABASE_PRIORITY)
 		return true
 	}

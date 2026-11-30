@@ -538,30 +538,48 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		expect((await searchEverything('आधे घंटे'))[0]).toMatchObject({file: {name: 'hindi.opus'}, match: 'speech'})
 	})
 
-	test('leaves a film in Downloads unwritten, where the apps that fetch them put them', async () => {
-		// Twenty-one minutes of the same reading over a plain picture, which is a
-		// film as far as its length goes, and seven seconds of it beside it
+	test('leaves a film in Downloads to its name, where the apps that fetch them put them', async () => {
+		// Twenty-one minutes of the same reading over a still of a star beside a
+		// face, which is a film as far as its length goes, and seven seconds of
+		// it over the star alone beside it
 		const home = `${umbreld.vm.dataDirectory}/home`
+		const portrait = await fse.readFile(nodePath.resolve(__dirname, 'fixtures/portrait.jpg'))
 		await umbreld.vm.sshAsRoot(`
+			cd /tmp
+			convert -size 640x480 xc:white -fill gold \
+				-draw 'polygon 320,60 379,198 529,198 408,290 453,430 320,345 187,430 232,290 111,198 261,198' star.png
+			echo '${portrait.toString('base64')}' | base64 -d > portrait.jpg
+			convert star.png \\( portrait.jpg -resize 480x480 \\) +append film.png
 			mkdir -p '${home}/Downloads/Films' && cd '${home}/Downloads'
-			ffmpeg -nostdin -loglevel error -f lavfi -i color=c=0x808080:s=320x240:r=1 				-stream_loop 179 -i '${home}/Recordings/reading.opus' -shortest -pix_fmt yuv420p Films/film.mp4
-			ffmpeg -nostdin -loglevel error -f lavfi -i color=c=0x606060:s=320x240:r=1 				-i '${home}/Recordings/reading.opus' -shortest -pix_fmt yuv420p clip.mp4
+			ffmpeg -nostdin -loglevel error -loop 1 -framerate 1 -i /tmp/film.png \
+				-stream_loop 179 -i '${home}/Recordings/reading.opus' -shortest -pix_fmt yuv420p Films/film.mp4
+			ffmpeg -nostdin -loglevel error -loop 1 -framerate 1 -i /tmp/star.png \
+				-i '${home}/Recordings/reading.opus' -shortest -pix_fmt yuv420p clip.mp4
 			chown -R 1000:1000 .
 		`)
 
-		// The short one is found by what is said in it, like any other video
+		// The short one is found by what it shows and by what is said in it,
+		// like any other video
+		const shown = async () =>
+			(await searchEverything('a yellow star')).filter(({match}) => match === 'visual').map(({file}) => file.path)
 		const said = async () => found((await searchEverything('yellow lamps')).filter(({match}) => match === 'speech'))
 		await pRetry(async () => {
+			expect(await shown()).toContain('/Home/Downloads/clip.mp4')
 			expect(await said()).toContain('clip.mp4: video by speech')
 			const {indexing} = await umbreld.client.search.status.query()
 			expect(indexing.completed).toBe(indexing.total)
 		}, whenRead)
 
-		// The film has been read for all it is going to be, and what is said in
-		// it was not written down
+		// The film has been read for all it is going to be, which is not at
+		// all: it is not found by what it shows, and what is said in it was not
+		// written down. (Nor is the face in it anyone's: see People, below.)
+		expect(await shown()).not.toContain('/Home/Downloads/Films/film.mp4')
 		expect(await said()).not.toContain('film.mp4: video by speech')
 		const insights = await umbreld.client.search.insights.query({path: '/Home/Downloads/Films/film.mp4'})
 		expect(insights.transcript ?? []).toEqual([])
+
+		// It is still found by its name
+		expect(found(await searchEverything('film'))).toContain('film.mp4: video by name')
 	})
 
 	test('shows nothing for a description that fits no photo', async () => {
