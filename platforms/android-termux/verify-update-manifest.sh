@@ -3,9 +3,10 @@ set -Eeuo pipefail
 
 ROOT="${1:-${UMBREL_ROOT:-$HOME/umbrel-on-android}}"
 MOBY_ROOT="${2:-${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}}"
-BRANCH="${3:-android-termux}"
-UMBREL_REF="${4:-origin/$BRANCH}"
-MOBY_REF="${5:-origin/$BRANCH}"
+UMBREL_BRANCH="${3:-$(git -C "$ROOT" branch --show-current)}"
+MOBY_BRANCH="${4:-$(git -C "$MOBY_ROOT" branch --show-current)}"
+UMBREL_REF="${5:-origin/$UMBREL_BRANCH}"
+MOBY_REF="${6:-origin/$MOBY_BRANCH}"
 MANIFEST_REL="platforms/android-termux/protected-updates/current/manifest.json"
 SIGNATURE_REL="platforms/android-termux/protected-updates/current/manifest.sig"
 PUBLIC_KEY="$ROOT/platforms/android-termux/update-signing-public.pem"
@@ -13,7 +14,8 @@ PUBLIC_KEY="$ROOT/platforms/android-termux/update-signing-public.pem"
 say(){ printf '[update-verification] %s\n' "$*"; }
 fail(){ printf '[update-verification][ERRO] %s\n' "$*" >&2; exit 1; }
 
-[[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$BRANCH" != *".."* ]] || fail "Branch inválida."
+[[ "$UMBREL_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$UMBREL_BRANCH" != *".."* ]] || fail "Branch Umbrel inválida."
+[[ "$MOBY_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$MOBY_BRANCH" != *".."* ]] || fail "Branch Moby inválida."
 for bin in git jq openssl base64; do command -v "$bin" >/dev/null 2>&1 || fail "Ferramenta ausente: $bin"; done
 [[ -f "$PUBLIC_KEY" ]] || fail "Chave pública de atualização ausente: $PUBLIC_KEY"
 git -C "$ROOT" cat-file -e "$UMBREL_REF^{commit}" 2>/dev/null || fail "Referência Umbrel ausente: $UMBREL_REF"
@@ -31,13 +33,15 @@ openssl pkeyutl -verify -pubin -inkey "$PUBLIC_KEY" -rawin \
   -in "$TMP/manifest.json" -sigfile "$TMP/manifest.sig" >/dev/null 2>&1 || fail "Assinatura Ed25519 inválida."
 
 jq -e \
-  --arg branch "$BRANCH" \
+  --arg umbrelBranch "$UMBREL_BRANCH" \
+  --arg mobyBranch "$MOBY_BRANCH" \
   --arg umbrelRepo "brawlstarsarthurgg415-byte/umbrel-on-android" \
   --arg mobyRepo "brawlstarsarthurgg415-byte/moby-for-umbrel-on-android" \
   '
     .schemaVersion == 1 and
     .signatureAlgorithm == "Ed25519" and
-    .branch == $branch and
+    .branches.umbrel == $umbrelBranch and
+    .branches.moby == $mobyBranch and
     .repositories.umbrel == $umbrelRepo and
     .repositories.moby == $mobyRepo and
     (.umbrelCommit | type == "string" and test("^[a-f0-9]{40}$")) and
