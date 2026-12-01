@@ -49,6 +49,9 @@ else
   [[ "$MOBY_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$MOBY_BRANCH" != *".."* ]] || fail "Branch do motor inválida."
 fi
 
+say "Instalando dependências completas da plataforma (PRoot, QEMU, OpenSSL e utilitários)..."
+bash "$ROOT/platforms/android-termux/install.sh"
+
 say "Compilando o serviço Termux Engine (opcional nesta etapa)..."
 mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
 if (
