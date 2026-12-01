@@ -166,6 +166,19 @@ export const apps = router({
 			ctx.apps.install(input.appId, {alternatives: input.alternatives, folderAccess: input.folderAccess}),
 		),
 
+	// Runtime components are tracked separately so clients can show the actual
+	// per-component process state (native Termux, PRoot, or QEMU) on hybrid hosts.
+	runtimeStatus: privateProcedure
+		.input(z.object({appId: z.string()}))
+		.query(async ({ctx, input}) => {
+			const app = ctx.apps.getApp(input.appId)
+			const manifest = await app.readManifest()
+			return {
+				components: manifest.runtimeComponents ?? [],
+				processes: app.getRuntimeProcesses(),
+			}
+		}),
+
 	// Get state
 	// Temporarily used for polling the state of app mutations until we implement subscriptions
 	// App state. Members may query it for apps shared with them (their desktop
