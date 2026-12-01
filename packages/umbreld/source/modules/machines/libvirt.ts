@@ -1132,7 +1132,9 @@ export default class Libvirt {
 		onProgress?: (percent: number) => void,
 	) {
 		if (TERMUX_QEMU) {
-			await execa(termuxBinary('qemu-img'), ['convert', '-p', '-f', inputFormat, '-O', 'qcow2', source, destination], {timeout: MACHINE_INSTALL_COMMAND_TIMEOUT_MS, signal})
+			if (signal.aborted) throw signal.reason
+			await execa(termuxBinary('qemu-img'), ['convert', '-p', '-f', inputFormat, '-O', 'qcow2', source, destination], {timeout: MACHINE_INSTALL_COMMAND_TIMEOUT_MS})
+			if (signal.aborted) throw signal.reason
 			onProgress?.(100)
 			return
 		}
@@ -1192,7 +1194,9 @@ export default class Libvirt {
 
 	async createDisk(destination: string, sizeGb: number, signal: AbortSignal) {
 		if (TERMUX_QEMU) {
-			await execa(termuxBinary('qemu-img'), ['create', '-f', 'qcow2', destination, sizeGb + 'G'], {timeout: MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS, signal})
+			if (signal.aborted) throw signal.reason
+			await execa(termuxBinary('qemu-img'), ['create', '-f', 'qcow2', destination, sizeGb + 'G'], {timeout: MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS})
+			if (signal.aborted) throw signal.reason
 			return
 		}
 		await sandboxed(
@@ -1269,7 +1273,7 @@ export default class Libvirt {
 		})
 	}
 
-	async #termuxQmp(id: string, command: string) {
+	async #termuxQmp(id: string, command: string, arguments_: Record<string, unknown> = {}) {
 		const socket = net.createConnection(nodePath.join(this.runtimeDirectory(id), 'qmp.sock'))
 		socket.setTimeout(10_000)
 		await new Promise<void>((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
