@@ -29,7 +29,7 @@ jobs:
         run: npm install --ignore-scripts --no-audit --no-fund --prefix packages/umbreld
 
       - name: Format Umbreld source
-        run: ./packages/umbreld/node_modules/.bin/prettier --write packages/umbreld/source
+        run: ./packages/umbreld/node_modules/.bin/prettier --write "packages/umbreld/source/**/*.{ts,tsx,js,mjs,cjs,json}"
 
       - name: Commit formatting changes
         run: |
