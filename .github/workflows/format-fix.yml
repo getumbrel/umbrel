@@ -33,10 +33,18 @@ jobs:
             source/modules/system/system.ts \
             source/modules/update/routes.ts \
             source/platforms/android-termux/compat/drivelist.ts
+      - name: Install UI formatter plugins
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ui-format" --no-save --ignore-scripts --no-audit --no-fund \
+            prettier@3.8.1 \
+            @ianvs/prettier-plugin-sort-imports@4.7.1 \
+            prettier-plugin-css-order@2.2.0 \
+            prettier-plugin-tailwindcss@0.7.2
+          ln -s "$RUNNER_TEMP/ui-format/node_modules" packages/ui/node_modules
       - name: Format UI files
         working-directory: packages/ui
         run: |
-          npx --yes prettier@3.8.1 --write \
+          "$RUNNER_TEMP/ui-format/node_modules/.bin/prettier" --write \
             src/utils/logs.ts \
             vite.config.ts
       - name: Commit formatting changes
