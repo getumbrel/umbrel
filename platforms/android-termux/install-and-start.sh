@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 OWNER="brawlstarsarthurgg415-byte"
 REPO="umbrel-on-android"
-UMBREL_BRANCH="${UMBREL_BRANCH:-feature/android-termux-machines-safe-updater}"
+UMBREL_BRANCH="${UMBREL_BRANCH:-android-termux}"
 MOBY_BRANCH="android-termux"
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
 MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
@@ -85,16 +85,28 @@ while IFS= read -r RELEASE_JSON; do
       --arg owner "$OWNER" \
       --arg repo "$REPO" \
       '.schemaVersion == 1 and
-       .signatureAlgorithm == "Ed25519" and
-       .platform == "android-termux-aarch64" and
-       .branches.umbrel == $branch and
-       .branches.moby == "android-termux" and
-       .repositories.umbrel == ($owner + "/" + $repo) and
-       .repositories.moby == ($owner + "/moby-for-umbrel-on-android") and
-       (.umbrelCommit | type == "string" and test("^[a-f0-9]{40}$")) and
-       (.mobyCommit | type == "string" and test("^[a-f0-9]{40}$")) and
-       (.files["umbrel-android-termux.tar.gz"] | type == "string" and test("^[a-f0-9]{64}$")) and
-       (.files["termux-engine-android-arm64"] | type == "string" and test("^[a-f0-9]{64}$"))' \
+        .signatureAlgorithm == "Ed25519" and
+        .platform == "android-termux-aarch64" and
+        .branches.umbrel == $branch and
+        .branches.moby == "android-termux" and
+        .repositories.umbrel == ($owner + "/" + $repo) and
+        .repositories.moby == ($owner + "/moby-for-umbrel-on-android") and
+        (.umbrelCommit | type == "string" and test("^[a-f0-9]{40}$")) and
+        (.mobyCommit | type == "string" and test("^[a-f0-9]{40}$")) and
+        (.branchManifestCommit | type == "string" and test("^[a-f0-9]{40}$")) and
+        (.releaseCounter | type == "number" and . > 0) and
+        (.releaseAttempt | type == "number" and . > 0) and
+        (.justification | type == "string" and length >= 20) and
+        (.issuedBy | type == "string" and length > 0) and
+        (.issuedAt | type == "string" and length > 0) and
+        (.workflowRun | type == "string" and startswith("https://github.com/")) and
+        (.protectedPaths | type == "array") and
+        (.files["umbrel-android-termux.tar.gz"] | type == "string" and test("^[a-f0-9]{64}$")) and
+        (.files["termux-engine-android-arm64"] | type == "string" and test("^[a-f0-9]{64}$")) and
+        (.tests | type == "array") and
+        (.tests | map(select(.status == "success") | .name)) as $passed |
+        ["umbreld-typecheck", "runtime-tests", "backup-recovery", "signed-update-verification", "ui-typecheck", "ui-build", "moby-engine-tests", "moby-engine-android-build"] as $required |
+        all($required[]; . as $name | $passed | index($name) != null)' \
       "$CANDIDATE/manifest.json" >/dev/null; then
     SELECTED="$CANDIDATE"
     break
@@ -127,6 +139,7 @@ while IFS= read -r ENTRY; do
   esac
   [[ "$ENTRY" != /* && "$ENTRY" != *"/../"* && "$ENTRY" != "../"* && "$ENTRY" != *"/.." ]] || fail "Caminho inseguro detectado no pacote."
 done < <(tar -tzf "$SELECTED/umbrel-android-termux.tar.gz")
+if tar -tvzf "$SELECTED/umbrel-android-termux.tar.gz" | awk 'substr($0,1,1) ~ /^[lh]$/ {exit 1}'; then :; else fail "O pacote contém links simbólicos ou hardlinks não permitidos."; fi
 
 STAGE="$TMP/stage"
 mkdir -p "$STAGE" "$(dirname "$ROOT")" "$(dirname "$MOBY_ROOT")"
@@ -135,10 +148,17 @@ tar -xzf "$SELECTED/umbrel-android-termux.tar.gz" -C "$STAGE" --no-same-owner --
 [[ -f "$STAGE/umbrel/platforms/android-termux/console.mjs" ]] || fail "O pacote Umbrel está incompleto."
 mv "$STAGE/umbrel" "$ROOT"
 mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
+ELF_MACHINE="$(od -An -t x1 -j18 -N2 "$SELECTED/termux-engine-android-arm64" | tr -d ' \\n')"
+[[ "$ELF_MACHINE" == "b700" ]] || fail "O motor publicado não é ELF AArch64."
 install -m 0755 "$SELECTED/termux-engine-android-arm64" "$MOBY_ROOT/dist/termux-engine"
 printf '%s\n' "$TAG" > "$ROOT/platforms/android-termux/installed-package-release.txt"
 printf '%s\n' "$(jq -r '.umbrelCommit' "$SELECTED/manifest.json")" > "$ROOT/platforms/android-termux/installed-umbrel-commit.txt"
 printf '%s\n' "$(jq -r '.mobyCommit' "$SELECTED/manifest.json")" > "$ROOT/platforms/android-termux/installed-moby-commit.txt"
+printf '%s\n' "$UMBREL_BRANCH" > "$ROOT/platforms/android-termux/installed-umbrel-branch.txt"
+printf '%s\n' "$MOBY_BRANCH" > "$ROOT/platforms/android-termux/installed-moby-branch.txt"
+printf '%s\n' "$(jq -r '.releaseCounter' "$SELECTED/manifest.json")" > "$ROOT/platforms/android-termux/installed-package-counter.txt"
+printf '%s\n' "$(jq -r '.releaseAttempt' "$SELECTED/manifest.json")" > "$ROOT/platforms/android-termux/installed-package-attempt.txt"
+printf '%s\n' "$(jq -r '.branchManifestCommit' "$SELECTED/manifest.json")" > "$ROOT/platforms/android-termux/installed-branch-manifest-commit.txt"
 
 say "Instalando as dependências completas da plataforma (Node.js, Proot, QEMU, OpenSSL e utilitários)..."
 bash "$ROOT/platforms/android-termux/install.sh"
