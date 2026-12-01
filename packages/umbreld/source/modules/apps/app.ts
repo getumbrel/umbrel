@@ -51,6 +51,7 @@ import {
 import appScript from './legacy-compat/app-script.ts'
 import {readAppGatewayConfig} from '../app-gateway/app-gateway.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import AndroidTermuxRuntimeSupervisor from './android-termux-runtime-supervisor.ts'
 import type {AppRuntimeComponent} from './runtime-components.ts'
 
@@ -635,7 +636,7 @@ export default class App {
 
 	async #hasAndroidRuntimeComponents() {
 		const manifest = await this.readManifest()
-		return Array.isArray(manifest.runtimeComponents) && manifest.runtimeComponents.length > 0
+		return isAndroidTermux && Array.isArray(manifest.runtimeComponents) && manifest.runtimeComponents.length > 0
 	}
 
 	readCompose() {
@@ -2419,7 +2420,7 @@ export default class App {
 		// lifecycle script runs. Resolve them against the copied template so the
 		// backend, not the UI, remains the authority on valid folder access.
 		const manifest = await this.readManifest()
-		if (manifest.runtimeComponents?.length) {
+		if (isAndroidTermux && manifest.runtimeComponents?.length) {
 			const saved = await this.store.update((settings) => { settings.dependencies = dependencies })
 			if (!saved) throw new Error(`Failed to save install settings for app '${this.id}'`)
 			this.state = 'starting'
@@ -2551,7 +2552,7 @@ export default class App {
 		try {
 			await this.#runStateTransition('starting', async () => {
 				const manifest = await this.readManifest()
-				if (manifest.runtimeComponents?.length) { await this.#startAndroidRuntimeComponents(manifest.runtimeComponents); return }
+				if (isAndroidTermux && manifest.runtimeComponents?.length) { await this.#startAndroidRuntimeComponents(manifest.runtimeComponents); return }
 				await this.#recoverDataRootMove()
 				// We re-run the patch here to fix an edge case where 0.5.x imported apps
 				// wont run because they haven't been patched.
@@ -2633,7 +2634,7 @@ export default class App {
 		try {
 			await this.#runStateTransition('restarting', async () => {
 				const manifest = await this.readManifest()
-				if (manifest.runtimeComponents?.length) { await this.#androidRuntime.stopApp(this.id); await this.#startAndroidRuntimeComponents(manifest.runtimeComponents); return }
+				if (isAndroidTermux && manifest.runtimeComponents?.length) { await this.#androidRuntime.stopApp(this.id); await this.#startAndroidRuntimeComponents(manifest.runtimeComponents); return }
 				await this.#recoverDataRootMove()
 				const resetPending = (await this.store.get('dataRootResetPending')) === true
 				await this.#runAppScript(resetPending ? 'force-stop' : 'stop', true, {
