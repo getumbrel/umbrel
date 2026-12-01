@@ -168,7 +168,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$MANIFEST_PATH" "$SIGNATURE_PATH"
           git commit -m "Certify Android Termux update $UMBREL_CODE_SHA"
-          CERT_BRANCH="certify/android-termux-$GITHUB_RUN_ID"
+          CERT_BRANCH="certify/android-termux-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git push origin "HEAD:$CERT_BRANCH"
           gh pr create --base "$UMBREL_BRANCH" --head "$CERT_BRANCH" \\
             --title "Certify Android Termux update $UMBREL_CODE_SHA" \\
