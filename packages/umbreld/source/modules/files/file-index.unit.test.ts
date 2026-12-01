@@ -831,6 +831,30 @@ describe('file index migrations', () => {
 		database.close()
 	})
 
+	test('queues long videos to be probed again for the tracks of a film', async () => {
+		const database = new BetterSqlite3(':memory:')
+		await migrateFileIndex(
+			database,
+			fileIndexMigrations.filter(({version}) => version < 27),
+		)
+		const insertContent = database.prepare('INSERT INTO contents(blake3, size, created_at) VALUES (?, 5, 1)')
+		const insertMetadata = database.prepare(
+			`INSERT INTO media_metadata(content_id, state, kind, width, height, duration_ms, failure_count, updated_at)
+			VALUES (?, 'ready', 'video', 1920, 1080, ?, 0, 1)`,
+		)
+		const longVideo = insertContent.run(Buffer.alloc(32, 0xf1)).lastInsertRowid
+		insertMetadata.run(longVideo, 18 * 60_000 + 1)
+		insertMetadata.run(insertContent.run(Buffer.alloc(32, 0xf2)).lastInsertRowid, 18 * 60_000)
+
+		await expect(migrateFileIndex(database)).resolves.toBe(FILE_INDEX_SCHEMA_VERSION)
+		expect(database.prepare('SELECT content_id FROM media_metadata_refresh').all()).toStrictEqual([
+			{content_id: Number(longVideo)},
+		])
+		// Until then none is taken for a film
+		expect(database.prepare('SELECT film FROM media_metadata').all()).toStrictEqual([{film: 0}, {film: 0}])
+		database.close()
+	})
+
 	test('drops the content identity of already-indexed AppleDouble sidecars', async () => {
 		const database = new BetterSqlite3(':memory:')
 		await migrateFileIndex(

@@ -638,6 +638,22 @@ export const fileIndexMigrations: FileIndexMigration[] = [
 			}
 		},
 	},
+	{
+		version: 27,
+		up: (database) => {
+			// A long video put together the way films and episodes are passed
+			// around is marked as one, and is read by no model wherever it is
+			// kept. Every long video already indexed is probed again in the
+			// background to find the ones that are.
+			database.exec(`
+				ALTER TABLE media_metadata ADD COLUMN film INTEGER NOT NULL DEFAULT 0 CHECK (film IN (0, 1));
+				INSERT INTO media_metadata_refresh
+				SELECT content_id FROM media_metadata
+				WHERE state = 'ready' AND kind = 'video' AND duration_ms > ${18 * 60_000}
+				ON CONFLICT DO NOTHING;
+			`)
+		},
+	},
 ]
 
 export const FILE_INDEX_SCHEMA_VERSION = fileIndexMigrations.at(-1)?.version ?? 0

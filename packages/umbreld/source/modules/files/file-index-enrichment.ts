@@ -94,11 +94,19 @@ const TEXT_FILE_BYTES = 1024 * 1024
 // A recording is listened to this much at a time: about 10 MB of sound
 const SPEECH_WINDOW_SECONDS = 300
 // A video longer than this that is only in Downloads, where the apps that
-// fetch films and episodes put them, is read by no model: a collection of
-// them is days of frames and of speech that nobody looks for by what is shown
-// or said, and the faces in them are nobody the library's owner knows. It is
-// found by its name.
+// fetch films and episodes put them, or that is put together or named the way
+// films and episodes are passed around (see extractVideoMetadata), is read by
+// no model: a
+// collection of them is days of frames and of speech that nobody looks for by
+// what is shown or said, and the faces in them are nobody the library's owner
+// knows. It is found by its name.
 const FETCHED_FILM_MS = 18 * 60_000
+// The name a film or an episode is passed around under says which episode it
+// is, what it was taken from or what encoded it: "Show.S01E02.mkv",
+// "Film.2019.1080p.BluRay.x264.mp4", "Film (2019) WEBDL-1080p.mp4". How many
+// lines it has is not taken as a sign: people name their own videos by that.
+const FILM_NAME =
+	/(?:^|[^a-z0-9])(?:s\d{1,2}e\d{1,3}|x26[45]|xvid|divx|blu-?ray|bdrip|brrip|web[-. ]?dl|webrip|hdtv|dvdrip|hdrip|remux)(?![a-z0-9])/i
 // Where an entry is, for that: anywhere but in an account's Downloads, a
 // folder in it, or the Trash
 const OUTSIDE_DOWNLOADS_SQL = `index_roots.kind != 'trash'
@@ -223,6 +231,8 @@ export type MediaMetadata = {
 	altitude?: number
 	userComment?: string
 	liveIdentifier?: string
+	// A long video put together as a film or an episode (see extractVideoMetadata)
+	film?: boolean
 }
 
 type OrphanedContent = {id: number; key: string}
@@ -1484,7 +1494,7 @@ export default class FileIndexEnrichment {
 				database.prepare(
 					`SELECT model_work.content_id AS id, lower(hex(contents.blake3)) AS hash,
 						model_work.state, model_work.failure_count, model_work.retry_at,
-						media_metadata.kind, media_metadata.duration_ms AS durationMs
+						media_metadata.kind, media_metadata.duration_ms AS durationMs, media_metadata.film
 					FROM model_work INDEXED BY model_work_${state}
 					JOIN contents ON contents.id = model_work.content_id
 					LEFT JOIN media_metadata ON media_metadata.content_id = model_work.content_id
@@ -1504,11 +1514,18 @@ export default class FileIndexEnrichment {
 			// photo to arrive is still looked for first
 			if (photosFirst && !photo && pending) this.#noPhotosToReadUntil = Date.now() + NO_PHOTOS_LOOKED_AGAIN_MS
 			return (pending ?? (await next('failed').get(work, Date.now()))) as
-				| (FailureState & {id: number; hash: string; kind: PhotoKind | null; durationMs: number | null})
+				| (FailureState & {
+						id: number
+						hash: string
+						kind: PhotoKind | null
+						durationMs: number | null
+						film: number | null
+				  })
 				| undefined
 		}, BACKGROUND_DATABASE_PRIORITY)
 		// With nothing left to read, what was said is read for what it means,
-		// and a film that has left Downloads is read after all
+		// and a video that was only a film for being in Downloads, and has left
+		// it, is read after all
 		if (!content) {
 			if (work === 'speech' && (await this.#readNextMeaning(store))) return true
 			return this.#queueMovedFilms(store, work)
@@ -1526,7 +1543,7 @@ export default class FileIndexEnrichment {
 		// not read again
 		const there =
 			work === 'embedding' ? !moments && store.has(hash) : store.wasRead(hash, work === 'faces' ? 'faces' : work)
-		// Nor is a film an app fetched read at all
+		// Nor is a film or an episode read at all
 		const film = await this.#isFetchedFilm(content)
 		try {
 			if (there || film) {
@@ -1799,10 +1816,21 @@ export default class FileIndexEnrichment {
 		return finished
 	}
 
-	// Whether a video is a film or an episode an app fetched: a long one (see
-	// FETCHED_FILM_MS) that is nowhere but in an account's Downloads, or a
-	// folder in it, or the Trash.
-	async #isFetchedFilm({id, kind, durationMs}: {id: number; kind: PhotoKind | null; durationMs: number | null}) {
+	// Whether a video is a film or an episode: a long one (see FETCHED_FILM_MS)
+	// that is put together as one, wherever it is kept, or that is nowhere but
+	// in an account's Downloads, or a folder in it, or the Trash.
+	async #isFetchedFilm({
+		id,
+		kind,
+		durationMs,
+		film,
+	}: {
+		id: number
+		kind: PhotoKind | null
+		durationMs: number | null
+		film: number | null
+	}) {
+		if (film) return true
 		if (kind !== 'video' || (durationMs ?? 0) <= FETCHED_FILM_MS) return false
 		const elsewhere = await this.#selectDatabase(
 			async (database) =>
@@ -1818,10 +1846,11 @@ export default class FileIndexEnrichment {
 		return !elsewhere
 	}
 
-	// A film that a lane left unread and is somewhere other than Downloads now
-	// is queued for it to read after all. Looked for now and then while the
-	// lane has nothing else to read: one read of the index, and a look in the
-	// store for each long video. Resolves to whether any was queued.
+	// A video that a lane left unread for being in Downloads, and is somewhere
+	// else now, is queued for it to read after all, unless it is put together
+	// as a film. Looked for now and then while the lane has nothing else to
+	// read: one read of the index, and a look in the store for each long video.
+	// Resolves to whether any was queued.
 	async #queueMovedFilms(store: EmbeddingsStore, work: ModelWork) {
 		// Text is not read off a video
 		if (work === 'text') return false
@@ -1839,6 +1868,7 @@ export default class FileIndexEnrichment {
 							AND model_work.model = ? AND model_work.state = 'ready'
 						JOIN contents ON contents.id = media_metadata.content_id
 						WHERE media_metadata.kind = 'video' AND media_metadata.duration_ms > ?
+							AND media_metadata.film = 0
 							AND EXISTS (
 								SELECT 1 FROM entries JOIN index_roots ON index_roots.id = entries.root_id
 								WHERE entries.content_id = media_metadata.content_id AND ${OUTSIDE_DOWNLOADS_SQL}
@@ -2298,7 +2328,7 @@ export default class FileIndexEnrichment {
 								taken_at_offset_minutes = ?, created_at = ?, width = ?, height = ?, duration_ms = ?, tint = COALESCE(?, tint),
 								camera_make = ?, camera_model = ?, lens = ?, focal_length = ?, aperture = ?, exposure = ?,
 								iso = ?, latitude = ?, longitude = ?, altitude = ?, user_comment = ?, live_identifier = ?, search_text = ?,
-								place_city = ?, place_region = ?, place_country = ?, failure_count = 0, retry_at = NULL,
+								place_city = ?, place_region = ?, place_country = ?, film = ?, failure_count = 0, retry_at = NULL,
 								last_error = NULL, updated_at = ? WHERE content_id = ?`,
 							)
 							.run(
@@ -2327,6 +2357,7 @@ export default class FileIndexEnrichment {
 									[metadata.cameraMake, metadata.cameraModel, metadata.userComment].filter(Boolean).join(' '),
 								),
 								...[place?.city ?? null, place?.region ?? null, place?.country ?? null],
+								metadata.film ? 1 : 0,
 								Date.now(),
 								content.id,
 							)
@@ -3791,12 +3822,25 @@ async function extractVideoMetadata(
 	let exifMetadata: ExtractedExifMetadata = {metadata: {}, spherical: false}
 	if (exif.status === 'fulfilled') exifMetadata = exif.value
 	else onOptionalMetadataFailure?.(exif.reason)
+	// A long video with the tracks or the name of a film, in which no camera
+	// has written its name or where it was, is a film or an episode wherever
+	// it is kept, and whatever it is called afterwards. Only where ExifTool
+	// read it: a camera's name is its to find.
+	const {cameraMake, cameraModel, latitude} = exifMetadata.metadata
+	const film =
+		(video.filmTracks || FILM_NAME.test(nodePath.basename(systemPath))) &&
+		(video.durationMs ?? 0) > FETCHED_FILM_MS &&
+		exif.status === 'fulfilled' &&
+		!cameraMake &&
+		!cameraModel &&
+		latitude === undefined
 	return {
 		kind: 'video',
 		...(exifMetadata.spherical ? {subKind: 'spherical' as const} : {}),
 		width: video.width,
 		height: video.height,
 		...(video.durationMs === undefined ? {} : {durationMs: video.durationMs}),
+		...(film ? {film} : {}),
 		...exifMetadata.metadata,
 	}
 }
@@ -4004,11 +4048,18 @@ async function probeVideoStream(sourceFileDescriptor: number) {
 	const displayHeight = croppedHeight > 0 ? croppedHeight : stream.height
 	const rotated = Math.abs(rotation) % 180 === 90
 	const durationSeconds = [stream.duration, probe.format?.duration].map(Number).find(Number.isFinite)
+	// What films and episodes are passed around with: a track of subtitles, or
+	// more than one of sound. A camera's own tracks, of where it was and how it
+	// moved, are data. The kind of file is no sign: a recording of a screen is
+	// as often a Matroska file as an episode is.
+	const tracks = (type: string) => probe.streams?.filter(({codec_type}) => codec_type === type).length ?? 0
+	const filmTracks = tracks('subtitle') > 0 || tracks('audio') > 1
 	return {
 		width: rotated ? displayHeight : displayWidth,
 		height: rotated ? displayWidth : displayHeight,
 		rotated,
 		pixelAspectRatio,
+		filmTracks,
 		...(durationSeconds === undefined ? {} : {durationMs: Math.max(0, Math.round(durationSeconds * 1000))}),
 	}
 }

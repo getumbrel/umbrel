@@ -582,6 +582,57 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		expect(found(await searchEverything('film'))).toContain('film.mp4: video by name')
 	})
 
+	test('leaves a film to its name wherever it is kept, when it is put together or named as one', async () => {
+		// The same twenty-one minutes from the stills the test before made, kept
+		// in a folder of their own outside Downloads: once with a second track
+		// of sound, as a film that is dubbed has, and once a little shorter
+		// under the name an episode is passed around by. Beside them, seven
+		// seconds with a second track of sound.
+		const home = `${umbreld.vm.dataDirectory}/home`
+		const lanes = ['embedding', 'faces', 'speech'] as const
+		const before = (await umbreld.client.search.indexing.query()).progress
+		await umbreld.vm.sshAsRoot(`
+			mkdir -p '${home}/Videos/Series' && cd '${home}/Videos/Series'
+			ffmpeg -nostdin -loglevel error -loop 1 -framerate 1 -i /tmp/film.png \
+				-stream_loop 179 -i '${home}/Recordings/reading.opus' -map 0:v -map 1:a -map 1:a \
+				-shortest -pix_fmt yuv420p dubbed.mp4
+			ffmpeg -nostdin -loglevel error -loop 1 -framerate 1 -i /tmp/film.png \
+				-stream_loop 169 -i '${home}/Recordings/reading.opus' -shortest -pix_fmt yuv420p Harbour.S01E02.HDTV.mp4
+			ffmpeg -nostdin -loglevel error -loop 1 -framerate 1 -i /tmp/star.png \
+				-i '${home}/Recordings/reading.opus' -map 0:v -map 1:a -map 1:a -shortest -pix_fmt yuv420p trailer.mp4
+			chown -R 1000:1000 '${home}/Videos'
+		`)
+
+		// The short one is read like any other video, whatever tracks it has,
+		// and every lane has all three and is through with all it has
+		const shown = async () =>
+			(await searchEverything('a yellow star')).filter(({match}) => match === 'visual').map(({file}) => file.path)
+		const said = async () => found((await searchEverything('yellow lamps')).filter(({match}) => match === 'speech'))
+		await pRetry(async () => {
+			expect(await shown()).toContain('/Home/Videos/Series/trailer.mp4')
+			expect(await said()).toContain('trailer.mp4: video by speech')
+			const {progress} = await umbreld.client.search.indexing.query()
+			for (const lane of lanes) {
+				expect(progress[lane].total).toBeGreaterThanOrEqual(before[lane].total + 3)
+				expect(progress[lane].completed).toBe(progress[lane].total)
+			}
+		}, whenRead)
+
+		// The long ones were not read: they are not found by what they show,
+		// and what is said in them was not written down. (Nor is the face in
+		// them anyone's: see People, below.)
+		for (const film of ['dubbed.mp4', 'Harbour.S01E02.HDTV.mp4']) {
+			expect(await shown()).not.toContain(`/Home/Videos/Series/${film}`)
+			expect(await said()).not.toContain(`${film}: video by speech`)
+			const insights = await umbreld.client.search.insights.query({path: `/Home/Videos/Series/${film}`})
+			expect(insights.transcript ?? []).toEqual([])
+		}
+
+		// They are still found by their names
+		expect(found(await searchEverything('dubbed'))).toContain('dubbed.mp4: video by name')
+		expect(found(await searchEverything('harbour'))).toContain('Harbour.S01E02.HDTV.mp4: video by name')
+	})
+
 	test('shows nothing for a description that fits no photo', async () => {
 		expect(await search('a dog running on a beach')).toEqual([])
 	})
