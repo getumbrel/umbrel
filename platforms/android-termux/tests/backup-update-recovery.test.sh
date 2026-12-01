@@ -21,6 +21,7 @@ mkdir -p "$UMBREL_ROOT/platforms/android-termux" \
   "$UMBREL_ENGINE_DATA_DIR" "$HOME/.config/umbrel-termux"
 printf 'console entry\n' > "$UMBREL_ROOT/platforms/android-termux/console.mjs"
 printf 'update script\n' > "$UMBREL_ROOT/platforms/android-termux/update-mobile.sh"
+cp "$ROOT_DIR/platforms/android-termux/backup-mobile.sh" "$UMBREL_ROOT/platforms/android-termux/backup-mobile.sh"
 printf 'old-umbrel-code\n' > "$UMBREL_ROOT/packages/umbreld/source.txt"
 printf 'old-ui-code\n' > "$UMBREL_ROOT/packages/ui/source.txt"
 printf 'lockfile\n' > "$UMBREL_ROOT/packages/umbreld/package-lock.json"
