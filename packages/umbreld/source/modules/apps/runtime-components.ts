@@ -1,5 +1,14 @@
 import {z} from 'zod'
 
+const QemuVmSchema = z.object({
+	machine: z.string().min(1).default('virt'),
+	memoryMiB: z.number().int().min(128).max(65536).default(1024),
+	cpus: z.number().int().min(1).max(32).default(2),
+	diskImage: z.string().min(1),
+	diskSizeGiB: z.number().int().min(1).max(512).default(8),
+	firmware: z.string().min(1).optional(),
+}).strict()
+
 /**
  * A single Umbrel app may contain components that need different execution
  * environments. Runtime is declared per component, never per whole app.
@@ -13,10 +22,17 @@ export const AppRuntimeComponentSchema = z.object({
 	architecture: z.enum(['arm64', 'x64', 'any']).default('any'),
 	entrypoint: z.string().min(1),
 	rootfs: z.string().min(1).optional(),
+	qemu: QemuVmSchema.optional(),
 	args: z.array(z.string()).default([]),
 	dependsOn: z.array(z.string()).default([]),
 	ports: z.array(z.number().int().min(1).max(65535)).default([]),
 }).strict().superRefine((component, context) => {
+	if (component.runtime === 'qemu-vm' && !component.qemu) {
+		context.addIssue({code: z.ZodIssueCode.custom, message: 'QEMU components require a qemu VM configuration', path: ['qemu']})
+	}
+	if (component.runtime !== 'qemu-vm' && component.qemu) {
+		context.addIssue({code: z.ZodIssueCode.custom, message: 'qemu configuration is only valid for qemu-vm components', path: ['qemu']})
+	}
 	if (component.runtime === 'linux-userspace' && !component.rootfs) {
 		context.addIssue({code: z.ZodIssueCode.custom, message: 'Linux userspace components require a rootfs path', path: ['rootfs']})
 	}
