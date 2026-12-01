@@ -957,6 +957,11 @@ export default class FileIndexEngine {
 		this.#enrichment.setModelsEnabled(enabled)
 	}
 
+	// The folders the models leave alone (see FileIndexEnrichment#setExcludedFolders)
+	setExcludedFolders(paths: string[]) {
+		this.#enrichment.setExcludedFolders(paths)
+	}
+
 	startBackgroundReconciliation() {
 		if (!this.#started || this.#stopping) return
 		this.#enrichment.startBackground()

@@ -77,6 +77,7 @@ export type FileIndexNotificationMethod =
 	| 'noteWatcherBurst'
 	| 'startBackgroundReconciliation'
 	| 'setModelWork'
+	| 'setExcludedFolders'
 	| 'scheduleFullReconciliation'
 
 export type FileIndexWorkerRequest = {

@@ -30,6 +30,7 @@ const SettingsContentMobile = React.lazy(() =>
 
 const AccessibilityDrawerOrDialog = React.lazy(() => import('@/routes/settings/accessibility'))
 const FileSharingDrawerOrDialog = React.lazy(() => import('@/routes/settings/file-sharing'))
+const SearchDrawerOrDialog = React.lazy(() => import('@/routes/settings/search'))
 const AppSettingsListDrawerOrDialog = React.lazy(() => import('@/routes/settings/app-settings'))
 const McpDialog = React.lazy(() => import('@/routes/settings/mcp'))
 const ChangeNameDialog = React.lazy(() => import('@/routes/settings/change-name'))
@@ -162,6 +163,7 @@ export function Settings() {
 							{(!isMember || userQ.data?.sambaEnabled === true) && (
 								<Route path='/file-sharing' Component={FileSharingDrawerOrDialog} />
 							)}
+							<Route path='/search' Component={SearchDrawerOrDialog} />
 							{/* The device's own settings are the owner's. A member following a link to one
 							    stays on Settings rather than getting controls the server refuses. */}
 							{!isMember && (

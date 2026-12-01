@@ -387,6 +387,9 @@ function notification(method: FileIndexNotificationMethod, args: unknown[]) {
 		case 'setModelWork':
 			index.setModelWork(args[0] === true)
 			return
+		case 'setExcludedFolders':
+			index.setExcludedFolders(Array.isArray(args[0]) ? args[0].filter((path) => typeof path === 'string') : [])
+			return
 		case 'scheduleFullReconciliation':
 			index.scheduleFullReconciliation(stringArg(args))
 	}

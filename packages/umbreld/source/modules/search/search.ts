@@ -110,6 +110,37 @@ export default class Search {
 		return enabled
 	}
 
+	// The folders an account has had the models leave alone. What is kept
+	// nowhere but in them is found by its name and by nothing else: no model
+	// reads it. What they had read of it before stays, and is still searched.
+	async excludedFolders(accountId: string) {
+		const folders = (await this.#umbreld.store.get('settings.searchExcludedFolders')) ?? []
+		return folders.filter((path) => this.#umbreld.files.ownerOfPath(path) === accountId)
+	}
+
+	// An account's folders are its own to leave out: each is a folder in its
+	// home. The other accounts' are kept as they are.
+	async setExcludedFolders(accountId: string, paths: string[]) {
+		const {files, store} = this.#umbreld
+		const home = accountId === OWNER_USER_ID ? '/Home' : `/Users/${accountId}`
+		const folders = [...new Set(paths.map((path) => files.normalizeVirtualPath(path)))]
+		// A member's Trash is in its home (the owner's is not: see Files' paths)
+		const inHome = (path: string) =>
+			path.startsWith(`${home}/`) &&
+			(accountId === OWNER_USER_ID || (path !== `${home}/Trash` && !path.startsWith(`${home}/Trash/`)))
+		if (!folders.every(inHome)) throw new Error('[search-invalid-excluded-folder]')
+		let all: string[] = []
+		await store.getWriteLock(async ({get, set}) => {
+			const others = ((await get('settings.searchExcludedFolders')) ?? []).filter(
+				(path) => files.ownerOfPath(path) !== accountId,
+			)
+			all = [...others, ...folders]
+			await set('settings.searchExcludedFolders', all)
+		})
+		files.fileIndex.setExcludedFolders(all)
+		return folders
+	}
+
 	async #watchMemory() {
 		const {waitingForMemorySince, noRoomForModels} = await this.#umbreld.files.fileIndex.photosSearch(OWNER_USER_ID, {
 			type: 'status',

@@ -20,6 +20,7 @@ import {TbSparkles} from 'react-icons/tb'
 
 import {normalizeSearchText} from '@/components/cmdk-search'
 import {links} from '@/constants/links'
+import {SmartSearchOrb} from '@/routes/settings/_components/smart-search-orb'
 import {type GlobalDialogKey} from '@/utils/dialog'
 
 import {SETTINGS_CATEGORY_IDS, SettingsCategoryId, SettingsFilterId, suppliedSettingsIcons} from './settings-taxonomy'
@@ -40,6 +41,7 @@ export type SettingsItemId =
 	| 'device-info'
 	| 'mcp'
 	| 'file-sharing'
+	| 'search'
 	| 'backups'
 	| 'advanced'
 	| 'software-update'
@@ -69,6 +71,7 @@ const SETTINGS_PAGE_ITEM_ORDER: SettingsItemId[] = [
 	'users',
 	'wallpaper',
 	'widgets',
+	'search',
 	'sessions',
 	'language',
 	'accessibility',
@@ -381,6 +384,24 @@ export function createSettingsCatalog(
 				t('settings.file-sharing.share-entire-home-dir-description'),
 				t('settings.file-sharing.shared-folders'),
 				t('settings.file-sharing.add-folder-title'),
+			],
+		},
+		{
+			kind: 'page',
+			id: 'search',
+			category: 'account',
+			command: {},
+			icon: SmartSearchOrb,
+			title: t('settings.search'),
+			description: t('settings.search.description'),
+			to: '/settings/search',
+			keywords: [
+				t('settings.search.status.analyzing'),
+				t('settings.search.excluded.title'),
+				t('settings.search.excluded.description'),
+				...(['previews', 'embedding', 'faces', 'text', 'speech'] as const).map((kind) =>
+					t(`settings.search.kind.${kind}`),
+				),
 			],
 		},
 		{
@@ -748,8 +769,16 @@ export function createSettingsCatalog(
 					order: (settingsPageItemOrder.get('widgets') ?? 0) + 0.5,
 				}))
 		: []
+	// ... and the Search row below that: the folders a member leaves out are their own
+	const memberSearchItems = pageItems
+		.filter(({id}) => id === 'search')
+		.map((item) => ({
+			...item,
+			category: 'account' as const,
+			order: (settingsPageItemOrder.get('widgets') ?? 0) + 0.75,
+		}))
 	const visiblePageItems = isMember
-		? [...memberPageItems, ...memberPreferenceItems, ...memberFileSharingItems]
+		? [...memberPageItems, ...memberPreferenceItems, ...memberFileSharingItems, ...memberSearchItems]
 		: pageItems
 	const memberCommandIds = new Set<SettingsItemId>([
 		'account',

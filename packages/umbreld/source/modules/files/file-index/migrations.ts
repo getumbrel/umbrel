@@ -654,6 +654,18 @@ export const fileIndexMigrations: FileIndexMigration[] = [
 			`)
 		},
 	},
+	{
+		version: 28,
+		up: (database) => {
+			// What a model left unread for being kept only in folders it is to
+			// leave alone is marked, so that it is found again, and read after
+			// all, once it is kept somewhere else or its folder is no longer one.
+			database.exec(`
+				ALTER TABLE model_work ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0 CHECK (excluded IN (0, 1));
+				CREATE INDEX model_work_excluded ON model_work(model, content_id) WHERE excluded = 1;
+			`)
+		},
+	},
 ]
 
 export const FILE_INDEX_SCHEMA_VERSION = fileIndexMigrations.at(-1)?.version ?? 0

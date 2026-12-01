@@ -88,6 +88,9 @@ type StoreSchema = {
 		// Whether the models read the library so that it is found by what is
 		// in it: on unless its owner has turned it off
 		searchIndexing?: boolean
+		// The folders the models are to leave alone, by their virtual paths:
+		// each account's own, in its home (see modules/search)
+		searchExcludedFolders?: string[]
 		staticIp?: Record<
 			string,
 			{
@@ -340,6 +343,7 @@ export default class Umbreld {
 		// The models leave a library alone whose owner has had them do so, from
 		// before the index starts its background work
 		this.files.fileIndex.setModelWork((await this.store.get('settings.searchIndexing')) !== false)
+		this.files.fileIndex.setExcludedFolders((await this.store.get('settings.searchExcludedFolders')) ?? [])
 
 		// Initialise modules
 		await Promise.all([

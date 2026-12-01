@@ -231,6 +231,9 @@ export default class FileIndex {
 			// Before any background work starts: the models are not to read a
 			// library whose owner has had them leave it alone
 			if (!this.#modelWork) this.#notifyFor(worker, generation, 'setModelWork', [false])
+			if (this.#excludedFolders.length > 0) {
+				this.#notifyFor(worker, generation, 'setExcludedFolders', [this.#excludedFolders])
+			}
 			if (this.#backgroundReconciliationStarted) {
 				this.#notifyFor(worker, generation, 'startBackgroundReconciliation', [])
 			}
@@ -387,6 +390,14 @@ export default class FileIndex {
 	setModelWork(enabled: boolean) {
 		this.#modelWork = enabled
 		if (this.#workerReady) this.#notify('setModelWork', [enabled])
+	}
+
+	// The folders the models leave alone, by their virtual paths. A worker
+	// that starts later is told as it starts.
+	#excludedFolders: string[] = []
+	setExcludedFolders(paths: string[]) {
+		this.#excludedFolders = paths
+		if (this.#workerReady) this.#notify('setExcludedFolders', [paths])
 	}
 
 	scheduleFullReconciliation(reason: string) {

@@ -633,6 +633,46 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		expect(found(await searchEverything('harbour'))).toContain('Harbour.S01E02.HDTV.mp4: video by name')
 	})
 
+	test('leaves what is in a folder left out of search to its name, until the folder is no longer left out', async () => {
+		// Only a folder in the account's own home can be left out
+		for (const path of ['/Home', '/Trash/Archive', '/Apps/files', '/Users/someone/Archive']) {
+			await expect(umbreld.client.search.setExcludedFolders.mutate({paths: [path]})).rejects.toThrow(
+				'Excluded folders must be inside your home folder',
+			)
+		}
+		expect(await umbreld.client.search.setExcludedFolders.mutate({paths: ['/Home/Archive/', '/Home/Archive']})).toEqual(
+			['/Home/Archive'],
+		)
+		expect(await umbreld.client.search.excludedFolders.query()).toEqual(['/Home/Archive'])
+
+		// Two notes that each say something of their own: one in the folder,
+		// one beside it
+		const before = (await umbreld.client.search.indexing.query()).progress.text
+		await write('Archive/inventory.txt', 'The periscope is polished every seventh spring.')
+		await write('Documents/fairground.txt', 'The glockenspiel is tuned before the harvest fair.')
+
+		// The one beside it is read, and the lane is through with both
+		await pRetry(async () => {
+			expect(found(await searchEverything('glockenspiel'))[0]).toBe('fairground.txt: document by text')
+			const {text} = (await umbreld.client.search.indexing.query()).progress
+			expect(text.total).toBeGreaterThanOrEqual(before.total + 2)
+			expect(text.completed).toBe(text.total)
+		}, whenRead)
+
+		// The one in the folder was not: it is found by its name and by nothing else
+		expect(found(await searchEverything('periscope'))).not.toContain('inventory.txt: document by text')
+		const insights = await umbreld.client.search.insights.query({path: '/Home/Archive/inventory.txt'})
+		expect(insights.text).toBeUndefined()
+		expect(found(await searchEverything('inventory'))).toContain('inventory.txt: document by name')
+
+		// Once the folder is no longer left out, it is read after all
+		expect(await umbreld.client.search.setExcludedFolders.mutate({paths: []})).toEqual([])
+		await pRetry(
+			async () => expect(found(await searchEverything('periscope'))[0]).toBe('inventory.txt: document by text'),
+			whenRead,
+		)
+	})
+
 	test('shows nothing for a description that fits no photo', async () => {
 		expect(await search('a dog running on a beach')).toEqual([])
 	})

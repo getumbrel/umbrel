@@ -114,6 +114,17 @@ const OUTSIDE_DOWNLOADS_SQL = `index_roots.kind != 'trash'
 // How often the films left unread are looked at again, in case one is
 // somewhere else by now
 const FETCHED_FILMS_LOOK_AGAIN_MS = 60 * 60_000
+// Whether an entry is in one of the folders the models are to leave alone
+// (see setExcludedFolders), which are bound as a JSON list of virtual paths.
+// Told the way Photos tells the folders of a source (see sourceScopeSql).
+const IN_EXCLUDED_FOLDER_SQL = `EXISTS (
+	SELECT 1 FROM json_each(?)
+	WHERE index_roots.virtual_path || '/' || entries.relative_path >= value || '/'
+		AND index_roots.virtual_path || '/' || entries.relative_path < value || '0'
+)`
+// How often what was left unread in those folders is looked at again, in case
+// some of it is somewhere else by now
+const EXCLUDED_LOOK_AGAIN_MS = 60 * 60_000
 // A model that goes away this many times running on one content is taken to
 // be brought down by it
 const MODEL_WENT_AWAY_LIMIT = 3
@@ -421,6 +432,11 @@ export default class FileIndexEnrichment {
 	#meaningWentAway?: {passage: number; times: number}
 	// When the films each lane left unread were last looked at again (see #queueMovedFilms)
 	#filmsLookedAt = new Map<ModelWork, number>()
+	// The folders the models leave alone, as a JSON list of virtual paths, and
+	// when what each lane left unread in them was last looked at again (see
+	// #queueNoLongerExcluded)
+	#excludedFolders = '[]'
+	#excludedLookedAt = new Map<ModelWork, number>()
 	// Whether speech is written down on a GPU when one is free (see #hear)
 	#speechOnGpu = true
 	// Whether speech has written anything down on the GPU in this turn of its
@@ -602,6 +618,20 @@ export default class FileIndexEnrichment {
 		// Nothing is waiting for memory that is not to read at all
 		this.#keptFromWork(false)
 		for (const {look} of [...this.#modelTurnWaiting]) look()
+	}
+
+	// The folders the models leave alone, by their virtual paths: whoever the
+	// folders belong to has had them left out (see Search's excluded folders).
+	// What is kept nowhere but in them is read by no model, and is found by
+	// its name. What the models have read of it already stays. What a folder
+	// taken off the list holds is looked for as soon as a lane has nothing
+	// else to read.
+	setExcludedFolders(paths: string[]) {
+		const folders = JSON.stringify(paths)
+		if (folders === this.#excludedFolders) return
+		this.#excludedFolders = folders
+		this.#excludedLookedAt.clear()
+		this.kick()
 	}
 
 	async enableThumbnailVariants(variants: readonly ThumbnailVariant[]) {
@@ -1525,10 +1555,11 @@ export default class FileIndexEnrichment {
 		}, BACKGROUND_DATABASE_PRIORITY)
 		// With nothing left to read, what was said is read for what it means,
 		// and a video that was only a film for being in Downloads, and has left
-		// it, is read after all
+		// it, is read after all ...
 		if (!content) {
 			if (work === 'speech' && (await this.#readNextMeaning(store))) return true
-			return this.#queueMovedFilms(store, work)
+			// ... as is what was only left unread for the folder it was in
+			return (await this.#queueMovedFilms(store, work)) || this.#queueNoLongerExcluded(work)
 		}
 		// With something to read, the lane has its turn at the models first
 		// (see #modelRoom). What is next is looked for again once it has: the
@@ -1545,8 +1576,10 @@ export default class FileIndexEnrichment {
 			work === 'embedding' ? !moments && store.has(hash) : store.wasRead(hash, work === 'faces' ? 'faces' : work)
 		// Nor is a film or an episode read at all
 		const film = await this.#isFetchedFilm(content)
+		// Nor is what is kept only in folders the models are to leave alone
+		const excluded = !there && !film && (await this.#isExcluded(content.id))
 		try {
-			if (there || film) {
+			if (there || film || excluded) {
 				// Nothing to do
 			} else if (work === 'embedding') {
 				if (moments) {
@@ -1583,10 +1616,11 @@ export default class FileIndexEnrichment {
 			await this.#withDatabase((database) => {
 				database
 					.prepare(
-						`UPDATE model_work SET state = 'ready', failure_count = 0, retry_at = NULL, last_error = NULL
+						`UPDATE model_work SET state = 'ready', failure_count = 0, retry_at = NULL, last_error = NULL,
+							excluded = ?
 						WHERE model = ? AND content_id = ${current}`,
 					)
-					.run(work, content.id, hash)
+					.run(excluded ? 1 : 0, work, content.id, hash)
 			}, BACKGROUND_DATABASE_PRIORITY)
 		} catch (error) {
 			if (this.#stopping) return false
@@ -1846,6 +1880,50 @@ export default class FileIndexEnrichment {
 		return !elsewhere
 	}
 
+	// Whether everywhere a content is kept, the Trash aside, is in a folder the
+	// models are to leave alone
+	async #isExcluded(id: number) {
+		if (this.#excludedFolders === '[]') return false
+		const kept = (await this.#selectDatabase(
+			async (database) =>
+				database
+					.prepare(
+						`SELECT MIN(${IN_EXCLUDED_FOLDER_SQL}) AS excluded
+						FROM entries JOIN index_roots ON index_roots.id = entries.root_id
+						WHERE entries.content_id = ? AND index_roots.kind != 'trash'`,
+					)
+					.get(this.#excludedFolders, id),
+			BACKGROUND_DATABASE_PRIORITY,
+		)) as {excluded: number | null}
+		return kept.excluded === 1
+	}
+
+	// What a lane left unread for the folder it was in, and is kept somewhere
+	// else now, or in a folder that is no longer left alone, is queued for it
+	// to read after all. Looked for while the lane has nothing else to read:
+	// now and then, and the next time that is so once the folders change. One
+	// statement over what was left unread. Resolves to whether any was queued.
+	async #queueNoLongerExcluded(work: ModelWork) {
+		if (Date.now() - (this.#excludedLookedAt.get(work) ?? 0) < EXCLUDED_LOOK_AGAIN_MS) return false
+		this.#excludedLookedAt.set(work, Date.now())
+		const folders = this.#excludedFolders
+		const queued = await this.#withDatabase(
+			(database) =>
+				database
+					.prepare(
+						`UPDATE model_work INDEXED BY model_work_excluded SET state = 'pending', excluded = 0
+						WHERE model = ? AND excluded = 1 AND EXISTS (
+							SELECT 1 FROM entries JOIN index_roots ON index_roots.id = entries.root_id
+							WHERE entries.content_id = model_work.content_id AND index_roots.kind != 'trash'
+								AND NOT ${IN_EXCLUDED_FOLDER_SQL}
+						)`,
+					)
+					.run(work, folders).changes,
+			BACKGROUND_DATABASE_PRIORITY,
+		)
+		return queued > 0
+	}
+
 	// A video that a lane left unread for being in Downloads, and is somewhere
 	// else now, is queued for it to read after all, unless it is put together
 	// as a film. Looked for now and then while the lane has nothing else to
@@ -1866,6 +1944,8 @@ export default class FileIndexEnrichment {
 						FROM media_metadata
 						JOIN model_work ON model_work.content_id = media_metadata.content_id
 							AND model_work.model = ? AND model_work.state = 'ready'
+							-- Not one left unread for its folder: that has its own way back (see #queueNoLongerExcluded)
+							AND model_work.excluded = 0
 						JOIN contents ON contents.id = media_metadata.content_id
 						WHERE media_metadata.kind = 'video' AND media_metadata.duration_ms > ?
 							AND media_metadata.film = 0

@@ -47,6 +47,21 @@ export default router({
 		.input(z.object({enabled: z.boolean()}))
 		.mutation(({ctx, input}) => ctx.umbreld.search.setIndexing(input.enabled)),
 
+	// The folders the models are to leave alone: an account's own, in its home
+	excludedFolders: privateProcedureWithMembers.query(({ctx}) => ctx.umbreld.search.excludedFolders(accountId(ctx))),
+	setExcludedFolders: privateProcedureWithMembers
+		.input(z.object({paths: z.array(text).max(100)}))
+		.mutation(async ({ctx, input}) => {
+			try {
+				return await ctx.umbreld.search.setExcludedFolders(accountId(ctx), input.paths)
+			} catch (error) {
+				if (error instanceof Error && error.message === '[search-invalid-excluded-folder]') {
+					throw new TRPCError({code: 'BAD_REQUEST', message: 'Excluded folders must be inside your home folder'})
+				}
+				throw error
+			}
+		}),
+
 	// Exactly one of `path` (a virtual Files path) or `photoId`
 	insights: privateProcedureWithMembers
 		.input(z.union([z.object({path: text}), z.object({photoId: z.string().regex(/^[a-f0-9]{64}$/)})]))
