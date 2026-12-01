@@ -169,6 +169,8 @@ say "Pacote assinado instalado sem git clone e sem baixar o histórico dos repos
 say "Código Umbrel: $(cat "$ROOT/platforms/android-termux/installed-umbrel-commit.txt")"
 say "Motor Moby:    $(cat "$ROOT/platforms/android-termux/installed-moby-commit.txt")"
 say "Comando instalado: umbrel"
+rm -rf "$TMP"
+TMP=""
 if [[ "${UMBREL_RESET_NO_CONSOLE:-0}" == "1" ]]; then
   say "Instalação concluída. Execute 'umbrel' para iniciar o console."
   trap - EXIT INT TERM
