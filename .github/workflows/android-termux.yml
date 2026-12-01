@@ -41,9 +41,18 @@ jobs:
       - name: Test hybrid runtime manifest and planning
         run: npm run test --prefix packages/umbreld -- source/modules/apps/runtime-components.unit.test.ts source/modules/apps/android-termux-runtime-supervisor.unit.test.ts
 
+      - name: Install QEMU ARM64 smoke-test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-arm qemu-utils qemu-efi-aarch64
+
+      - name: Run QEMU ARM64 TCG, UEFI, VNC and QMP smoke test
+        run: bash platforms/android-termux/tests/qemu-arm64-smoke.test.sh
+
       - name: Check shell syntax
         run: |
           bash -n platforms/android-termux/install.sh
+          bash -n platforms/android-termux/tests/qemu-arm64-smoke.test.sh
           bash -n platforms/android-termux/backup-mobile.sh
           bash -n platforms/android-termux/rollback-mobile-backup.sh
           bash -n platforms/android-termux/reset-mobile.sh
