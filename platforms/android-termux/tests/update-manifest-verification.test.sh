@@ -73,9 +73,12 @@ write_manifest(){
   printf '\n' >> "$SIGNATURE"
 }
 
+git -C "$UMBREL_ROOT" checkout -qb "certify/test"
 write_manifest
 git -C "$UMBREL_ROOT" add platforms/android-termux/protected-updates/current
 git -C "$UMBREL_ROOT" commit -qm "signed test package"
+git -C "$UMBREL_ROOT" checkout -q "$UMBREL_BRANCH"
+git -C "$UMBREL_ROOT" merge --no-ff -qm "merge signed test package" "certify/test"
 SIGNED_UMBREL_SHA="$(git -C "$UMBREL_ROOT" rev-parse HEAD)"
 git -C "$UMBREL_ROOT" update-ref "refs/remotes/origin/$UMBREL_BRANCH" "$SIGNED_UMBREL_SHA"
 git -C "$MOBY_ROOT" update-ref "refs/remotes/origin/$MOBY_BRANCH" "$MOBY_SHA"
