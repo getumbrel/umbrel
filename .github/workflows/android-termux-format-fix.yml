@@ -1,0 +1,44 @@
+name: Format Android Termux branch
+
+on:
+  push:
+    branches:
+      - feature/android-termux-machines-safe-updater
+    paths:
+      - "packages/umbreld/source/**"
+      - ".github/workflows/android-termux-format-fix.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install formatter dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix packages/umbreld
+
+      - name: Format Umbreld source
+        run: ./packages/umbreld/node_modules/.bin/prettier --write packages/umbreld/source
+
+      - name: Commit formatting changes
+        run: |
+          if git diff --quiet; then
+            echo "Source is already formatted."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packages/umbreld/source
+          git commit -m "Format Android Termux runtime changes"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
