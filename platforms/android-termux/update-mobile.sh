@@ -8,7 +8,10 @@ MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
 STATE="${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
 BACKUP_ROOT="${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}"
 ENGINE_OUT="$MOBY_ROOT/dist/termux-engine"
+ENGINE_DATA_DIR="${UMBREL_ENGINE_DATA_DIR:-$HOME/.local/share/termux-engine}"
+DATA_DIR="${UMBREL_DATA_DIR:-$HOME/umbrel-data}"
 JOURNAL="$STATE/update-journal.env"
+RECOVERY_HELPER="$STATE/recover-mobile-update.sh"
 LOCK="$STATE/update.lock"
 API_URL="https://api.github.com/repos/$OWNER/$REPO/releases?per_page=100"
 UMBREL_BRANCH="${UMBREL_BRANCH:-$(cat "$ROOT/platforms/android-termux/installed-umbrel-branch.txt" 2>/dev/null || echo android-termux)}"
@@ -45,7 +48,7 @@ on_exit(){
   if (( rc != 0 && UPDATED == 1 )); then
     say "Falha durante a troca. Restaurando o pacote anterior pelo snapshot..."
     set +e
-    bash "$ROOT/platforms/android-termux/recover-mobile-update.sh"
+    bash "$RECOVERY_HELPER"
     local recovery_rc=$?
     if (( recovery_rc != 0 )); then
       say "ATENÇÃO: recuperação automática incompleta. Journal e backup foram preservados."
@@ -69,6 +72,7 @@ done
 [[ "$CURRENT_COUNTER" =~ ^[0-9]+$ && "$CURRENT_ATTEMPT" =~ ^[0-9]+$ ]] || fail "Contador de versão local inválido."
 
 mkdir -p "$STATE"
+export UMBREL_ROOT="$ROOT" MOBY_ROOT="$MOBY_ROOT" UMBREL_DATA_DIR="$DATA_DIR" UMBREL_ENGINE_DATA_DIR="$ENGINE_DATA_DIR" UMBREL_BACKUP_DIR="$BACKUP_ROOT" UMBREL_UPDATE_STATE_DIR="$STATE"
 if ! mkdir "$LOCK" 2>/dev/null; then
   LOCK_PID="$(cat "$LOCK/pid" 2>/dev/null || true)"
   if [[ "$LOCK_PID" =~ ^[0-9]+$ ]] && kill -0 "$LOCK_PID" 2>/dev/null; then
@@ -81,6 +85,8 @@ printf '%s\n' "$$" > "$LOCK/pid"
 trap on_exit EXIT
 
 bash "$ROOT/platforms/android-termux/recover-mobile-update.sh" || fail "Recuperação pendente; atualização cancelada."
+cp "$ROOT/platforms/android-termux/recover-mobile-update.sh" "$RECOVERY_HELPER"
+chmod 700 "$RECOVERY_HELPER"
 for port in 3000 3001; do
   if curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 || curl -fsS "http://127.0.0.1:$port/trpc/system.online" >/dev/null 2>&1; then
     fail "Umbrel parece estar rodando na porta $port. Encerre o Umbrel antes de atualizar."
@@ -226,6 +232,7 @@ mv "$STAGE_DIR/umbrel" "$ROOT"
 mv "$MOBY_ROOT" "$OLD_MOBY"
 mkdir -p "$MOBY_ROOT/dist"
 install -m 0755 "$SELECTED/termux-engine-android-arm64" "$ENGINE_OUT"
+bash "$ROOT/platforms/android-termux/install.sh" || fail "Dependências da plataforma não foram instaladas."
 
 # Reuse already-installed dependencies only when their lockfiles are identical.
 if [[ -d "$OLD_ROOT/packages/umbreld/node_modules" && "$OLD_UMBRELD_LOCK" == "$NEW_UMBRELD_LOCK" ]]; then
