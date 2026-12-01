@@ -98,9 +98,10 @@ export default class AndroidTermuxRuntimeSupervisor {
 			}
 			command = 'proot'
 			args = ['-0', '-r', rootfs, '-w', '/', '-b', `${appRoot}:/app`, '-b', `${dataRoot}:/app-data`]
-			// Expose the standard Linux process/device interfaces required by many
-			// userspace packages. PRoot still shares Android's kernel and is not a VM.
-			for (const hostPath of ['/dev', '/proc', '/sys', '/tmp']) {
+			// Expose only common pseudo-devices and /proc. Never bind Android's
+			// complete /dev or /sys trees into an app rootfs. PRoot still shares
+			// Android's kernel and is not a VM or a security boundary.
+			for (const hostPath of ['/dev/null', '/dev/zero', '/dev/random', '/dev/urandom', '/proc']) {
 				try {
 					await access(hostPath)
 					args.push('-b', hostPath)
