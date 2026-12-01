@@ -1,41 +1,77 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
-OWNER="brawlstarsarthurgg415-byte"
+
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
 MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
 DATA_DIR="${UMBREL_DATA_DIR:-$HOME/umbrel-data}"
 ENGINE_DATA_DIR="${UMBREL_ENGINE_DATA_DIR:-$HOME/.local/share/termux-engine}"
-ARCHIVE_ROOT="${UMBREL_RESET_ARCHIVE_DIR:-$HOME/.local/share/umbrel-termux/reset-archives}"
-STATE="${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
-BRANCH="$(git -C "$ROOT" branch --show-current)"
-MOBY_BRANCH="$(git -C "$MOBY_ROOT" branch --show-current)"
-[[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$BRANCH" != *".."* ]] || { echo "[reset][ERRO] Branch Umbrel inválida." >&2; exit 1; }
-[[ "$MOBY_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$MOBY_BRANCH" != *".."* ]] || { echo "[reset][ERRO] Branch Moby inválida." >&2; exit 1; }
+ARCHIVE_ROOT="${UMBREL_RESET_ARCHIVE_DIR:-$HOME/.local/share/umbrel-termux/resets}"
+BACKUP_ROOT="${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 ARCHIVE="$ARCHIVE_ROOT/$STAMP"
-die(){ echo "[reset][ERRO] $*" >&2; exit 1; }
-say(){ echo "[reset] $*"; }
+UMBREL_BRANCH="$(cat "$ROOT/platforms/android-termux/installed-umbrel-branch.txt" 2>/dev/null || echo android-termux)"
+MOBY_BRANCH="$(cat "$ROOT/platforms/android-termux/installed-moby-branch.txt" 2>/dev/null || echo android-termux)"
+
+say(){ printf '[reset] %s\n' "$*"; }
+die(){ printf '[reset][ERRO] %s\n' "$*" >&2; exit 1; }
 [[ "${PREFIX:-}" == *com.termux* ]] || die "Execute no Termux nativo."
-for p in "$ROOT" "$MOBY_ROOT" "$DATA_DIR"; do
-  [[ "$p" != "$HOME" && "$p" != "/" && "$p" != "$PREFIX" ]] || die "Caminho perigoso recusado: $p"
+[[ -d "$ROOT" && -d "$MOBY_ROOT" ]] || die "Instalação não encontrada."
+for port in 3000 3001; do
+  if curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 || curl -fsS "http://127.0.0.1:$port/trpc/system.online" >/dev/null 2>&1; then
+    die "Umbrel ainda está ativo na porta $port. Use o comando reset no console."
+  fi
 done
-mkdir -p "$ARCHIVE"
-say "Criando backup completo antes do reset..."
-bash "$ROOT/platforms/android-termux/backup-mobile.sh"
-BACKUP_ROOT="${UMBREL_BACKUP_DIR:-$HOME/.local/share/umbrel-termux/backups}"
-BACKUP="$(cat "$BACKUP_ROOT/LATEST")"
-(cd "$BACKUP" && sha256sum -c SHA256SUMS >/dev/null) || die "Backup não validado; reset cancelado."
-printf '%s\n' "$BACKUP" > "$ARCHIVE/BACKUP_PATH"
-archive_path(){ local src="$1" name="$2"; if [[ -e "$src" ]]; then mv "$src" "$ARCHIVE/$name"; say "Preservado: $ARCHIVE/$name"; fi; }
-archive_path "$ROOT" umbrel-repository
-archive_path "$MOBY_ROOT" moby-repository
-archive_path "$DATA_DIR" umbrel-data
-archive_path "$ENGINE_DATA_DIR" termux-engine-data
-archive_path "$HOME/.config/umbrel-termux" termux-config
-archive_path "$STATE" updater-state
-mkdir -p "$(dirname "$ROOT")" "$(dirname "$MOBY_ROOT")" "$(dirname "$DATA_DIR")" "$DATA_DIR"
-say "Clonando uma instalação limpa: Umbrel=$BRANCH; Moby=$MOBY_BRANCH..."
-git clone --branch "$BRANCH" --single-branch "https://github.com/$OWNER/umbrel-on-android.git" "$ROOT"
-git clone --branch "$MOBY_BRANCH" --single-branch "https://github.com/$OWNER/moby-for-umbrel-on-android.git" "$MOBY_ROOT"
-say "Repositórios reinstalados. Executando instalador do Umbrel Mobile..."
-UMBREL_RESET_NO_CONSOLE=1 bash "$ROOT/platforms/android-termux/install-and-start.sh"
+if curl -fsS "http://127.0.0.1:2375/_ping" >/dev/null 2>&1; then
+  die "Termux Engine ainda está ativo. Use o comando reset no console."
+fi
+[[ -f "$ROOT/platforms/android-termux/install-and-start.sh" ]] || die "Instalador assinado ausente."
+
+say "Criando backup verificável antes do reset..."
+bash "$ROOT/platforms/android-termux/backup-mobile.sh" || die "Backup não concluído; reset cancelado."
+BACKUP_PATH="$(cat "$BACKUP_ROOT/LATEST")"
+(cd "$BACKUP_PATH" && sha256sum -c SHA256SUMS >/dev/null) || die "Backup não passou na verificação."
+
+mkdir -p "$ARCHIVE_ROOT"
+mkdir "$ARCHIVE" || die "Diretório de arquivo já existe."
+cp "$ROOT/platforms/android-termux/install-and-start.sh" "$ARCHIVE/install-and-start.sh"
+printf '%s\n' "$ROOT" > "$ARCHIVE/umbrel-root-path.txt"
+printf '%s\n' "$MOBY_ROOT" > "$ARCHIVE/moby-root-path.txt"
+printf '%s\n' "$DATA_DIR" > "$ARCHIVE/data-dir-path.txt"
+printf '%s\n' "$ENGINE_DATA_DIR" > "$ARCHIVE/engine-data-dir-path.txt"
+printf '%s\n' "$BACKUP_PATH" > "$ARCHIVE/backup-path.txt"
+
+say "Arquivando a instalação atual e preservando os dados antigos..."
+mv "$ROOT" "$ARCHIVE/umbrel-root"
+mv "$MOBY_ROOT" "$ARCHIVE/moby-root"
+[[ ! -d "$DATA_DIR" ]] || mv "$DATA_DIR" "$ARCHIVE/umbrel-data"
+[[ ! -d "$ENGINE_DATA_DIR" ]] || mv "$ENGINE_DATA_DIR" "$ARCHIVE/engine-data"
+[[ ! -d "$HOME/.config/umbrel-termux" ]] || mv "$HOME/.config/umbrel-termux" "$ARCHIVE/termux-config"
+mkdir -p "$DATA_DIR" "$ENGINE_DATA_DIR"
+
+restore_old_install(){
+  local rc=$?
+  if (( rc != 0 )); then
+    say "A reinstalação falhou; restaurando a instalação anterior..."
+    rm -rf "$ROOT" "$MOBY_ROOT" "$DATA_DIR" "$ENGINE_DATA_DIR" "$HOME/.config/umbrel-termux"
+    [[ ! -d "$ARCHIVE/umbrel-root" ]] || mv "$ARCHIVE/umbrel-root" "$ROOT"
+    [[ ! -d "$ARCHIVE/moby-root" ]] || mv "$ARCHIVE/moby-root" "$MOBY_ROOT"
+    [[ ! -d "$ARCHIVE/umbrel-data" ]] || mv "$ARCHIVE/umbrel-data" "$DATA_DIR"
+    [[ ! -d "$ARCHIVE/engine-data" ]] || mv "$ARCHIVE/engine-data" "$ENGINE_DATA_DIR"
+    [[ ! -d "$ARCHIVE/termux-config" ]] || { mkdir -p "$HOME/.config"; mv "$ARCHIVE/termux-config" "$HOME/.config/umbrel-termux"; }
+  fi
+  exit "$rc"
+}
+trap restore_old_install EXIT INT TERM
+
+export UMBREL_ROOT="$ROOT"
+export MOBY_ROOT="$MOBY_ROOT"
+export UMBREL_DATA_DIR="$DATA_DIR"
+export UMBREL_ENGINE_DATA_DIR="$ENGINE_DATA_DIR"
+export UMBREL_BRANCH MOBY_BRANCH
+say "Baixando e verificando o pacote Ed25519 mais recente..."
+UMBREL_RESET_NO_CONSOLE=1 bash "$ARCHIVE/install-and-start.sh" || die "O instalador não conseguiu aplicar um pacote assinado."
+
+trap - EXIT INT TERM
+say "Reset concluído. A instalação anterior e seus dados foram preservados em $ARCHIVE"
+say "Backup verificável: $BACKUP_PATH"
+say "Execute 'umbrel' para iniciar a nova instalação."
