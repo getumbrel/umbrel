@@ -1,0 +1,100 @@
+name: Publish Android Termux packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      justification:
+        description: "Reason for publishing this Android test package"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Build and publish compact source packages
+    runs-on: ubuntu-latest
+    environment: android-termux-release-signing
+    steps:
+      - name: Checkout Umbrel source without history
+        uses: actions/checkout@v4
+        with:
+          ref: feature/android-termux-machines-safe-updater
+          fetch-depth: 1
+          path: umbrel
+
+      - name: Checkout Moby Android source without history
+        uses: actions/checkout@v4
+        with:
+          repository: brawlstarsarthurgg415-byte/moby-for-umbrel-on-android
+          ref: android-termux
+          fetch-depth: 1
+          path: moby
+
+      - name: Create source archives
+        id: package
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p dist
+          git -C umbrel archive --format=tar.gz --prefix=umbrel/ HEAD > dist/umbrel-android-termux.tar.gz
+          git -C moby archive --format=tar.gz --prefix=moby-termux/ HEAD > dist/moby-termux-engine.tar.gz
+          UMBREL_SHA="$(git -C umbrel rev-parse HEAD)"
+          MOBY_SHA="$(git -C moby rev-parse HEAD)"
+          printf 'umbrel_commit=%s\n' "$UMBREL_SHA" >> "$GITHUB_OUTPUT"
+          printf 'moby_commit=%s\n' "$MOBY_SHA" >> "$GITHUB_OUTPUT"
+          cat > dist/manifest.json <<EOF
+          {
+            "schemaVersion": 1,
+            "format": "tar.gz",
+            "platform": "android-termux-aarch64",
+            "umbrelRepository": "brawlstarsarthurgg415-byte/umbrel-on-android",
+            "umbrelBranch": "feature/android-termux-machines-safe-updater",
+            "umbrelCommit": "$UMBREL_SHA",
+            "mobyRepository": "brawlstarsarthurgg415-byte/moby-for-umbrel-on-android",
+            "mobyBranch": "android-termux",
+            "mobyCommit": "$MOBY_SHA",
+            "justification": "$JUSTIFICATION",
+            "files": {
+              "umbrel-android-termux.tar.gz": "$(sha256sum dist/umbrel-android-termux.tar.gz | cut -d' ' -f1)",
+              "moby-termux-engine.tar.gz": "$(sha256sum dist/moby-termux-engine.tar.gz | cut -d' ' -f1)"
+            }
+          }
+          EOF
+          sha256sum dist/*.tar.gz > dist/SHA256SUMS
+        env:
+          JUSTIFICATION: ${{ inputs.justification }}
+
+      - name: Sign package manifest
+        env:
+          UPDATE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY_PEM }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$UPDATE_SIGNING_PRIVATE_KEY_PEM" || {
+            echo "::error::Configure UPDATE_SIGNING_PRIVATE_KEY_PEM in the android-termux-release-signing environment."
+            exit 1
+          }
+          printf '%s' "$UPDATE_SIGNING_PRIVATE_KEY_PEM" > "$RUNNER_TEMP/update-private.pem"
+          chmod 600 "$RUNNER_TEMP/update-private.pem"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/update-private.pem" -rawin \
+            -in dist/manifest.json -out dist/manifest.sig
+          base64 -w0 dist/manifest.sig > dist/manifest.sig.b64
+          rm -f "$RUNNER_TEMP/update-private.pem"
+
+      - name: Publish immutable GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          TAG="android-termux-package-${GITHUB_RUN_ID}"
+          gh release create "$TAG" \
+            dist/umbrel-android-termux.tar.gz \
+            dist/moby-termux-engine.tar.gz \
+            dist/manifest.json \
+            dist/manifest.sig \
+            dist/manifest.sig.b64 \
+            dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Android Termux package ${GITHUB_RUN_NUMBER}" \
+            --notes "Immutable source packages for Android Termux. Umbrel commit: ${{ steps.package.outputs.umbrel_commit }}; Moby commit: ${{ steps.package.outputs.moby_commit }}. Verify manifest signature and SHA-256 before extraction."
