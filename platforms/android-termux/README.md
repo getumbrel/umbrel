@@ -102,9 +102,9 @@ O manifesto de um app pode declarar `runtimeComponents` para separar processos n
 
 - `native-termux`: executa um binário/script ARM64 incluído no diretório do app.
 - `linux-userspace`: executa o entrypoint dentro do rootfs declarado, usando PRoot; isso **não** fornece kernel Linux próprio nem isolamento de VM.
-- `qemu-vm`: inicia o executável QEMU e os argumentos declarados como processo gerenciado. Criação de discos, configuração completa da máquina, console e rede virtual ainda não estão integrados.
+- `qemu-vm`: inicia uma VM ARM64 QEMU com disco QCOW2 persistente, rede NAT básica e kernel/initrd ou firmware UEFI fornecido pelo pacote do app. O supervisor gerencia o processo e registra logs; ainda não há download automático de imagens de sistema, console interativo integrado, snapshots, bridge de rede nem retomada de VMs após reinício do Umbreld.
 
-Cada componente inicia separadamente; dependências são iniciadas antes dos componentes que dependem delas. Componentes com runtime indisponível são registrados como falha sem impedir que componentes independentes iniciem. Esta integração ainda é experimental e precisa passar pelo typecheck/CI e por testes no aparelho antes de ser considerada pronta para uso diário.
+Cada componente inicia separadamente; dependências são iniciadas antes dos componentes que dependem delas. Componentes com runtime indisponível são registrados como falha sem impedir que componentes independentes iniciem. O manifesto QEMU exige uma fonte de boot e os caminhos de disco, kernel, initrd e firmware são limitados às pastas do app. Esta integração continua experimental: CI não substitui teste real em Android/ARM64.
 
 ## Limitações conhecidas nesta fase
 
