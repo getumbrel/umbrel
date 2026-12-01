@@ -1,0 +1,165 @@
+name: Sign Android Termux protected update
+
+on:
+  workflow_dispatch:
+    inputs:
+      justification:
+        description: "Why this update is safe, including any protected updater/installer/recovery changes"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  sign:
+    name: Test and certify Android Termux update
+    runs-on: ubuntu-latest
+    environment: android-termux-release-signing
+    steps:
+      - name: Checkout reviewed Android Termux branch
+        uses: actions/checkout@v4
+        with:
+          ref: android-termux
+          fetch-depth: 0
+
+      - name: Require the protected branch
+        run: |
+          test "$GITHUB_REF_NAME" = "android-termux" || {
+            echo "::error::Run this workflow with the android-termux branch selected."
+            exit 1
+          }
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Umbreld dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix packages/umbreld
+
+      - name: Typecheck Umbreld
+        run: npm run typecheck --prefix packages/umbreld
+
+      - name: Test runtime manifests and process supervisor
+        run: npm run test --prefix packages/umbreld -- source/modules/apps/runtime-components.unit.test.ts source/modules/apps/android-termux-runtime-supervisor.unit.test.ts
+
+      - name: Check shell scripts and backup recovery
+        run: |
+          bash -n platforms/android-termux/install.sh
+          bash -n platforms/android-termux/install-and-start.sh
+          bash -n platforms/android-termux/update-mobile.sh
+          bash -n platforms/android-termux/verify-update-manifest.sh
+          bash -n platforms/android-termux/backup-mobile.sh
+          bash -n platforms/android-termux/rollback-mobile-backup.sh
+          bash -n platforms/android-termux/recover-mobile-update.sh
+          bash -n platforms/android-termux/restore-mobile-backup.sh
+          bash -n platforms/android-termux/reset-mobile.sh
+          bash platforms/android-termux/tests/backup-update-recovery.test.sh
+
+      - name: Install UI dependencies
+        run: npm ci --prefix packages/ui
+
+      - name: Install Umbreld TypeScript config dependency
+        run: npm install --no-save --package-lock=false --ignore-scripts @tsconfig/node22@^22.0.0
+
+      - name: Typecheck UI
+        run: npm run typecheck --prefix packages/ui
+
+      - name: Build original Umbrel UI
+        run: npm run build --prefix packages/ui
+
+      - name: Create and sign protected update package
+        env:
+          UPDATE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY_PEM }}
+          CHANGE_JUSTIFICATION: ${{ inputs.justification }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$UPDATE_SIGNING_PRIVATE_KEY_PEM" || {
+            echo "::error::Add UPDATE_SIGNING_PRIVATE_KEY_PEM to the android-termux-release-signing environment."
+            exit 1
+          }
+          test "${#CHANGE_JUSTIFICATION}" -ge 20 || {
+            echo "::error::Provide a meaningful justification of at least 20 characters."
+            exit 1
+          }
+
+          UMBREL_CODE_SHA="$(git rev-parse HEAD)"
+          MANIFEST_DIR="platforms/android-termux/protected-updates/current"
+          MANIFEST_PATH="$MANIFEST_DIR/manifest.json"
+          SIGNATURE_PATH="$MANIFEST_DIR/manifest.sig"
+          PUBLIC_KEY="platforms/android-termux/update-signing-public.pem"
+          PRIVATE_KEY="$RUNNER_TEMP/umbrel-update-private.pem"
+          mkdir -p "$MANIFEST_DIR"
+          printf '%s' "$UPDATE_SIGNING_PRIVATE_KEY_PEM" > "$PRIVATE_KEY"
+          chmod 600 "$PRIVATE_KEY"
+
+          if [[ -s "$MANIFEST_PATH" && -s "$SIGNATURE_PATH" ]]; then
+            base64 -d "$SIGNATURE_PATH" > "$RUNNER_TEMP/previous.sig"
+            openssl pkeyutl -verify -pubin -inkey "$PUBLIC_KEY" -rawin \
+              -in "$MANIFEST_PATH" -sigfile "$RUNNER_TEMP/previous.sig" >/dev/null
+            PREVIOUS_CODE_SHA="$(jq -r '.umbrelCommit' "$MANIFEST_PATH")"
+            [[ "$PREVIOUS_CODE_SHA" =~ ^[a-f0-9]{40}$ ]]
+            git cat-file -e "$PREVIOUS_CODE_SHA^{commit}"
+          else
+            PREVIOUS_CODE_SHA="$(git rev-parse "$UMBREL_CODE_SHA^1")"
+          fi
+          git merge-base --is-ancestor "$PREVIOUS_CODE_SHA" "$UMBREL_CODE_SHA"
+
+          MOBY_SHA="$(git ls-remote https://github.com/brawlstarsarthurgg415-byte/moby-for-umbrel-on-android.git refs/heads/android-termux | awk 'NR == 1 {print $1}')"
+          [[ "$MOBY_SHA" =~ ^[a-f0-9]{40}$ ]] || {
+            echo "::error::Could not resolve the Moby Android Termux branch."
+            exit 1
+          }
+
+          PROTECTED_PATTERN='^(platforms/android-termux/(install\.sh|install-and-start\.sh|update-mobile\.sh|backup-mobile\.sh|rollback-mobile-backup\.sh|recover-mobile-update\.sh|restore-mobile-backup\.sh|reset-mobile\.sh|console\.mjs|verify-update-manifest\.sh|update-signing-public\.pem)|\.github/workflows/sign-android-termux-update\.yml)$'
+          mapfile -t PROTECTED_PATHS < <(git diff --name-only "$PREVIOUS_CODE_SHA" "$UMBREL_CODE_SHA" | grep -E "$PROTECTED_PATTERN" | sort || true)
+          PROTECTED_JSON="$(printf '%s\n' "${PROTECTED_PATHS[@]}" | jq -R -s 'split("\n") | map(select(length > 0))')"
+
+          jq -n \
+            --arg branch "android-termux" \
+            --arg umbrelRepo "brawlstarsarthurgg415-byte/umbrel-on-android" \
+            --arg mobyRepo "brawlstarsarthurgg415-byte/moby-for-umbrel-on-android" \
+            --arg umbrelCommit "$UMBREL_CODE_SHA" \
+            --arg mobyCommit "$MOBY_SHA" \
+            --arg previousSignedCodeCommit "$PREVIOUS_CODE_SHA" \
+            --arg issuedBy "$GITHUB_ACTOR" \
+            --arg issuedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg justification "$CHANGE_JUSTIFICATION" \
+            --arg workflowRun "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --argjson protectedPaths "$PROTECTED_JSON" \
+            '{
+              schemaVersion: 1,
+              signatureAlgorithm: "Ed25519",
+              branch: $branch,
+              repositories: {umbrel: $umbrelRepo, moby: $mobyRepo},
+              umbrelCommit: $umbrelCommit,
+              mobyCommit: $mobyCommit,
+              previousSignedCodeCommit: $previousSignedCodeCommit,
+              protectedPaths: $protectedPaths,
+              justification: $justification,
+              issuedBy: $issuedBy,
+              issuedAt: $issuedAt,
+              workflowRun: $workflowRun,
+              tests: [
+                {name: "umbreld-typecheck", status: "success"},
+                {name: "runtime-tests", status: "success"},
+                {name: "backup-recovery", status: "success"},
+                {name: "ui-typecheck", status: "success"},
+                {name: "ui-build", status: "success"}
+              ]
+            }' > "$MANIFEST_PATH"
+
+          openssl pkeyutl -sign -rawin -inkey "$PRIVATE_KEY" \
+            -in "$MANIFEST_PATH" -out "$RUNNER_TEMP/manifest.sig"
+          base64 -w 0 "$RUNNER_TEMP/manifest.sig" > "$SIGNATURE_PATH"
+          printf '\n' >> "$SIGNATURE_PATH"
+          openssl pkeyutl -verify -pubin -inkey "$PUBLIC_KEY" -rawin \
+            -in "$MANIFEST_PATH" -sigfile "$RUNNER_TEMP/manifest.sig" >/dev/null
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$MANIFEST_PATH" "$SIGNATURE_PATH"
+          git commit -m "Certify Android Termux update $UMBREL_CODE_SHA"
+          git push origin HEAD:android-termux
+          rm -f "$PRIVATE_KEY" "$RUNNER_TEMP/manifest.sig" "$RUNNER_TEMP/previous.sig"
