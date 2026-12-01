@@ -25,12 +25,12 @@ jobs:
           node-version: 26
       - name: Install formatters
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund --prefix packages/umbreld
-          npm ci --ignore-scripts --no-audit --no-fund --prefix packages/ui
+          npm_config_production=false npm ci --ignore-scripts --no-audit --no-fund --prefix packages/umbreld
+          npm_config_production=false npm ci --ignore-scripts --no-audit --no-fund --prefix packages/ui
       - name: Format changed files
         run: |
-          ./packages/umbreld/node_modules/.bin/prettier --write packages/umbreld/source/modules/apps/runtime-components.unit.test.ts
-          ./packages/ui/node_modules/.bin/prettier --write packages/ui/src/utils/logs.ts packages/ui/vite.config.ts
+          (cd packages/umbreld && ./node_modules/.bin/prettier --config ../../.prettierrc.js --write source/modules/apps/runtime-components.unit.test.ts)
+          (cd packages/ui && ./node_modules/.bin/prettier --config ../../.prettierrc.js --write src/utils/logs.ts vite.config.ts)
       - name: Commit formatting
         run: |
           if git diff --quiet; then exit 0; fi
