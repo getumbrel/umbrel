@@ -31,11 +31,12 @@ import {
 import {IconButton} from '@/components/ui/icon-button'
 import {Input, PasswordInput} from '@/components/ui/input'
 import {listClass} from '@/components/ui/list'
+import {PickList, PickListAdd, PickListName, PickListRow} from '@/components/ui/pick-list'
 import {SearchablePicker} from '@/components/ui/searchable-picker'
 import {Separator} from '@/components/ui/separator'
 import {toast} from '@/components/ui/toast'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
-import {useHomeDirectoryName} from '@/features/files/hooks/use-home-directory-name'
+import {FolderTrail, useFolderTrail} from '@/features/files/components/shared/folder-trail'
 import {useMemberShares} from '@/features/files/hooks/use-member-shares'
 import {useAppMemberShares} from '@/hooks/use-app-member-shares'
 import {useIsPhone} from '@/hooks/use-is-mobile'
@@ -44,16 +45,7 @@ import {AccountAvatar} from '@/modules/auth/account-avatar'
 import {AccountAvatarEditor} from '@/modules/auth/account-avatar-editor'
 import {OWNER_USER_ID} from '@/modules/auth/constants'
 import {useAccountAvatar} from '@/modules/auth/use-account-avatar'
-import {
-	AnimatedRow,
-	EmptyCard,
-	GrantSummary,
-	RowChevron,
-	RowRemoveButton,
-	ShareAllToggle,
-	ShareEveryoneRow,
-	shareListClass,
-} from '@/modules/user-sharing'
+import {EmptyCard, GrantSummary, RowChevron, ShareAllToggle, ShareEveryoneRow} from '@/modules/user-sharing'
 import {
 	getNewUserAccessDefaults,
 	isCoveredByHomeShare,
@@ -172,7 +164,7 @@ export default function UsersDialog() {
 	const {t} = useTranslation()
 	const dialogProps = useSettingsDialogProps()
 	const utils = trpcReact.useUtils()
-	const homeDirectoryName = useHomeDirectoryName()
+	const folderTrail = useFolderTrail()
 	const isPhone = useIsPhone()
 	const [searchParams, setSearchParams] = useSearchParams()
 	const [localView, setLocalView] = useState<LocalView>({view: 'list'})
@@ -255,15 +247,6 @@ export default function UsersDialog() {
 	const appNameById = new Map(installedApps.map((app) => [app.id, 'name' in app ? app.name : app.id]))
 	const appIconById = new Map(installedApps.map((app) => [app.id, 'icon' in app ? app.icon : undefined]))
 	const appDisplayName = (appId: string) => (appId === '*' ? t('users.all-apps') : (appNameById.get(appId) ?? appId))
-
-	const folderDisplayName = (path: string) =>
-		path === '/Home' ? homeDirectoryName : (path.split('/').filter(Boolean).pop() ?? path)
-	const folderFullPath = (path: string) =>
-		path
-			.split('/')
-			.filter(Boolean)
-			.map((segment, index) => (index === 0 && segment === 'Home' ? homeDirectoryName : segment))
-			.join(' › ')
 
 	const openAddView = () => {
 		const defaults = getNewUserAccessDefaults(appShares, folderShares)
@@ -584,6 +567,7 @@ export default function UsersDialog() {
 
 	const addAppMenu = (
 		<SearchablePicker
+			align='start'
 			placeholder={t('app-picker.search')}
 			items={pickerApps.map((app) => ({
 				value: app.id,
@@ -592,78 +576,59 @@ export default function UsersDialog() {
 			}))}
 			onSelect={handleAddApp}
 		>
-			<Button
-				size='sm'
-				aria-label={t('users.add-app')}
-				disabled={availableApps.length === 0 || (view.view === 'edit' && shareControlsDisabled)}
-			>
-				{t('users.add')}
-				<PlusCircle className='h-3 w-3' />
-			</Button>
+			<PickListAdd disabled={availableApps.length === 0 || (view.view === 'edit' && shareControlsDisabled)}>
+				{t('users.share-app')}
+			</PickListAdd>
 		</SearchablePicker>
 	)
 
 	const addFolderButton = (
-		<Button
-			size='sm'
-			aria-label={t('users.add-folder')}
-			disabled={view.view === 'edit' && shareControlsDisabled}
-			onClick={() => setIsFolderPickerOpen(true)}
-		>
-			{t('users.add')}
-			<PlusCircle className='h-3 w-3' />
-		</Button>
+		<PickListAdd disabled={view.view === 'edit' && shareControlsDisabled} onClick={() => setIsFolderPickerOpen(true)}>
+			{t('users.share-folder')}
+		</PickListAdd>
 	)
 
 	const appShareRow = (appId: string, options: {onRemove: () => void}) => (
-		<div className='flex items-center gap-3 p-3'>
-			<AppIcon size={32} src={appIconById.get(appId)} className='shrink-0 rounded-8' />
-			<span className='min-w-0 flex-1 truncate text-13 font-medium -tracking-2 text-white/90'>
-				{appDisplayName(appId)}
-			</span>
-			<RowRemoveButton
-				label={t('users.remove-app', {name: appDisplayName(appId)})}
-				disabled={view.view === 'edit' && shareControlsDisabled}
-				onClick={options.onRemove}
-			/>
-		</div>
+		<PickListRow
+			key={appId}
+			icon={<AppIcon size={24} src={appIconById.get(appId)} className='rounded-6' />}
+			onRemove={options.onRemove}
+			removeLabel={t('users.remove-app', {name: appDisplayName(appId)})}
+			removeDisabled={view.view === 'edit' && shareControlsDisabled}
+		>
+			<PickListName>{appDisplayName(appId)}</PickListName>
+		</PickListRow>
 	)
 
-	const folderShareRow = (path: string, options: {onRemove: () => void}) => (
-		<div className='flex items-center gap-3 p-3'>
-			<FileItemIcon
-				item={{name: folderDisplayName(path), path, type: 'directory', modified: 0, size: 0, operations: []}}
-				className='size-8 shrink-0'
-			/>
-			<div className='min-w-0 flex-1'>
-				<div className='truncate text-13 font-medium -tracking-2 text-white/90'>{folderDisplayName(path)}</div>
-				{/* rtl + bdi truncates from the left so the deepest folders stay visible */}
-				<div dir='rtl' className='truncate text-left text-11 text-white/35'>
-					<bdi>{folderFullPath(path)}</bdi>
-				</div>
-			</div>
-			<RowRemoveButton
-				label={t('users.remove-folder', {name: folderDisplayName(path)})}
-				disabled={view.view === 'edit' && shareControlsDisabled}
-				onClick={options.onRemove}
-			/>
-		</div>
-	)
+	const folderShareRow = (path: string, options: {onRemove: () => void}) => {
+		const segments = folderTrail(path)
+		const name = segments.at(-1) ?? path
+		return (
+			<PickListRow
+				key={path}
+				icon={
+					<FileItemIcon
+						item={{name, path, type: 'directory', modified: 0, size: 0, operations: []}}
+						className='size-6'
+					/>
+				}
+				onRemove={options.onRemove}
+				removeLabel={t('users.remove-folder', {name})}
+				removeDisabled={view.view === 'edit' && shareControlsDisabled}
+			>
+				<FolderTrail segments={segments} />
+			</PickListRow>
+		)
+	}
 
 	const isAddingUser = view.view === 'add'
 	const appRows = isAddingUser
-		? pickedAppIds.map((appId) => (
-				<AnimatedRow key={appId}>
-					{appShareRow(appId, {
-						onRemove: () => setPickedAppIds((appIds) => appIds.filter((id) => id !== appId)),
-					})}
-				</AnimatedRow>
-			))
-		: appListShares.map((share) => (
-				<AnimatedRow key={share.appId}>
-					{appShareRow(share.appId, {onRemove: () => handleRemoveApp(share)})}
-				</AnimatedRow>
-			))
+		? pickedAppIds.map((appId) =>
+				appShareRow(appId, {
+					onRemove: () => setPickedAppIds((appIds) => appIds.filter((id) => id !== appId)),
+				}),
+			)
+		: appListShares.map((share) => appShareRow(share.appId, {onRemove: () => handleRemoveApp(share)}))
 	const visiblePickedFolders = shareAllFoldersOn
 		? pickedFolders.filter((path) => !isCoveredByHomeShare(path))
 		: pickedFolders
@@ -671,18 +636,12 @@ export default function UsersDialog() {
 		? folderListShares.filter((share) => !isCoveredByHomeShare(share.path))
 		: folderListShares
 	const folderRows = isAddingUser
-		? visiblePickedFolders.map((path) => (
-				<AnimatedRow key={path}>
-					{folderShareRow(path, {
-						onRemove: () => setPickedFolders((folders) => folders.filter((item) => item !== path)),
-					})}
-				</AnimatedRow>
-			))
-		: visibleFolderListShares.map((share) => (
-				<AnimatedRow key={share.path}>
-					{folderShareRow(share.path, {onRemove: () => handleRemoveFolder(share)})}
-				</AnimatedRow>
-			))
+		? visiblePickedFolders.map((path) =>
+				folderShareRow(path, {
+					onRemove: () => setPickedFolders((folders) => folders.filter((item) => item !== path)),
+				}),
+			)
+		: visibleFolderListShares.map((share) => folderShareRow(share.path, {onRemove: () => handleRemoveFolder(share)}))
 	const shareSections = memberDataFailed ? (
 		<EmptyCard>{t('users.load-failed')}</EmptyCard>
 	) : (
@@ -1216,7 +1175,6 @@ function ShareSection({
 					compactShareAllLabel: t('users.all-apps'),
 					shareAllTooltip: t('users.share-all-apps-description'),
 					shareAllActiveMessage: t('users.share-all-apps-active'),
-					emptyMessage: t('users.no-shared-apps'),
 				}
 			: {
 					title: t('users.shared-folders'),
@@ -1224,33 +1182,24 @@ function ShareSection({
 					compactShareAllLabel: t('users.all-folders'),
 					shareAllTooltip: t('users.share-all-folders-description'),
 					shareAllActiveMessage: t('users.share-all-folders-active'),
-					emptyMessage: t('users.no-shared-folders'),
 				}
-	const itemCount = rows.length
-
 	return (
 		<section className='flex flex-col gap-2'>
 			<div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2'>
 				<SectionLabel>{copy.title}</SectionLabel>
-				<div className='flex flex-wrap items-center justify-end gap-x-3 gap-y-2'>
-					<ShareAllToggle
-						label={compactShareAllLabel ? copy.compactShareAllLabel : copy.shareAllLabel}
-						tooltip={copy.shareAllTooltip}
-						checked={shareAll}
-						disabled={disabled}
-						onCheckedChange={onShareAllChange}
-					/>
-					{!shareAll && addAction}
-				</div>
+				<ShareAllToggle
+					label={compactShareAllLabel ? copy.compactShareAllLabel : copy.shareAllLabel}
+					tooltip={copy.shareAllTooltip}
+					checked={shareAll}
+					disabled={disabled}
+					onCheckedChange={onShareAllChange}
+				/>
 			</div>
-			{shareAll && <EmptyCard>{copy.shareAllActiveMessage}</EmptyCard>}
-			{!shareAll && itemCount === 0 ? (
-				<EmptyCard>{copy.emptyMessage}</EmptyCard>
-			) : (!shareAll || showAdditionalSharesWhenSharingAll) && itemCount > 0 ? (
-				<div className={shareListClass()}>
-					<AnimatePresence initial={false}>{rows}</AnimatePresence>
-				</div>
-			) : null}
+			{/* With everything shared there is nothing to add: the card says so, above
+			    any share that reaches further than everything does */}
+			<PickList capped note={shareAll ? copy.shareAllActiveMessage : undefined} add={!shareAll && addAction}>
+				{!shareAll || showAdditionalSharesWhenSharingAll ? rows : null}
+			</PickList>
 		</section>
 	)
 }

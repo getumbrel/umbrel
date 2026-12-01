@@ -204,8 +204,7 @@ export function EnvironmentVariablesSettings({
 						<h3 className='text-13 font-medium text-white/90'>{t('app-settings.environment.custom-title')}</h3>
 						<p className='text-12 leading-tight text-white/40'>{t('app-settings.environment.custom-description')}</p>
 					</div>
-					{/* Add lives in the section header, like the user sharing and
-					    backup location sections */}
+					{/* Add lives in the section header, like the backup location section */}
 					{!addFormOpen && (
 						<Button
 							size='sm'

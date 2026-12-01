@@ -24,10 +24,10 @@ export function useHasMembers() {
 }
 
 // Share lists cap at ~3.5 rows and scroll so dialogs don't grow unbounded.
-export const shareListClass = () => cn('max-h-[196px] divide-y divide-white/6 overflow-y-auto rounded-12 bg-white/6')
+const shareListClass = () => cn('max-h-[196px] divide-y divide-white/6 overflow-y-auto rounded-12 bg-white/6')
 
-// Compact share-all control that sits in a section header next to the Add
-// button: small switch, label, and the helper copy tucked into an info tooltip
+// Compact share-all control that sits in a section header: small switch, label,
+// and the helper copy tucked into an info tooltip
 export function ShareAllToggle({
 	label,
 	tooltip,
