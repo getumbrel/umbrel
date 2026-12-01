@@ -22,7 +22,7 @@ import {
 import {PeopleGrid} from '@/features/photos/components/people/people-grid'
 import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
 import {PersonCard} from '@/features/photos/components/people/person-card'
-import {PersonSuggestionCard} from '@/features/photos/components/people/person-suggestion'
+import {PersonSuggestionCard, STACK_SCALE, STACK_STEP} from '@/features/photos/components/people/person-suggestion'
 import {Reveal} from '@/features/photos/components/people/reveal'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
 import {personPath} from '@/features/photos/constants'
@@ -69,7 +69,16 @@ export function PeopleListing() {
 	const reduceMotion = useReducedMotion() ?? false
 	const visible = usePeople()
 	const hidden = usePeople({hidden: true})
-	const {suggestions, isLoading: isAsking, answered, dismiss} = usePersonSuggestions()
+	// The questions are the slowest thing this page asks for (on a large
+	// library, ten seconds and more) and the server answers one request at a
+	// time: asked for with the rest, they held up the hidden people behind
+	// them. They are asked for once both lists of people are in.
+	const {
+		suggestions,
+		isLoading: isAsking,
+		answered,
+		dismiss,
+	} = usePersonSuggestions({enabled: !visible.isLoading && !hidden.isLoading})
 	const [suggestion, nextSuggestion] = suggestions
 	// A question answered from the keyboard hands the focus on to the next
 	// one, where it would otherwise fall off the page with the card. Only for
@@ -118,8 +127,8 @@ export function PeopleListing() {
 	// With reduced motion nothing flies and nothing is held.
 	const merge = useMergeFlight()
 	const flying = merge !== null && !reduceMotion
-	const before = useRef({people: visible.people, suggestion})
-	if (!flying) before.current = {people: visible.people, suggestion}
+	const before = useRef({people: visible.people, suggestion, waiting: suggestions.length - 1})
+	if (!flying) before.current = {people: visible.people, suggestion, waiting: suggestions.length - 1}
 	// A second merge begun while the first is in the air lands the first:
 	// whoever it took is out of the list held, and not back in their place
 	// with their faces still flying
@@ -138,6 +147,8 @@ export function PeopleListing() {
 	// ... and so does the question: answered yes, it keeps its room, emptied,
 	// while its faces fly, so the person they fly to is not moved from under them
 	const asked = flying ? before.current.suggestion : suggestion
+	// ... with as many more waiting behind it as there were
+	const waiting = flying ? before.current.waiting : suggestions.length - 1
 	const flightLayerRef = useRef<HTMLDivElement>(null)
 	useEffect(() => openMergeStage(), [])
 	useLayoutEffect(() => {
@@ -221,18 +232,35 @@ export function PeopleListing() {
 								<Reveal>{finding && <FindingFaces work={finding} className='px-2 pb-8' />}</Reveal>
 								<Reveal>
 									{asked && !selection.selecting && (
-										<div className='px-2 pb-7'>
-											{/* One question leaves before the next is put: they are
-										    different people, not one card changing its mind */}
-											<AnimatePresence mode='wait' initial={false}>
+										<div className='relative px-2 pb-7'>
+											{/* The questions are a stack, the likeliest on top and the
+											    edges of those waiting under it. Answered, the top one
+											    goes and the next comes up into its place from where its
+											    edge showed: one step forward for the whole stack. */}
+											<AnimatePresence mode='popLayout' initial={false}>
 												<motion.div
 													key={asked.candidate.id}
-													initial={reduceMotion ? {opacity: 0} : {opacity: 0, y: 6}}
-													animate={{opacity: 1, y: 0, transition: {duration: 0.26, ease: EASE_OUT}}}
-													exit={{opacity: 0, transition: {duration: 0.12, ease: 'easeOut'}}}
+													style={{originY: 1}}
+													initial={reduceMotion ? {opacity: 0} : {opacity: 0, y: STACK_STEP, scale: STACK_SCALE}}
+													animate={{
+														opacity: 1,
+														y: 0,
+														scale: 1,
+														transition: {
+															duration: 0.32,
+															ease: EASE_OUT,
+															opacity: {duration: 0.2, ease: 'easeOut', delay: 0.05},
+														},
+													}}
+													exit={{
+														opacity: 0,
+														scale: reduceMotion ? 1 : 0.97,
+														transition: {duration: 0.1, ease: 'easeOut'},
+													}}
 												>
 													<PersonSuggestionCard
 														suggestion={asked}
+														waiting={waiting}
 														known={shown.find(({id}) => id === asked.person.id)}
 														onDismiss={dismiss}
 														onAnswered={answered}

@@ -51,12 +51,14 @@ export const PersonCard = memo(function PersonCard({
 	const {t, i18n} = useTranslation()
 	const isTouchDevice = useIsTouchDevice()
 	const [editing, setEditing] = useState(false)
+	// The ⋯ menu is only made once the pointer or the focus has come to this
+	// card: it cannot be seen or reached before, and a grid scrolled through
+	// quickly has no use for one under every face that passes
+	const [approached, setApproached] = useState(false)
 	const renaming = useRef(false)
-	const menu = usePersonMenu(person, {
-		onRename: () => {
-			renaming.current = true
-		},
-	})
+	const rename = () => {
+		renaming.current = true
+	}
 	const renameAfterMenu = (event: Event) => {
 		if (!renaming.current) return
 		renaming.current = false
@@ -72,6 +74,8 @@ export const PersonCard = memo(function PersonCard({
 		<div
 			className={cn('group relative flex min-w-0 flex-col items-center gap-2', leaving && 'pointer-events-none')}
 			inert={leaving || undefined}
+			onPointerEnter={approached ? undefined : () => setApproached(true)}
+			onFocus={approached ? undefined : () => setApproached(true)}
 		>
 			<ContextMenu>
 				<ContextMenuTrigger asChild>
@@ -126,11 +130,7 @@ export const PersonCard = memo(function PersonCard({
 					</button>
 				</ContextMenuTrigger>
 				<ContextMenuContent onCloseAutoFocus={renameAfterMenu}>
-					{menu.map((item) => (
-						<ContextMenuItem key={item.key} onSelect={item.onSelect}>
-							{item.label}
-						</ContextMenuItem>
-					))}
+					<PersonMenuItems person={person} onRename={rename} as={ContextMenuItem} />
 				</ContextMenuContent>
 			</ContextMenu>
 			<div
@@ -158,7 +158,7 @@ export const PersonCard = memo(function PersonCard({
 			</div>
 			{/* The person's menu, where a hover can summon it. Touch has the long
 			    press instead: a disc over every face is all a phone's grid would be. */}
-			{!selecting && !isTouchDevice && !leaving && (
+			{approached && !selecting && !isTouchDevice && !leaving && (
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
 						<button
@@ -170,14 +170,30 @@ export const PersonCard = memo(function PersonCard({
 						</button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align='end' onCloseAutoFocus={renameAfterMenu}>
-						{menu.map((item) => (
-							<DropdownMenuItem key={item.key} onSelect={item.onSelect}>
-								{item.label}
-							</DropdownMenuItem>
-						))}
+						<PersonMenuItems person={person} onRename={rename} as={DropdownMenuItem} />
 					</DropdownMenuContent>
 				</DropdownMenu>
 			)}
 		</div>
 	)
 })
+
+// What a person's menu holds, worked out when the menu is opened: a menu's
+// content is only there while it is open, and what it can do (five kinds of
+// change, the selection) is not set up for every face that is merely shown
+function PersonMenuItems({
+	person,
+	onRename,
+	as: Item,
+}: {
+	person: Person
+	onRename: () => void
+	as: typeof ContextMenuItem | typeof DropdownMenuItem
+}) {
+	const menu = usePersonMenu(person, {onRename})
+	return menu.map((item) => (
+		<Item key={item.key} onSelect={item.onSelect}>
+			{item.label}
+		</Item>
+	))
+}

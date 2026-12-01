@@ -1,5 +1,5 @@
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react'
-import {useEffect, useLayoutEffect, useRef, type ReactNode} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 
 import type {Person} from '@/features/photos/hooks/use-people'
 import {cn} from '@/lib/utils'
@@ -12,12 +12,20 @@ const gridClass = tw`grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-x-
 
 // Strong ease-out: quick to answer, long to settle
 const EASE_OUT = [0.23, 1, 0.32, 1] as const
-// Past this many people the others are not glided to their new places:
-// most of them are out of sight, and measuring a couple of hundred to move
-// them made the frame a change lands in about a third longer (150ms against
-// 100 to 135ms with 222 people). Whoever arrives or leaves is still shown
-// doing so.
-const MOST_GLIDED = 120
+// From this many people on, only those near the window are drawn. A library
+// can know a couple of thousand faces, and drawn all at once they held the
+// page for seconds (1,645 of them: 2.9s) and asked for every one's picture
+// (74MB), for a screenful looked at. Fewer than this are simply all drawn.
+const WINDOWED_FROM = 80
+// How many rows past the window's edges are kept drawn, so a scroll arrives on faces
+const ROWS_AHEAD = 3
+// How many are drawn before the grid has been measured (the first time only)
+const FIRST_DRAWN = 48
+
+// How the grid last laid itself out: a page come back to is put back where it
+// was scrolled to before it is painted, and has to be its full height by then
+type Layout = {columns: number; pitch: number; gap: number}
+let lastLayout: Layout | undefined
 
 // Something let go of: it falls from the first frame and gathers speed, and
 // is still there to be seen falling for most of the way before it goes
@@ -45,6 +53,12 @@ const DROP_OUT_OF_SIGHT = [0.7, 0, 0.9, 0.6] as const
 // Only a change of who is in the grid, or of their order, is animated: a
 // window resized or room made above lays the faces out at once, and so does
 // the page as it opens. With reduced motion faces fade in and out in place.
+//
+// A long grid is a window on itself (see WINDOWED_FROM): the rows near what
+// is scrolled to are drawn, between two blocks as tall as the rows that are
+// not. Every card is the same height, so a row's place is its number times
+// the pitch, and who comes and goes with the scrolling does so without
+// ceremony: only a change in who there is to show is an arrival or a leaving.
 export function PeopleGrid({
 	people,
 	movedAway,
@@ -75,7 +89,7 @@ export function PeopleGrid({
 	useEffect(() => {
 		known.current = new Set(order.split(','))
 	}, [order])
-	const glide = !reduceMotion && people.length <= MOST_GLIDED
+	const glide = !reduceMotion
 
 	// A grid that loses a row gets shorter at once, and scrolled to its end
 	// the page is pulled down by a row in one frame. The length is given back
@@ -87,12 +101,71 @@ export function PeopleGrid({
 	const spacerRef = useRef<HTMLDivElement>(null)
 	const height = useRef<number>(undefined)
 	const scrolled = useRef<{scroller: HTMLElement; top: number}>(undefined)
+	// The window on a long grid: how it is laid out (columns, and a row's
+	// pitch), and which rows are near what is scrolled to
+	const windowed = people.length >= WINDOWED_FROM
+	const [layout, setLayout] = useState(lastLayout)
+	const [rows, setRows] = useState({from: 0, to: 0})
+	const measure = useCallback(() => {
+		const grid = gridRef.current
+		const card = grid?.querySelector<HTMLElement>('[data-person]')
+		if (!grid || !card) return
+		const style = getComputedStyle(grid)
+		const gap = Number.parseFloat(style.rowGap) || 0
+		const next = {columns: style.gridTemplateColumns.split(' ').length, pitch: card.offsetHeight + gap, gap}
+		lastLayout = next
+		setLayout((was) => (was && was.columns === next.columns && was.pitch === next.pitch ? was : next))
+	}, [])
+	const look = useCallback(() => {
+		const grid = gridRef.current
+		const scroller = grid?.closest<HTMLElement>('.umbrel-photos-scroller')
+		if (!grid || !scroller || !layout) return
+		const top = grid.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+		const from = Math.max(0, Math.floor(-top / layout.pitch) - ROWS_AHEAD)
+		const to = Math.max(from + 1, Math.ceil((scroller.clientHeight - top) / layout.pitch) + ROWS_AHEAD)
+		setRows((was) => (was.from === from && was.to === to ? was : {from, to}))
+	}, [layout])
+	// Measured and looked at before anything is painted, and before the page
+	// is put back where it was scrolled to (the listing's own layout effect,
+	// which runs after this one): the grid is its full height from the start
+	useLayoutEffect(() => {
+		if (windowed) measure()
+	}, [windowed, measure])
+	useLayoutEffect(() => {
+		if (!windowed || !layout) return
+		look()
+		const scroller = gridRef.current?.closest<HTMLElement>('.umbrel-photos-scroller')
+		scroller?.addEventListener('scroll', look, {passive: true})
+		return () => scroller?.removeEventListener('scroll', look)
+	}, [windowed, layout, look, people.length])
+	const total = layout ? Math.ceil(people.length / layout.columns) : 0
+	const from = Math.min(rows.from, Math.max(0, total - 1))
+	const to = Math.min(Math.max(rows.to, from + 1), total)
+	const drawn = !windowed
+		? people
+		: layout
+			? people.slice(from * layout.columns, to * layout.columns)
+			: people.slice(0, FIRST_DRAWN)
+	// The rows not drawn, as room: a block across the grid before and after
+	// (less the gap the grid puts beside it)
+	const room = (count: number) =>
+		windowed && layout && count > 0 ? (
+			<div aria-hidden className='col-span-full' style={{height: count * layout.pitch - layout.gap}} />
+		) : null
+	// Everyone there is, for a face that leaves the window to be told from one that has gone
+	const everyone = useRef(here)
+	everyone.current = here
+
 	useEffect(() => {
 		const grid = gridRef.current
 		if (!grid) return
 		// A window resized changes the height too, and is nothing to animate
 		const observer = new ResizeObserver(() => {
 			height.current = grid.offsetHeight
+			if (windowed) {
+				measure()
+				look()
+			}
 		})
 		observer.observe(grid)
 		// Where the listing is scrolled to, as of the last time it said so
@@ -108,7 +181,7 @@ export function PeopleGrid({
 			observer.disconnect()
 			scroller.removeEventListener('scroll', follow)
 		}
-	}, [])
+	}, [windowed, measure, look])
 	useLayoutEffect(() => {
 		const grid = gridRef.current
 		if (!grid) return
@@ -130,13 +203,16 @@ export function PeopleGrid({
 	return (
 		<>
 			<div ref={gridRef} className={cn(gridClass, 'relative', className)}>
+				{room(layout && windowed ? from : 0)}
 				<AnimatePresence mode='popLayout' initial={false} custom={movedAway}>
-					{people.map((person) => {
+					{drawn.map((person) => {
+						const arrives = arriving.includes(person.id)
 						// After the others have begun to part, and after whoever arrived before
 						const wait = 0.1 + Math.min(Math.max(arriving.indexOf(person.id), 0), 8) * 0.05
 						return (
 							<motion.div
 								key={person.id}
+								data-person
 								className='min-w-0'
 								// About the circle, not the name under it
 								style={{originX: 0.5, originY: 0.38}}
@@ -154,18 +230,26 @@ export function PeopleGrid({
 										},
 									},
 									gone: (moved: ReadonlySet<string>) =>
-										reduceMotion
-											? {opacity: 0, transition: {duration: 0.16, ease: 'easeOut'}}
-											: moved.has(person.id)
-												? {
-														opacity: 0,
-														scale: 0.78,
-														y: toward === 'down' ? 24 : -24,
-														transition: {duration: 0.3, ease: DROP, opacity: {duration: 0.3, ease: DROP_OUT_OF_SIGHT}},
-													}
-												: {opacity: 0, scale: 0.94, transition: {duration: 0.16, ease: 'easeOut'}},
+										// Scrolled out of the window, not gone: nothing to show
+										everyone.current.has(person.id)
+											? {opacity: 0, transition: {duration: 0}}
+											: reduceMotion
+												? {opacity: 0, transition: {duration: 0.16, ease: 'easeOut'}}
+												: moved.has(person.id)
+													? {
+															opacity: 0,
+															scale: 0.78,
+															y: toward === 'down' ? 24 : -24,
+															transition: {
+																duration: 0.3,
+																ease: DROP,
+																opacity: {duration: 0.3, ease: DROP_OUT_OF_SIGHT},
+															},
+														}
+													: {opacity: 0, scale: 0.94, transition: {duration: 0.16, ease: 'easeOut'}},
 								}}
-								initial='small'
+								// Only someone new arrives: a face scrolled to was there all along
+								initial={arrives ? 'small' : false}
 								animate='here'
 								exit='gone'
 								transition={{
@@ -177,6 +261,7 @@ export function PeopleGrid({
 						)
 					})}
 				</AnimatePresence>
+				{room(layout && windowed ? total - to : 0)}
 			</div>
 			<div ref={spacerRef} aria-hidden />
 		</>

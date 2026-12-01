@@ -35,7 +35,7 @@ import {SourcesRootItem} from '@/features/photos/components/sidebar/sources-root
 import {SourceIcon} from '@/features/photos/components/sources/source-icon'
 import {useRemoveSource} from '@/features/photos/components/sources/use-remove-source'
 import {BASE_ROUTE_PATH, sectionPath, sourcePath, type PhotosSection} from '@/features/photos/constants'
-import {useAlbums} from '@/features/photos/hooks/use-library'
+import {useAlbums, useLibrarySummary} from '@/features/photos/hooks/use-library'
 import {usePeople} from '@/features/photos/hooks/use-people'
 import {usePhoneSourceConnected, usePhotoSources, type PhotoSource} from '@/features/photos/hooks/use-photo-sources'
 import {cn} from '@/lib/utils'
@@ -229,7 +229,15 @@ function PhoneBackupCard() {
 // there is someone — an empty row says no more than its label.
 const SIDEBAR_FACES = 3
 function PeopleFaces() {
-	const {people} = usePeople()
+	// Everyone the library knows is a long answer for three faces, and the
+	// server gives one answer at a time: asked for with the rest it kept the
+	// albums, the sources and the counts waiting behind it. It is asked for
+	// once they are in. (Asked for sooner by the People page itself, it is
+	// simply shared.)
+	const albums = useAlbums()
+	const summary = useLibrarySummary()
+	const sources = usePhotoSources()
+	const {people} = usePeople({enabled: albums.isFetched && summary.isFetched && !sources.isLoading})
 	if (people.length === 0) return null
 	return (
 		<span aria-hidden className='flex shrink-0 items-center -space-x-1.5'>

@@ -2467,6 +2467,7 @@
   "photos-people.rename": "Rename",
   "photos-people.select-none": "Select people",
   "photos-people.set-cover": "Use as cover photo",
+  "photos-people.suggestion-confirm": "Confirm this is {{name}}?",
   "photos-people.suggestion-no": "No",
   "photos-people.suggestion-review": "Show their photos",
   "photos-people.suggestion-title": "Is this also {{name}}?",
