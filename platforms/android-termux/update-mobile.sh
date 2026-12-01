@@ -204,19 +204,26 @@ git -C "$ROOT" fetch --no-tags origin "$BRANCH"
 git -C "$MOBY_ROOT" fetch --no-tags origin "$BRANCH"
 git -C "$ROOT" fsck --full --no-reflogs --connectivity-only >/dev/null || fail "Objetos recebidos do Umbrel falharam na verificação Git."
 git -C "$MOBY_ROOT" fsck --full --no-reflogs --connectivity-only >/dev/null || fail "Objetos recebidos do motor falharam na verificação Git."
-if [[ -n "${UMBREL_EXPECTED_UMBREL_SHA:-}" && "$(git -C "$ROOT" rev-parse "origin/$BRANCH")" != "$UMBREL_EXPECTED_UMBREL_SHA" ]]; then
+
+# SHA-256 protects the local backup from accidental corruption; only the signed
+# Ed25519 manifest authenticates code and protected updater/installer changes.
+bash "$ROOT/platforms/android-termux/verify-update-manifest.sh" \
+  "$ROOT" "$MOBY_ROOT" "$BRANCH" "origin/$BRANCH" "origin/$BRANCH" || fail "Pacote de atualização não certificado; nenhum código foi alterado."
+SIGNED_UMBREL_SHA="$(git -C "$ROOT" rev-parse "origin/$BRANCH")"
+SIGNED_MOBY_SHA="$(git -C "$MOBY_ROOT" rev-parse "origin/$BRANCH")"
+if [[ -n "${UMBREL_EXPECTED_UMBREL_SHA:-}" && "$SIGNED_UMBREL_SHA" != "$UMBREL_EXPECTED_UMBREL_SHA" ]]; then
   fail "A branch do Umbrel mudou depois da verificação. Verifique novamente."
 fi
-if [[ -n "${UMBREL_EXPECTED_MOBY_SHA:-}" && "$(git -C "$MOBY_ROOT" rev-parse "origin/$BRANCH")" != "$UMBREL_EXPECTED_MOBY_SHA" ]]; then
+if [[ -n "${UMBREL_EXPECTED_MOBY_SHA:-}" && "$SIGNED_MOBY_SHA" != "$UMBREL_EXPECTED_MOBY_SHA" ]]; then
   fail "A branch do motor mudou depois da verificação. Verifique novamente."
 fi
-git -C "$ROOT" merge-base --is-ancestor "$OLD_UMBREL" "origin/$BRANCH" || fail "Atualização do Umbrel não é fast-forward."
-git -C "$MOBY_ROOT" merge-base --is-ancestor "$OLD_MOBY" "origin/$BRANCH" || fail "Atualização do motor não é fast-forward."
+git -C "$ROOT" merge-base --is-ancestor "$OLD_UMBREL" "$SIGNED_UMBREL_SHA" || fail "Atualização do Umbrel não é fast-forward."
+git -C "$MOBY_ROOT" merge-base --is-ancestor "$OLD_MOBY" "$SIGNED_MOBY_SHA" || fail "Atualização do motor não é fast-forward."
 
 UPDATED=1
 write_journal "applying"
-git -C "$ROOT" merge --ff-only "origin/$BRANCH"
-git -C "$MOBY_ROOT" merge --ff-only "origin/$BRANCH"
+git -C "$ROOT" merge --ff-only "$SIGNED_UMBREL_SHA"
+git -C "$MOBY_ROOT" merge --ff-only "$SIGNED_MOBY_SHA"
 write_journal "building"
 
 # Re-exec the newly downloaded updater while preserving lock, backup and old commits.
