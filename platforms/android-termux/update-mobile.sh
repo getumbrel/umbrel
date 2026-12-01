@@ -213,6 +213,7 @@ BACKUP_PATH="$(cat "$BACKUP_ROOT/LATEST")"
 (cd "$BACKUP_PATH" && sha256sum -c SHA256SUMS >/dev/null) || fail "Checksum do backup não confere."
 STAGE_DIR="$(mktemp -d "$STATE/stage.XXXXXX")"
 write_journal "prepared"
+UPDATED=1
 tar -xzf "$SELECTED/umbrel-android-termux.tar.gz" -C "$STAGE_DIR" --no-same-owner --no-same-permissions
 [[ -f "$STAGE_DIR/umbrel/platforms/android-termux/console.mjs" ]] || fail "Código Umbrel do pacote incompleto."
 [[ -f "$STAGE_DIR/umbrel/platforms/android-termux/update-mobile.sh" ]] || fail "Atualizador ausente no pacote."
@@ -227,7 +228,6 @@ OLD_UI_LOCK="$(sha256sum "$ROOT/packages/ui/package-lock.json" 2>/dev/null | awk
 NEW_UMBRELD_LOCK="$(sha256sum "$STAGE_DIR/umbrel/packages/umbreld/package-lock.json" 2>/dev/null | awk '{print $1}' || true)"
 NEW_UI_LOCK="$(sha256sum "$STAGE_DIR/umbrel/packages/ui/package-lock.json" 2>/dev/null | awk '{print $1}' || true)"
 
-UPDATED=1
 write_journal "applying"
 mv "$ROOT" "$OLD_ROOT"
 mv "$STAGE_DIR/umbrel" "$ROOT"
