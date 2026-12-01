@@ -1,4 +1,6 @@
+import {spawn} from 'node:child_process'
 import fsp from 'node:fs/promises'
+import net from 'node:net'
 import nodePath from 'node:path'
 import {setTimeout} from 'node:timers/promises'
 
@@ -42,6 +44,13 @@ import {
 export {MACHINE_GUEST_HOST_ADDRESS} from './machine-network.ts'
 
 const LIBVIRT_URI = 'qemu:///system'
+const TERMUX_QEMU = process.env.UMBREL_ANDROID_TERMUX === '1'
+function termuxBinary(name: string) { return process.env['UMBREL_' + name.toUpperCase().replaceAll('-', '_')] || name }
+async function termuxPidAlive(pid: number, binary: string) {
+	if (!Number.isInteger(pid) || pid <= 0) return false
+	const cmd = await fsp.readFile('/proc/' + pid + '/cmdline', 'utf8').catch(() => '')
+	return cmd.includes(nodePath.basename(binary))
+}
 const LAN_INTERFACE_WAIT_MS = 30_000
 const MANAGED_DOCKER_USER_RULE_TARGET = ['-m', 'comment', '--comment', 'umbrel-machines', '-j', 'ACCEPT']
 // Docker loads br_netfilter, which sends frames crossing any bridge through
@@ -244,11 +253,23 @@ export default class Libvirt {
 	kvmAvailable = false
 
 	constructor(umbreld: Umbreld) {
-		this.#runtimeRoot = process.env.UMBREL_MACHINES_RUNTIME_DIR || '/run/umbrel-machines'
+		this.#runtimeRoot = process.env.UMBREL_MACHINES_RUNTIME_DIR || (TERMUX_QEMU ? nodePath.join(process.env.HOME || '.', '.local/share/umbrel-machines/runtime') : '/run/umbrel-machines')
 		this.logger = umbreld.logger.createChildLogger('libvirt')
 	}
 
 	async probe() {
+		if (TERMUX_QEMU) {
+			this.kvmAvailable = false
+			try {
+				await execa(termuxBinary('qemu-system-aarch64'), ['--version'], {timeout: 10_000})
+				await execa(termuxBinary('qemu-img'), ['--version'], {timeout: 10_000})
+				this.available = true
+			} catch (error) {
+				this.available = false
+				this.logger.log('Termux QEMU unavailable: ' + (error instanceof Error ? error.message : error))
+			}
+			return {available: this.available, kvmAvailable: false}
+		}
 		this.kvmAvailable = await fse
 			.stat('/dev/kvm')
 			.then((stat) => stat.isCharacterDevice())
@@ -488,6 +509,7 @@ export default class Libvirt {
 	}
 
 	async leasedIpAddresses() {
+		if (TERMUX_QEMU) return []
 		if (!this.available || !(await this.#networkExists())) return []
 		const result = await execa('virsh', ['--connect', LIBVIRT_URI, 'net-dhcp-leases', MACHINE_NETWORK_NAME], {
 			reject: false,
@@ -497,10 +519,12 @@ export default class Libvirt {
 	}
 
 	async reconcileFirewall(definitions: MachineDefinition[]) {
+		if (TERMUX_QEMU) return
 		await this.#networkQueue.add(() => this.#reconcileFirewallUnlocked(definitions))
 	}
 
 	async ensureFirewall(definitions: MachineDefinition[]) {
+		if (TERMUX_QEMU) return
 		if (Date.now() < this.#nextFirewallCheckAt) return
 		await this.#networkQueue.add(async () => {
 			if (Date.now() < this.#nextFirewallCheckAt) return
@@ -543,6 +567,7 @@ export default class Libvirt {
 	}
 
 	async cleanupNetwork() {
+		if (TERMUX_QEMU) return
 		await this.#networkQueue.add(async () => {
 			await execa('nft', ['delete', 'table', 'ip', 'umbrel_machines'], {reject: false, timeout: 10_000})
 			await this.#removeManagedDockerUserRules()
@@ -682,6 +707,14 @@ export default class Libvirt {
 	}
 
 	async cleanupRuntime(id: string) {
+		if (TERMUX_QEMU) {
+			const runtime = this.runtimeDirectory(id)
+			const pidFile = nodePath.join(runtime, 'qemu.pid')
+			const pid = Number((await fsp.readFile(pidFile, 'utf8').catch(() => '')).trim())
+			if (await termuxPidAlive(pid, termuxBinary('qemu-system-aarch64'))) throw new Error('[machine-runtime-still-running]')
+			await fse.remove(runtime)
+			return
+		}
 		await this.#releaseAudio(id)
 		await this.#unmountTpm(id)
 		await this.#unmountExternalDisk(id)
@@ -690,6 +723,13 @@ export default class Libvirt {
 	}
 
 	async firmware(arch: MachineArchitecture, secureBoot = false) {
+		if (TERMUX_QEMU) {
+			if (arch !== 'arm64' || secureBoot) throw new Error('[termux-vm-firmware-unsupported]')
+			const prefix = process.env.PREFIX || '/data/data/com.termux/files/usr'
+			const code = await firstExisting([nodePath.join(prefix, 'share/qemu/edk2-aarch64-code.fd'), nodePath.join(prefix, 'share/qemu/edk2-aarch64-code.fd')])
+			const vars = await firstExisting([nodePath.join(prefix, 'share/qemu/edk2-aarch64-vars.fd'), nodePath.join(prefix, 'share/qemu/edk2-aarch64-vars.fd')])
+			return {code, vars}
+		}
 		if (secureBoot) {
 			return {
 				code: await firstExisting(FIRMWARE[arch].secureCode),
@@ -742,6 +782,7 @@ export default class Libvirt {
 		usbDevices: UsbAddress[] = [],
 		{joinLan}: {joinLan?: boolean} = {},
 	) {
+		if (TERMUX_QEMU) return this.#startTermuxQemu(definition, machineDirectory, diskPath)
 		if (!this.available) throw new Error('[virtualization-unavailable]')
 		if ((await this.state(definition.id)) !== 'stopped') throw new Error('[machine-not-stopped]')
 
@@ -825,6 +866,13 @@ export default class Libvirt {
 	}
 
 	async state(id: string): Promise<DomainState> {
+		if (TERMUX_QEMU) {
+			const runtime = this.runtimeDirectory(id)
+			const pidFile = nodePath.join(runtime, 'qemu.pid')
+			const pid = Number((await fsp.readFile(pidFile, 'utf8').catch(() => '')).trim())
+			if (!(await termuxPidAlive(pid, termuxBinary('qemu-system-aarch64')))) { await fse.remove(pidFile); return 'stopped' }
+			return (await fse.pathExists(nodePath.join(runtime, 'qemu.paused'))) ? 'paused' : 'running'
+		}
 		const result = await execa('virsh', ['--connect', LIBVIRT_URI, 'domstate', this.domainName(id)], {
 			reject: false,
 			timeout: 10_000,
@@ -843,6 +891,7 @@ export default class Libvirt {
 	}
 
 	async stop(id: string, {force = false, timeout = 30_000} = {}) {
+		if (TERMUX_QEMU) return this.#stopTermuxQemu(id, force, timeout)
 		if ((await this.state(id)) === 'stopped') {
 			await this.#unmountTpm(id)
 			await this.#unmountExternalDisk(id)
@@ -870,6 +919,7 @@ export default class Libvirt {
 	// USB devices passed through to a running machine. A device that was
 	// unplugged keeps its stale entry until it is detached.
 	async attachedUsbDevices(id: string) {
+		if (TERMUX_QEMU) return []
 		const result = await execa('virsh', ['--connect', LIBVIRT_URI, 'dumpxml', this.domainName(id)], {
 			reject: false,
 			timeout: 10_000,
@@ -878,6 +928,7 @@ export default class Libvirt {
 	}
 
 	async clipboardAgentConnected(id: string) {
+		if (TERMUX_QEMU) return false
 		const result = await execa('virsh', ['--connect', LIBVIRT_URI, 'dumpxml', this.domainName(id)], {
 			reject: false,
 			timeout: 10_000,
@@ -906,6 +957,7 @@ export default class Libvirt {
 	}
 
 	async restart(id: string) {
+		if (TERMUX_QEMU) return this.#termuxQmp(id, 'system_reset')
 		if ((await this.state(id)) !== 'running') throw new Error('[machine-not-running]')
 		await execa('virsh', ['--connect', LIBVIRT_URI, 'reboot', this.domainName(id)], {timeout: 10_000})
 	}
@@ -913,6 +965,7 @@ export default class Libvirt {
 	// Move a running machine's network card onto the LAN bridge, then unplug
 	// and replug its cable so the guest asks the router for a new address
 	async joinLan(definition: MachineDefinition) {
+		if (TERMUX_QEMU) return
 		if ((await this.state(definition.id)) !== 'running') return
 		const path = nodePath.join(this.runtimeDirectory(definition.id), 'interface.xml')
 		await fsp.writeFile(path, buildInterfaceXml(definition, true), {encoding: 'utf8', mode: 0o600})
@@ -967,6 +1020,11 @@ export default class Libvirt {
 	}
 
 	async resizeDisk(definition: MachineDefinition, disk: string, sizeGb: number) {
+		if (TERMUX_QEMU) {
+			if ((await this.state(definition.id)) !== 'stopped') throw new Error('[machine-disk-resize-requires-stopped]')
+			await execa(termuxBinary('qemu-img'), ['resize', '-f', 'qcow2', disk, sizeGb + 'G'], {timeout: MACHINE_INSTALL_COMMAND_TIMEOUT_MS})
+			return
+		}
 		if ((await this.state(definition.id)) === 'running') {
 			await execa('virsh', [
 				'--connect',
@@ -988,6 +1046,12 @@ export default class Libvirt {
 	}
 
 	async diskVirtualSizeBytes(diskPath: string) {
+		if (TERMUX_QEMU) {
+			const result = await execa(termuxBinary('qemu-img'), ['info', '-f', 'qcow2', '--output=json', diskPath], {timeout: 30_000})
+			const size = (JSON.parse(result.stdout) as {'virtual-size'?: number})['virtual-size']
+			if (!Number.isSafeInteger(size) || !size || size <= 0) throw new Error('[machine-disk-size-unavailable]')
+			return size
+		}
 		const result = await sandboxed(
 			'qemu-img',
 			['info', '-f', 'qcow2', '--force-share', '--output=json', diskPath],
@@ -1015,6 +1079,11 @@ export default class Libvirt {
 	}
 
 	async diskUsageBytes(diskPath: string) {
+		if (TERMUX_QEMU) {
+			const result = await execa(termuxBinary('qemu-img'), ['info', '-f', 'qcow2', '--output=json', diskPath], {reject: false, timeout: 30_000})
+			if (result.exitCode !== 0) return 0
+			return (JSON.parse(result.stdout) as {'actual-size'?: number})['actual-size'] ?? 0
+		}
 		const result = await sandboxed(
 			'qemu-img',
 			['info', '-f', 'qcow2', '--force-share', '--output=json', diskPath],
@@ -1033,6 +1102,7 @@ export default class Libvirt {
 	}
 
 	async resourceStats() {
+		if (TERMUX_QEMU) return []
 		const result = await execa(
 			'virsh',
 			['--connect', LIBVIRT_URI, 'domstats', '--cpu-total', '--balloon', '--list-running'],
@@ -1050,6 +1120,11 @@ export default class Libvirt {
 		signal: AbortSignal,
 		onProgress?: (percent: number) => void,
 	) {
+		if (TERMUX_QEMU) {
+			await execa(termuxBinary('qemu-img'), ['convert', '-p', '-f', inputFormat, '-O', 'qcow2', source, destination], {timeout: MACHINE_INSTALL_COMMAND_TIMEOUT_MS, cancelSignal: signal})
+			onProgress?.(100)
+			return
+		}
 		// Never let qemu-img probe an untrusted image. An explicit input driver is
 		// the security boundary against a raw-looking image being interpreted as a
 		// more powerful format that can reference host files or external resources.
@@ -1105,6 +1180,10 @@ export default class Libvirt {
 	}
 
 	async createDisk(destination: string, sizeGb: number, signal: AbortSignal) {
+		if (TERMUX_QEMU) {
+			await execa(termuxBinary('qemu-img'), ['create', '-f', 'qcow2', destination, sizeGb + 'G'], {timeout: MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS, cancelSignal: signal})
+			return
+		}
 		await sandboxed(
 			'qemu-img',
 			['create', '-f', 'qcow2', destination, `${sizeGb}G`],
@@ -1165,19 +1244,66 @@ export default class Libvirt {
 	}
 
 	async pause(id: string) {
+		if (TERMUX_QEMU) { await this.#termuxQmp(id, 'stop'); await fsp.writeFile(nodePath.join(this.runtimeDirectory(id), 'qemu.paused'), '1', {mode: 0o600}); return }
 		await execa('virsh', ['--connect', LIBVIRT_URI, 'suspend', this.domainName(id)], {
 			timeout: MACHINE_SHORT_CONTROL_TIMEOUT_MS,
 		})
 	}
 
 	async resume(id: string) {
+		if (TERMUX_QEMU) { await this.#termuxQmp(id, 'cont'); await fse.remove(nodePath.join(this.runtimeDirectory(id), 'qemu.paused')); return }
 		await execa('virsh', ['--connect', LIBVIRT_URI, 'resume', this.domainName(id)], {
 			reject: false,
 			timeout: MACHINE_SHORT_CONTROL_TIMEOUT_MS,
 		})
 	}
 
+	async #termuxQmp(id: string, command: string) {
+		const socket = net.createConnection(nodePath.join(this.runtimeDirectory(id), 'qmp.sock'))
+		await new Promise<void>((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
+		try {
+			const readLine = () => new Promise<string>((resolve, reject) => {
+				let data = ''
+				const onData = (chunk: Buffer) => { data += chunk.toString(); const n = data.indexOf('\n'); if (n >= 0) { socket.off('data', onData); resolve(data.slice(0, n)) } }
+				socket.on('data', onData); socket.once('error', reject)
+			})
+			socket.write(JSON.stringify({execute:'qmp_capabilities'}) + '\n')
+			await readLine()
+			socket.write(JSON.stringify({execute:command}) + '\n')
+			const response = JSON.parse(await readLine()) as {error?: unknown}
+			if (response.error) throw new Error(JSON.stringify(response.error))
+		} finally { socket.destroy() }
+	}
+	async #startTermuxQemu(definition: MachineDefinition, machineDirectory: string, diskPath: string) {
+		if (definition.arch !== 'arm64' || definition.platformProfile !== 'modern-arm64') throw new Error('[termux-vm-arm64-only]')
+		if (definition.networkMode === 'bridged') throw new Error('[termux-vm-bridged-network-unsupported]')
+		if (definition.tpm) throw new Error('[termux-vm-tpm-unsupported]')
+		if ((await this.state(definition.id)) !== 'stopped') throw new Error('[machine-not-stopped]')
+		const runtime = this.runtimeDirectory(definition.id); await this.cleanupRuntime(definition.id); await fse.ensureDir(runtime)
+		const qemu = termuxBinary('qemu-system-aarch64')
+		const args = ['-machine','virt','-cpu','max','-accel','tcg','-m',String(definition.memoryMb),'-smp',String(definition.cores),'-drive','if=none,id=umbrel-disk,format=qcow2,file=' + diskPath,'-device','virtio-blk-device,drive=umbrel-disk','-netdev','user,id=net0' + definition.portForwards.map(p => ',hostfwd=' + p.protocol + ':127.0.0.1:' + p.hostPort + '-:' + p.guestPort).join(''),'-device','virtio-net-device,netdev=net0','-display','none','-vnc','unix:' + nodePath.join(runtime,'display.sock'),'-serial','file:' + nodePath.join(runtime,'console.log'),'-monitor','none','-qmp','unix:' + nodePath.join(runtime,'qmp.sock') + ',server=on,wait=off']
+		if (definition.firmware === 'uefi') { const fw = await this.firmware('arm64'); args.push('-drive','if=pflash,format=raw,readonly=on,file=' + fw.code,'-drive','if=pflash,format=raw,file=' + nodePath.join(machineDirectory,'nvram.fd')) }
+		if (definition.installMedia) { const iso = nodePath.join(machineDirectory,definition.installMedia); args.push('-device','virtio-scsi-device,id=umbrel-scsi','-drive','if=none,id=umbrel-install-media,media=cdrom,readonly=on,file=' + iso,'-device','scsi-cd,drive=umbrel-install-media,id=umbrel-install-cdrom','-boot','order=d') }
+		if (definition.seedMedia) { const seed = nodePath.join(machineDirectory,definition.seedMedia); args.push('-drive','if=none,id=umbrel-seed,media=cdrom,readonly=on,file=' + seed,'-device','scsi-cd,drive=umbrel-seed,id=umbrel-seed-cdrom') }
+		const log = await fsp.open(nodePath.join(runtime,'qemu.log'),'a',0o600)
+		try { const child = spawn(qemu,args,{detached:true,stdio:['ignore',log.fd,log.fd],env:process.env}); child.unref(); if (!child.pid) throw new Error('[termux-qemu-spawn-failed]'); await fsp.writeFile(nodePath.join(runtime,'qemu.pid'),String(child.pid),{mode:0o600}) } finally { await log.close() }
+		await setTimeout(700)
+		const pid = Number((await fsp.readFile(nodePath.join(runtime,'qemu.pid'),'utf8')).trim())
+		if (!(await termuxPidAlive(pid,qemu))) { const output = await fsp.readFile(nodePath.join(runtime,'qemu.log'),'utf8').catch(()=>''); throw new Error('[machine-start-failed] ' + output.slice(-1200)) }
+		return {acceleration:'tcg' as const}
+	}
+	async #stopTermuxQemu(id: string, force = false, timeout = 30_000) {
+		const runtime = this.runtimeDirectory(id); const pidFile = nodePath.join(runtime,'qemu.pid')
+		const pid = Number((await fsp.readFile(pidFile,'utf8').catch(()=>'')).trim())
+		if (!(await termuxPidAlive(pid,termuxBinary('qemu-system-aarch64')))) { await fse.remove(pidFile); return }
+		if (!force) await this.#termuxQmp(id,'system_powerdown').catch(()=>{})
+		const deadline = Date.now() + (force ? 2_000 : timeout)
+		while (Date.now() < deadline && await termuxPidAlive(pid,termuxBinary('qemu-system-aarch64'))) await setTimeout(250)
+		if (await termuxPidAlive(pid,termuxBinary('qemu-system-aarch64'))) process.kill(pid,force ? 'SIGKILL' : 'SIGTERM')
+		await fse.remove(pidFile); await fse.remove(nodePath.join(runtime,'qemu.paused'))
+	}
 	async pivotToBackupOverlay(definition: MachineDefinition, overlay: string) {
+		if (TERMUX_QEMU) throw new Error('[termux-vm-live-backup-unsupported]')
 		const target = machineDiskTarget(definition)
 		const runtimeOverlay = nodePath.join(this.storageDirectory(definition.id), 'operations', nodePath.basename(overlay))
 		await execa(
@@ -1199,6 +1325,7 @@ export default class Libvirt {
 	}
 
 	async commitBackupOverlay(definition: MachineDefinition, overlay: string) {
+		if (TERMUX_QEMU) throw new Error('[termux-vm-live-backup-unsupported]')
 		const state = await this.state(definition.id)
 		if (state === 'running' || state === 'paused' || state === 'suspended') {
 			const target = machineDiskTarget(definition)
