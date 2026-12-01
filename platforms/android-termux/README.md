@@ -33,7 +33,7 @@ No Termux nativo:
 curl -fsSL https://raw.githubusercontent.com/brawlstarsarthurgg415-byte/umbrel-on-android/android-termux/platforms/android-termux/install-and-start.sh | bash
 ```
 
-O instalador usa `UMBREL_BRANCH` (por padrão, `feature/android-termux-machines-safe-updater` neste branch) e `MOBY_BRANCH` (por padrão, `android-termux`), clona os repositórios se ainda não existirem, instala PRoot/QEMU/OpenSSL, verifica o manifesto assinado em instalações novas, tenta compilar o Termux Engine e cria o comando `umbrel`. Dependências Node do backend e da UI são instaladas no primeiro arranque quando necessário.
+O instalador usa `UMBREL_BRANCH` (por padrão, `android-termux`; para testar este PR, defina `UMBREL_BRANCH=feature/android-termux-machines-safe-updater`) e `MOBY_BRANCH` (por padrão, `android-termux`), clona os repositórios se ainda não existirem, instala PRoot/QEMU/OpenSSL, verifica o manifesto assinado em instalações novas, tenta compilar o Termux Engine e cria o comando `umbrel`. Dependências Node do backend e da UI são instaladas no primeiro arranque quando necessário.
 
 ### Primeiro teste da versão em desenvolvimento (sem mexer na instalação anterior)
 
