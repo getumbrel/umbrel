@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   package:
-    name: Build and publish compact source packages
+    name: Build and publish compact Android packages
     runs-on: ubuntu-latest
     environment: android-termux-release-signing
     steps:
@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 1
           path: umbrel
 
-      - name: Checkout Moby Android source without history
+      - name: Checkout Moby source on the build server
         uses: actions/checkout@v4
         with:
           repository: brawlstarsarthurgg415-byte/moby-for-umbrel-on-android
@@ -32,39 +32,55 @@ jobs:
           fetch-depth: 1
           path: moby
 
-      - name: Create source archives
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.4"
+          cache: false
+
+      - name: Build compact package and native Android engine
         id: package
         shell: bash
+        env:
+          JUSTIFICATION: ${{ inputs.justification }}
         run: |
           set -Eeuo pipefail
           mkdir -p dist
+          # git archive exports tracked source only; no .git database or history.
           git -C umbrel archive --format=tar.gz --prefix=umbrel/ HEAD > dist/umbrel-android-termux.tar.gz
-          git -C moby archive --format=tar.gz --prefix=moby-termux/ HEAD > dist/moby-termux-engine.tar.gz
+          # Compile Moby on GitHub's build server. The phone receives only this ARM64 binary.
+          (
+            cd moby/platforms/android-termux
+            GOWORK=off CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/termux-engine-android-arm64" ./cmd/termux-engine
+          )
           UMBREL_SHA="$(git -C umbrel rev-parse HEAD)"
           MOBY_SHA="$(git -C moby rev-parse HEAD)"
+          UMBREL_HASH="$(sha256sum dist/umbrel-android-termux.tar.gz | cut -d' ' -f1)"
+          ENGINE_HASH="$(sha256sum dist/termux-engine-android-arm64 | cut -d' ' -f1)"
           printf 'umbrel_commit=%s\n' "$UMBREL_SHA" >> "$GITHUB_OUTPUT"
           printf 'moby_commit=%s\n' "$MOBY_SHA" >> "$GITHUB_OUTPUT"
-          cat > dist/manifest.json <<EOF
-          {
-            "schemaVersion": 1,
-            "format": "tar.gz",
-            "platform": "android-termux-aarch64",
-            "umbrelRepository": "brawlstarsarthurgg415-byte/umbrel-on-android",
-            "umbrelBranch": "feature/android-termux-machines-safe-updater",
-            "umbrelCommit": "$UMBREL_SHA",
-            "mobyRepository": "brawlstarsarthurgg415-byte/moby-for-umbrel-on-android",
-            "mobyBranch": "android-termux",
-            "mobyCommit": "$MOBY_SHA",
-            "justification": "$JUSTIFICATION",
-            "files": {
-              "umbrel-android-termux.tar.gz": "$(sha256sum dist/umbrel-android-termux.tar.gz | cut -d' ' -f1)",
-              "moby-termux-engine.tar.gz": "$(sha256sum dist/moby-termux-engine.tar.gz | cut -d' ' -f1)"
-            }
-          }
-          EOF
-          sha256sum dist/*.tar.gz > dist/SHA256SUMS
-        env:
-          JUSTIFICATION: ${{ inputs.justification }}
+          jq -n \
+            --arg umbrelSha "$UMBREL_SHA" \
+            --arg mobySha "$MOBY_SHA" \
+            --arg reason "$JUSTIFICATION" \
+            --arg umbrelHash "$UMBREL_HASH" \
+            --arg engineHash "$ENGINE_HASH" \
+            '{
+              schemaVersion: 1,
+              platform: "android-termux-aarch64",
+              umbrelRepository: "brawlstarsarthurgg415-byte/umbrel-on-android",
+              umbrelBranch: "feature/android-termux-machines-safe-updater",
+              umbrelCommit: $umbrelSha,
+              mobyRepository: "brawlstarsarthurgg415-byte/moby-for-umbrel-on-android",
+              mobyBranch: "android-termux",
+              mobyCommit: $mobySha,
+              justification: $reason,
+              files: {
+                "umbrel-android-termux.tar.gz": $umbrelHash,
+                "termux-engine-android-arm64": $engineHash
+              }
+            }' > dist/manifest.json
+          sha256sum dist/umbrel-android-termux.tar.gz dist/termux-engine-android-arm64 > dist/SHA256SUMS
 
       - name: Sign package manifest
         env:
@@ -79,7 +95,6 @@ jobs:
           chmod 600 "$RUNNER_TEMP/update-private.pem"
           openssl pkeyutl -sign -inkey "$RUNNER_TEMP/update-private.pem" -rawin \
             -in dist/manifest.json -out dist/manifest.sig
-          base64 -w0 dist/manifest.sig > dist/manifest.sig.b64
           rm -f "$RUNNER_TEMP/update-private.pem"
 
       - name: Publish immutable GitHub Release
@@ -90,9 +105,10 @@ jobs:
           TAG="android-termux-package-${GITHUB_RUN_ID}"
           gh release create "$TAG" \
             dist/umbrel-android-termux.tar.gz \
+            dist/termux-engine-android-arm64 \
             dist/manifest.json \
             dist/manifest.sig \
             dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --title "Android Termux package ${GITHUB_RUN_NUMBER}" \
-            --notes "Immutable source packages for Android Termux. Umbrel commit: ${{ steps.package.outputs.umbrel_commit }}; Moby commit: ${{ steps.package.outputs.moby_commit }}. Verify manifest signature and SHA-256 before extraction."
+            --notes "Signed Android Termux package. Umbrel commit: ${{ steps.package.outputs.umbrel_commit }}; Moby commit: ${{ steps.package.outputs.moby_commit }}. Verify manifest signature and SHA-256 before extraction."
