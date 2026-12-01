@@ -70,8 +70,8 @@ MANIFEST_PROTECTED="$(jq -r '.protectedPaths[]?' "$TMP/manifest.json" | sort)"
 
 jq -e '
   (.tests | map(select(.status == "success") | .name)) as $passed |
-  ["umbreld-typecheck", "runtime-tests", "backup-recovery", "ui-typecheck", "ui-build"] |
-  all(. as $required; $passed | index($required) != null)
+  ["umbreld-typecheck", "runtime-tests", "backup-recovery", "ui-typecheck", "ui-build"] as $required |
+  all($required[]; . as $name | $passed | index($name) != null)
 ' "$TMP/manifest.json" >/dev/null || fail "O manifesto não registra todos os testes obrigatórios como aprovados."
 
 PROTECTED_COUNT="$(jq '.protectedPaths | length' "$TMP/manifest.json")"
