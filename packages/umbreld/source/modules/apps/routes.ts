@@ -169,17 +169,15 @@ export const apps = router({
 
 	// Runtime components are tracked separately so clients can show the actual
 	// per-component process state (native Termux, PRoot, or QEMU) on hybrid hosts.
-	runtimeStatus: privateProcedure
-		.input(z.object({appId: z.string()}))
-		.query(async ({ctx, input}) => {
-			if (!isAndroidTermux) return {components: [], processes: []}
-			const app = ctx.apps.getApp(input.appId)
-			const manifest = await app.readManifest()
-			return {
-				components: manifest.runtimeComponents ?? [],
-				processes: app.getRuntimeProcesses(),
-			}
-		}),
+	runtimeStatus: privateProcedure.input(z.object({appId: z.string()})).query(async ({ctx, input}) => {
+		if (!isAndroidTermux) return {components: [], processes: []}
+		const app = ctx.apps.getApp(input.appId)
+		const manifest = await app.readManifest()
+		return {
+			components: manifest.runtimeComponents ?? [],
+			processes: app.getRuntimeProcesses(),
+		}
+	}),
 
 	runtimeStart: privateProcedure
 		.input(z.object({appId: z.string(), componentId: z.string()}))

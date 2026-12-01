@@ -61,8 +61,8 @@ describe('AndroidTermuxRuntimeSupervisor', () => {
 			runtime: 'native-termux',
 			entrypoint: '../outside.sh',
 		})
-		await expect(
-			supervisor.start({appId: 'test-app', appDirectory, dataDirectory, component}),
-		).rejects.toThrow('Entrypoint escapes the app directory')
+		await expect(supervisor.start({appId: 'test-app', appDirectory, dataDirectory, component})).rejects.toThrow(
+			'Entrypoint escapes the app directory',
+		)
 	})
 })

@@ -649,7 +649,11 @@ export default class App {
 				.filter((process) => process.state === 'running' || process.state === 'starting')
 				.map((process) => process.componentId),
 		)
-		const dependsTransitivelyOn = (component: AppRuntimeComponent, target: string, visited = new Set<string>()): boolean => {
+		const dependsTransitivelyOn = (
+			component: AppRuntimeComponent,
+			target: string,
+			visited = new Set<string>(),
+		): boolean => {
 			if (visited.has(component.id)) return false
 			visited.add(component.id)
 			return component.dependsOn.some((dependencyId) => {
@@ -659,7 +663,10 @@ export default class App {
 			})
 		}
 		const activeDependents = components
-			.filter((component) => component.id !== componentId && running.has(component.id) && dependsTransitivelyOn(component, componentId))
+			.filter(
+				(component) =>
+					component.id !== componentId && running.has(component.id) && dependsTransitivelyOn(component, componentId),
+			)
 			.map((component) => component.id)
 		if (activeDependents.length) {
 			throw new Error(`Cannot stop runtime component ${componentId}; active dependents: ${activeDependents.join(', ')}`)

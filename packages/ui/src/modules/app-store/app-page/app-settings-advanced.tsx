@@ -159,13 +159,19 @@ export function RuntimeComponentsSettingsView({app, onBack}: {app: UserApp; onBa
 						<div key={component.id} className='flex items-center justify-between gap-3 rounded-12 bg-white/6 p-3'>
 							<div className='min-w-0'>
 								<div className='truncate text-13 font-medium text-white/85'>{component.id}</div>
-								<div className='text-11 text-white/45'>{component.runtime} · {component.architecture} · {state}</div>
+								<div className='text-11 text-white/45'>
+									{component.runtime} · {component.architecture} · {state}
+								</div>
 								{process?.error ? <div className='mt-1 text-11 text-red-300/80'>{process.error}</div> : null}
 							</div>
 							<button
 								type='button'
 								disabled={start.isPending || stop.isPending}
-								onClick={() => (active ? stop.mutate({appId: app.id, componentId: component.id}) : start.mutate({appId: app.id, componentId: component.id}))}
+								onClick={() =>
+									active
+										? stop.mutate({appId: app.id, componentId: component.id})
+										: start.mutate({appId: app.id, componentId: component.id})
+								}
 								className='flex shrink-0 items-center gap-1.5 rounded-8 bg-white/10 px-3 py-2 text-12 text-white/80 hover:bg-white/15 disabled:opacity-40'
 							>
 								{active ? <TbPlayerPause className='size-3.5' /> : <TbPlayerPlay className='size-3.5' />}
@@ -178,4 +184,3 @@ export function RuntimeComponentsSettingsView({app, onBack}: {app: UserApp; onBa
 		</div>
 	)
 }
-
