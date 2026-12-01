@@ -53,15 +53,26 @@ restore_snapshot_payload(){
 }
 on_exit(){
   local rc=$?
-  rm -rf "$LOCK"
+  # Keep the lock while rollback is running. Releasing it first permits a
+  # second updater to race with restoration of code and dependencies.
   if (( rc != 0 && UPDATED == 1 )); then
     say "Falha detectada. Restaurando código, dependências e motor anteriores..."
     set +e
     git -C "$ROOT" reset --hard "$OLD_UMBREL"
+    local umbrel_rc=$?
     git -C "$MOBY_ROOT" reset --hard "$OLD_MOBY"
+    local moby_rc=$?
     restore_snapshot_payload
-    say "Rollback executado. O journal será mantido para recuperação na próxima inicialização, se necessário."
+    local payload_rc=$?
+    if (( umbrel_rc == 0 && moby_rc == 0 && payload_rc == 0 )); then
+      say "Rollback concluído. O journal será mantido para recuperação/verificação na próxima inicialização."
+    else
+      say "ATENÇÃO: rollback incompleto (Umbrel=$umbrel_rc, motor=$moby_rc, snapshot=$payload_rc). Journal preservado."
+      rc=1
+    fi
+    set -e
   fi
+  rm -rf "$LOCK"
   exit "$rc"
 }
 mkdir -p "$STATE"
@@ -84,6 +95,22 @@ trap on_exit EXIT
 [[ "${PREFIX:-}" == *com.termux* ]] || fail "Execute no Termux nativo."
 for bin in git node npm go curl tar sha256sum; do command -v "$bin" >/dev/null 2>&1 || fail "Ferramenta ausente: $bin. Execute o instalador primeiro."; done
 [[ -d "$ROOT/.git" && -d "$MOBY_ROOT/.git" ]] || fail "Umbrel ou motor não encontrado. Execute install-and-start.sh primeiro."
+
+# Refuse to fetch from a substituted repository. HTTPS and SSH GitHub URLs are
+# accepted, but the owner/repository identity is fixed for this distribution.
+verify_origin(){
+  local dir="$1" expected="$2" actual normalized
+  actual="$(git -C "$dir" remote get-url origin 2>/dev/null)" || fail "Remote origin ausente em $dir."
+  normalized="${actual#https://github.com/}"
+  normalized="${normalized#http://github.com/}"
+  normalized="${normalized#git@github.com:}"
+  normalized="${normalized#ssh://git@github.com/}"
+  normalized="${normalized%.git}"
+  [[ "$normalized" == "$expected" ]] || fail "Remote origin inesperado em $dir: $actual"
+  git -C "$dir" fsck --full --no-reflogs --connectivity-only >/dev/null || fail "Repositório Git inconsistente em $dir."
+}
+verify_origin "$ROOT" "brawlstarsarthurgg415-byte/umbrel-on-android"
+verify_origin "$MOBY_ROOT" "brawlstarsarthurgg415-byte/moby-for-umbrel-on-android"
 
 # A process killed by Android leaves a journal. Recover it before any new update.
 if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
@@ -170,8 +197,10 @@ else
 fi
 
 say "Buscando atualizações oficiais do Umbrel Mobile..."
-git -C "$ROOT" fetch origin "$BRANCH"
-git -C "$MOBY_ROOT" fetch origin "$BRANCH"
+git -C "$ROOT" fetch --no-tags origin "$BRANCH"
+git -C "$MOBY_ROOT" fetch --no-tags origin "$BRANCH"
+git -C "$ROOT" fsck --full --no-reflogs --connectivity-only >/dev/null || fail "Objetos recebidos do Umbrel falharam na verificação Git."
+git -C "$MOBY_ROOT" fsck --full --no-reflogs --connectivity-only >/dev/null || fail "Objetos recebidos do motor falharam na verificação Git."
 if [[ -n "${UMBREL_EXPECTED_UMBREL_SHA:-}" && "$(git -C "$ROOT" rev-parse "origin/$BRANCH")" != "$UMBREL_EXPECTED_UMBREL_SHA" ]]; then
   fail "A branch do Umbrel mudou depois da verificação. Verifique novamente."
 fi
