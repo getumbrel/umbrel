@@ -976,6 +976,9 @@ export default class Apps {
 
 		this.logger.log(`Installing app ${appId}`)
 		const {appTemplatePath, manifest} = await this.#readCompatibleAppTemplate(appId)
+		if (isAndroidTermux && !manifest.runtimeComponents?.length) {
+			throw new Error(`App '${appId}' is not yet compatible with Android Termux (missing runtimeComponents)`)
+		}
 		// Machine port forwards and app ports share the host namespace. Check
 		// the canonical machine definitions before installing so a later app
 		// cannot silently steal a stable port promised to a VM.
@@ -1107,7 +1110,10 @@ export default class Apps {
 		// this just quickly returns and does nothing since the app env is already running.
 		// However in the case where the app env is down this ensures we start it again.
 		const manifest = await app.readManifest()
-		if (!isAndroidTermux || !manifest.runtimeComponents?.length) await appEnvironment(this.#umbreld, 'up')
+		if (isAndroidTermux && !manifest.runtimeComponents?.length) {
+			throw new Error(`App '${appId}' is Docker-only and cannot start on Android Termux`)
+		}
+		if (!isAndroidTermux) await appEnvironment(this.#umbreld, 'up')
 		return app.start()
 	}
 
@@ -1123,7 +1129,10 @@ export default class Apps {
 		// this just quickly returns and does nothing since the app env is already running.
 		// However in the case where the app env is down this ensures we start it again.
 		const manifest = await app.readManifest()
-		if (!isAndroidTermux || !manifest.runtimeComponents?.length) await appEnvironment(this.#umbreld, 'up')
+		if (isAndroidTermux && !manifest.runtimeComponents?.length) {
+			throw new Error(`App '${appId}' is Docker-only and cannot restart on Android Termux`)
+		}
+		if (!isAndroidTermux) await appEnvironment(this.#umbreld, 'up')
 		return app.restart()
 	}
 
@@ -1133,8 +1142,13 @@ export default class Apps {
 
 	async #update(appId: string) {
 		const app = this.getApp(appId)
-		await this.#readCompatibleAppTemplate(appId)
-
+		const {appTemplatePath, manifest} = await this.#readCompatibleAppTemplate(appId)
+		if (isAndroidTermux) {
+			if (!manifest.runtimeComponents?.length) {
+				throw new Error(`App '${appId}' is Docker-only and cannot be updated on Android Termux`)
+			}
+			return app.update({runtimeTemplatePath: appTemplatePath})
+		}
 		return app.update()
 	}
 
