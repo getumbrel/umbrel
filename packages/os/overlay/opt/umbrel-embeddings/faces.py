@@ -14,13 +14,12 @@ listens).
 """
 
 import argparse
-import os
 
 import numpy as np
 import onnxruntime
 
 from pictures import decode, warp
-from serving import serve
+from serving import background_threads, serve
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--detector', required=True)
@@ -42,9 +41,8 @@ TEMPLATE = np.array(
 )
 
 options = onnxruntime.SessionOptions()
-# A quarter of the cores, which is what umbreld's background work has between
-# all it does: umbreld has nothing else of it running while this is at work
-options.intra_op_num_threads = max(1, len(os.sched_getaffinity(0)) // 4)
+# As many threads as a model in the background has (see serving.py)
+options.intra_op_num_threads = background_threads()
 # Left to, the threads spin while they wait for the next thing to do, and use
 # a core each to go slower
 options.add_session_config_entry('session.intra_op.allow_spinning', '0')

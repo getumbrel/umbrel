@@ -326,8 +326,8 @@ const MEMORY_PRESSURE_TO_STOP = 10
 // it before they are loaded
 const MEMORY_ROOM_LASTS_MS = 5 * 60_000
 // What a device reads back from swap, in megabytes a minute (see memoryRoom).
-// Under the first it is at rest, and its file cache and what swap has room
-// for count as room for more models: a device with two virtual machines and
+// Under the first it is at rest, and what swap has room for counts as room
+// for more models: a device with two virtual machines and
 // 22 apps read back 2, and 35 at most with every model loaded on top. A
 // device with 31 apps that are busy reads back 110. From the second, with
 // models loaded on the strength of that room, something in use has been
@@ -367,9 +367,6 @@ const SEARCH_MODEL_ENVIRONMENT = '/run/umbrel-embeddings-index.env'
 const SEARCH_MODEL_HELD_MS = 5 * 60_000
 // How long systemd is given to stop a model's service
 const MODEL_STOP_TIMEOUT_MS = 10_000
-// How long a model on the CPU has the cores background work has to itself
-// (see #withEveryCore)
-const CPU_TURN_ALONE_MS = 10_000
 // The services each lane's work is sent to
 const MODEL_SERVICES: Record<ModelWork, string[]> = {
 	embedding: ['index'],
@@ -422,8 +419,7 @@ export default class FileIndexEnrichment {
 	#modelWorkRetryAt = new Map<ModelWork, number>()
 	// The content each model last went away on, and how many times running
 	#modelWentAway = new Map<ModelWork, {contentId: number; times: number}>()
-	// The models that run on the CPU take turns at the cores background work
-	// has (see #onEveryCore)
+	// The models that run on the CPU take turns at the cores (see #onEveryCore)
 	#cpuTurnTaken = false
 	#cpuWaiting: Array<{orGpu: boolean; take: (turn: boolean) => void}> = []
 	// Which of its two steps speech is at, one lane at a time (see #speechStepIs)
@@ -1209,7 +1205,7 @@ export default class FileIndexEnrichment {
 		if (now < this.#memoryBackOffUntil) return 0
 		const memory = memoryRoom()
 		if (!memory) return Number.POSITIVE_INFINITY
-		const {freeMb, cacheMb, swapRoomMb, swappedInMb, pressure, pressureNow} = memory
+		const {freeMb, swapRoomMb, swappedInMb, pressure, pressureNow} = memory
 		// Something in use was pushed out for models loaded on the strength
 		// of what the device could give up: that room is not counted again
 		// for a while, longer each time
@@ -1225,10 +1221,12 @@ export default class FileIndexEnrichment {
 			holdFoundRoomBack(`Held up for memory ${Math.round(pressureNow)}% of the last ten seconds`)
 		}
 		// The device is held up for want of memory. With the models at work
-		// they all stop, for longer each time it happens again. With none at
-		// work it is short without them, and they wait for it to pass: for
-		// half of what stops them, or a device that sits at that would have
-		// them start and stop.
+		// they all stop, for longer each time it happens again. A lane that is
+		// waiting does not start at half of that, or a device that sits there
+		// would have models start and stop. With none at work the device is
+		// short without them, and none is loaded until it has had room a while.
+		// With some at work, a lane waiting its turn leaves them be: what stops
+		// them is the measure they take themselves.
 		if (pressure >= (atWork ? MEMORY_PRESSURE_TO_STOP : MEMORY_PRESSURE_TO_STOP / 2)) {
 			if (atWork) {
 				this.logger.log(
@@ -1237,7 +1235,7 @@ export default class FileIndexEnrichment {
 				this.#memoryBackOffUntil = now + this.#memoryBackOffMs
 				this.#memoryBackOffMs = Math.min(MEMORY_LONGEST_BACK_OFF_MS, this.#memoryBackOffMs * 2)
 			}
-			this.#shortForAllAt = Math.max(now, this.#memoryBackOffUntil)
+			if (atWork || this.#modelTurns.size === 0) this.#shortForAllAt = Math.max(now, this.#memoryBackOffUntil)
 			return 0
 		}
 		// How much the device has read back from swap since it was last
@@ -1262,11 +1260,10 @@ export default class FileIndexEnrichment {
 				)
 			}
 		}
-		// What is free, and on a device at rest what can be found: its file
-		// cache, and what swap has room for of what its apps have forgotten
+		// What is free, its file cache among it, and on a device at rest what
+		// can be found: what swap has room for of what its apps have forgotten
 		const free = freeMb - MEMORY_RESERVE_MB
-		const found =
-			this.#atRest && now >= this.#foundRoomHeldBackUntil ? cacheMb + Math.max(0, swapRoomMb - SWAP_RESERVE_MB) : 0
+		const found = this.#atRest && now >= this.#foundRoomHeldBackUntil ? Math.max(0, swapRoomMb - SWAP_RESERVE_MB) : 0
 		const room = free + found
 		// Room for more than the narrow way is taken at once on a device that
 		// has not been short. On one that has, it has to have been there at
@@ -1280,9 +1277,9 @@ export default class FileIndexEnrichment {
 			// What room there is, and what is not counted as room and why
 			const notFound =
 				now < this.#foundRoomHeldBackUntil
-					? `, file cache and swap not counted for another ${inMinutes(this.#foundRoomHeldBackUntil - now)} minutes`
+					? `, swap not counted for another ${inMinutes(this.#foundRoomHeldBackUntil - now)} minutes`
 					: !this.#atRest
-						? `, file cache and swap not counted while the device reads ${this.#readBackMbAMinute === undefined ? 'an unknown amount' : `${Math.round(this.#readBackMbAMinute)} MB a minute`} back from swap`
+						? `, swap not counted while the device reads ${this.#readBackMbAMinute === undefined ? 'an unknown amount' : `${Math.round(this.#readBackMbAMinute)} MB a minute`} back from swap`
 						: ''
 			const lasting = room >= MODELS_TOGETHER_MB ? `, room has to last ${MEMORY_ROOM_LASTS_MS / 60_000} minutes` : ''
 			this.logger.log(
@@ -1335,7 +1332,7 @@ export default class FileIndexEnrichment {
 	}
 
 	// With room for more than one model, the ones that read on the CPU still go
-	// one after the other, in MODEL_ORDER: each has the cores to itself, so the
+	// one after the other, in MODEL_ORDER: none shares the cores with another, so the
 	// faces People is made of are all found before any text is read, and only
 	// the model at work is loaded. Whether a lane that comes before this one
 	// on the CPU has things to read: is at work, or waiting for its turn.
@@ -1659,18 +1656,21 @@ export default class FileIndexEnrichment {
 
 	// Background work has a quarter of the device's cores (see
 	// enrichmentQueueConcurrency): that many steps at once, each of one core.
-	// What the models' lanes do on the CPU comes out of the same quarter.
 	//
-	// A tool they run (FFmpeg for a frame or for sound, Poppler for a
-	// document) uses one core, and takes a place in the queue like any step.
+	// A tool the models' lanes run (FFmpeg for a frame or for sound, Poppler
+	// for a document) uses one core, and takes a place in the queue like any
+	// step. So does speech written down on a GPU, which takes one core.
 	#onOneCore<T>(task: () => Promise<T>) {
 		return this.#backgroundQueue.add(task) as Promise<T>
 	}
 
-	// A model that runs on the CPU uses all of them: its server takes that many
-	// threads (see faces.py). So the queue starts nothing new while a model is
-	// at work, and the model waits for what the queue has running to finish:
-	// steps and models take turns at the whole quarter. One model at a time.
+	// A model that runs on the CPU reads on as many threads as its server is
+	// given (see serving.py in packages/os), and they take turns at the cores:
+	// one model at a time. The queue's steps go on beside it. They are what
+	// feeds the models: the frames the model on the GPU reads, speech written
+	// down on the GPU, the previews the others read. Made to wait for every
+	// photo a model on the CPU read, they kept the GPU idle half the time, and
+	// faces read at half the speed beside it.
 	// Whoever has waited longest goes first, but for a stretch of speech
 	// (`orGpu`): it takes as long as a hundred photos, and taking turns with
 	// them one for one it would have a library's photos wait for its videos to
@@ -1701,21 +1701,9 @@ export default class FileIndexEnrichment {
 	}
 
 	async #withEveryCore<T>(task: () => Promise<T>) {
-		this.#backgroundQueue.pause()
-		// A model reads in a second or two with the cores to itself. One that
-		// takes longer is not getting them: it runs beneath everything else on
-		// the device (see umbrelbackground.slice in packages/os). The queue's
-		// steps, which do not, are then not kept waiting for it.
-		let alone: ReturnType<typeof setTimeout> | undefined
 		try {
-			while (this.#backgroundQueue.pending > 0 && !this.#stopping) {
-				await new Promise((resolve) => this.#backgroundQueue.once('next', resolve))
-			}
-			alone = setTimeout(() => this.#backgroundQueue.start(), CPU_TURN_ALONE_MS)
 			return await task()
 		} finally {
-			clearTimeout(alone)
-			this.#backgroundQueue.start()
 			this.#cpuTurnTaken = false
 			this.#giveCpuTurn()
 		}

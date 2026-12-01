@@ -5,6 +5,8 @@ for the service and starts it for (see the umbrel-embeddings units).
 """
 
 import json
+import os
+import re
 import select
 import socket
 from http.server import BaseHTTPRequestHandler
@@ -13,6 +15,30 @@ from socketserver import UnixStreamServer
 
 class Rejected(Exception):
 	"""What was sent is not something the model can read"""
+
+
+# Intel's low-power chips (an Umbrel Home's and an Umbrel Pro's among them),
+# which run at their power limit whatever they are given to do
+AT_THEIR_POWER_LIMIT = re.compile(r'\b(N5105|N100|N150|N300)\b')
+
+
+def background_threads():
+	"""How many threads a model that reads in the background runs on.
+
+	A quarter of the cores, as umbreld's background work has, on most devices:
+	given more, the models read slower on a CPU with performance and efficiency
+	cores, gained nothing past about eight, and ran a Raspberry Pi's fan harder.
+	The chips in AT_THEIR_POWER_LIMIT are given all of them. They use the same
+	power however many cores are busy, so more threads only finish the same work
+	sooner: indexing measured 1.4 to 1.7 times faster on them, on a quarter less
+	energy, and no hotter."""
+	cores = len(os.sched_getaffinity(0))
+	try:
+		with open('/proc/cpuinfo') as cpuinfo:
+			model = next((line for line in cpuinfo if line.startswith('model name')), '')
+	except OSError:
+		model = ''
+	return cores if AT_THEIR_POWER_LIMIT.search(model) else max(1, cores // 4)
 
 
 def serve(routes, idle_seconds=None):
