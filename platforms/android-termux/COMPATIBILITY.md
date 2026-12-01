@@ -50,12 +50,17 @@ The existing OS image builder is not an Android installer. Do not run `packages/
 - Mark apps as compatible only after checking their images, CPU architecture, ports, storage, permissions, and runtime requirements.
 - Do not promise that the full catalogue runs on Android.
 
-## Immediate next engineering tasks
+## Current implementation and remaining work
 
-1. Build and test the original UI on Termux ARM64.
-2. Inventory backend startup dependencies and split host-only modules from portable services.
-3. Add automated tests for the Termux platform layer.
-4. Prototype a no-root runtime and validate it on the target phone before integrating app installation.
+The Android branch now starts the original Umbreld HTTP/tRPC server and the original web UI in a restricted Termux profile. It loads installed app records without starting Docker, and runtime-component apps can be supervised independently as native Termux processes, PRoot Linux-userspace processes, or QEMU processes. The app settings UI exposes component status and start/stop controls. Apps without an explicit Termux runtime manifest remain unsupported and are rejected rather than silently sent to Docker.
+
+This is still experimental. The runtime planner does not yet probe live device capabilities; QEMU guest provisioning, console access, VM recovery after Umbreld restarts, and on-device performance testing remain incomplete. The update flow has backups and rollback with SHA-256 verification, but it does not yet authenticate protected updates with a cryptographic release signature.
+
+1. Validate fresh installation, server startup, app restoration and process lifecycle on the target ARM64 Android device.
+2. Add live Termux/PRoot/QEMU capability probing and report unsupported components before installation.
+3. Complete QEMU guest provisioning, console, networking and restart recovery.
+4. Add a signed update manifest and fail-closed signature verification for protected updater/installer/recovery files; provision the signing secret outside the repository.
+5. Audit all native Node dependencies against Android/Bionic and verify the complete startup path on-device.
 
 ## Acceptance criteria
 
