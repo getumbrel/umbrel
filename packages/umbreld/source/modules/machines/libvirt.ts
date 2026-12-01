@@ -982,7 +982,7 @@ export default class Libvirt {
 	async ejectInstallMedia(definition: MachineDefinition) {
 		if (TERMUX_QEMU) {
 			if ((await this.state(definition.id)) === 'stopped') return
-			await this.#termuxQmp(definition.id, 'eject')
+			await this.#termuxQmp(definition.id, 'eject', {device:'umbrel-install-cdrom'})
 			return
 		}
 		if ((await this.state(definition.id)) === 'stopped') return
@@ -1263,7 +1263,7 @@ export default class Libvirt {
 		})
 	}
 
-	async #termuxQmp(id: string, command: string) {
+	async #termuxQmp(id: string, command: string, arguments_: Record<string, unknown> = {}) {
 		const socket = net.createConnection(nodePath.join(this.runtimeDirectory(id), 'qmp.sock'))
 		await new Promise<void>((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
 		try {
@@ -1275,7 +1275,7 @@ export default class Libvirt {
 			await readLine() // QMP greeting
 			socket.write(JSON.stringify({execute:'qmp_capabilities'}) + '\n')
 			await readLine()
-			socket.write(JSON.stringify({execute:command}) + '\n')
+			socket.write(JSON.stringify({execute:command, ...(Object.keys(arguments_).length ? {arguments:arguments_} : {})}) + '\n')
 			const response = JSON.parse(await readLine()) as {error?: unknown}
 			if (response.error) throw new Error(JSON.stringify(response.error))
 		} finally { socket.destroy() }
