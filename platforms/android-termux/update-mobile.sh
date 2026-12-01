@@ -127,7 +127,7 @@ while IFS= read -r RELEASE_JSON; do
       --arg mobyBranch "$MOBY_BRANCH" \
       --arg owner "$OWNER" \
       --arg repo "$REPO" \
-      '
+      '(
         .schemaVersion == 1 and
         .signatureAlgorithm == "Ed25519" and
         .platform == "android-termux-aarch64" and
@@ -138,8 +138,8 @@ while IFS= read -r RELEASE_JSON; do
         (.umbrelCommit | type == "string" and test("^[a-f0-9]{40}$")) and
         (.mobyCommit | type == "string" and test("^[a-f0-9]{40}$")) and
         (.branchManifestCommit | type == "string" and test("^[a-f0-9]{40}$")) and
-        (.releaseCounter | type == "number" and . > 0) and
-        (.releaseAttempt | type == "number" and . > 0) and
+        (.releaseCounter | type == "number" and . > 0 and floor == . and . <= 2147483647) and
+        (.releaseAttempt | type == "number" and . > 0 and floor == . and . <= 100) and
         (.justification | type == "string" and length >= 20) and
         (.issuedBy | type == "string" and length > 0) and
         (.issuedAt | type == "string" and length > 0) and
@@ -147,11 +147,13 @@ while IFS= read -r RELEASE_JSON; do
         (.protectedPaths | type == "array") and
         (.files["umbrel-android-termux.tar.gz"] | type == "string" and test("^[a-f0-9]{64}$")) and
         (.files["termux-engine-android-arm64"] | type == "string" and test("^[a-f0-9]{64}$")) and
-        (.tests | type == "array") and
+        (.tests | type == "array")
+      ) and
+      (
         (.tests | map(select(.status == "success") | .name)) as $passed |
         ["umbreld-typecheck", "runtime-tests", "backup-recovery", "signed-update-verification", "ui-typecheck", "ui-build", "moby-engine-tests", "moby-engine-android-build"] as $required |
         all($required[]; . as $name | $passed | index($name) != null)
-      ' "$CANDIDATE/manifest.json" >/dev/null; then
+      )' "$CANDIDATE/manifest.json" >/dev/null; then
     continue
   fi
   NEW_COUNTER="$(jq -r '.releaseCounter' "$CANDIDATE/manifest.json")"
