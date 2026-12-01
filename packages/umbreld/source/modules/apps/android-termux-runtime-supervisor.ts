@@ -82,11 +82,22 @@ export default class AndroidTermuxRuntimeSupervisor {
 			const vm = component.qemu
 			if (!vm) throw new Error('[runtime-qemu-config-missing] QEMU VM configuration is required')
 			const diskPath = nodePath.resolve(dataRoot, vm.diskImage)
-			if (diskPath !== dataRoot && !diskPath.startsWith(dataRoot + nodePath.sep)) {
+			if (diskPath === dataRoot || !diskPath.startsWith(dataRoot + nodePath.sep)) {
 				throw new Error('[runtime-qemu-disk-invalid] VM disk must stay inside the app data directory')
 			}
 			await mkdir(nodePath.dirname(diskPath), {recursive: true})
-			try { await access(diskPath) } catch {
+			const diskParent = await realpath(nodePath.dirname(diskPath))
+			if (diskParent !== dataRoot && !diskParent.startsWith(dataRoot + nodePath.sep)) {
+				throw new Error('[runtime-qemu-disk-invalid] VM disk parent resolves outside the app data directory')
+			}
+			try {
+				await access(diskPath)
+				const existingDisk = await realpath(diskPath)
+				if (!existingDisk.startsWith(dataRoot + nodePath.sep)) {
+					throw new Error('[runtime-qemu-disk-invalid] Existing VM disk resolves outside the app data directory')
+				}
+			} catch (error) {
+				if (error instanceof Error && error.message.includes('[runtime-qemu-disk-invalid]')) throw error
 				await new Promise<void>((resolve, reject) => {
 					const disk = spawn('qemu-img', ['create', '-f', 'qcow2', diskPath, `${vm.diskSizeGiB}G`], {stdio: 'ignore', shell: false})
 					disk.once('error', reject)
@@ -94,12 +105,23 @@ export default class AndroidTermuxRuntimeSupervisor {
 				})
 			}
 			command = 'qemu-system-aarch64'
-			args = ['-machine', vm.machine, '-cpu', 'max', '-smp', String(vm.cpus), '-m', String(vm.memoryMiB), '-drive', `file=${diskPath},if=virtio,format=qcow2`, '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0', '-nographic', '-monitor', 'none']
+			args = ['-machine', vm.machine, '-cpu', 'max', '-smp', String(vm.cpus), '-m', String(vm.memoryMiB), '-drive', `file=${diskPath},if=virtio,format=qcow2`, '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=0', '-nographic', '-monitor', 'none']
 			if (vm.firmware) {
 				const firmware = await realpath(nodePath.resolve(appRoot, vm.firmware))
-				if (firmware !== appRoot && !firmware.startsWith(appRoot + nodePath.sep)) throw new Error('[runtime-qemu-firmware-invalid] Firmware escapes the app directory')
+				if (firmware === appRoot || !firmware.startsWith(appRoot + nodePath.sep)) throw new Error('[runtime-qemu-firmware-invalid] Firmware escapes the app directory')
 				args.push('-bios', firmware)
 			}
+			if (vm.kernel) {
+				const kernel = await realpath(nodePath.resolve(appRoot, vm.kernel))
+				if (kernel === appRoot || !kernel.startsWith(appRoot + nodePath.sep)) throw new Error('[runtime-qemu-kernel-invalid] Kernel escapes the app directory')
+				args.push('-kernel', kernel)
+			}
+			if (vm.initrd) {
+				const initrd = await realpath(nodePath.resolve(appRoot, vm.initrd))
+				if (initrd === appRoot || !initrd.startsWith(appRoot + nodePath.sep)) throw new Error('[runtime-qemu-initrd-invalid] Initrd escapes the app directory')
+				args.push('-initrd', initrd)
+			}
+			if (vm.kernelArgs) args.push('-append', vm.kernelArgs)
 			args.push(...component.args)
 		} else if (!nodePath.isAbsolute(command) && command.includes('/')) {
 			throw new Error('[runtime-qemu-invalid] QEMU binary must be an absolute path or a command on PATH')
