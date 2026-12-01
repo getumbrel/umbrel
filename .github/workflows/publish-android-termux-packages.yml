@@ -75,7 +75,7 @@ jobs:
       - name: Check shell scripts and backup/update recovery
         run: |
           set -Eeuo pipefail
-          for script in install.sh install-and-start.sh install-engine-release.sh update-mobile.sh verify-update-manifest.sh backup-mobile.sh rollback-mobile-backup.sh recover-mobile-update.sh restore-mobile-backup.sh reset-mobile.sh; do
+          for script in install.sh install-and-start.sh update-mobile.sh verify-update-manifest.sh backup-mobile.sh rollback-mobile-backup.sh recover-mobile-update.sh restore-mobile-backup.sh reset-mobile.sh; do
             bash -n "umbrel/platforms/android-termux/$script"
           done
           bash -n umbrel/platforms/android-termux/tests/backup-update-recovery.test.sh
