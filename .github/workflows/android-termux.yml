@@ -11,6 +11,7 @@ on:
     paths:
       - "platforms/android-termux/**"
       - "packages/ui/**"
+      - "packages/umbreld/**"
       - ".github/workflows/android-termux.yml"
   workflow_dispatch:
 
