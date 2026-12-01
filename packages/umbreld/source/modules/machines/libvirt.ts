@@ -732,8 +732,16 @@ export default class Libvirt {
 		if (TERMUX_QEMU) {
 			if (arch !== 'arm64' || secureBoot) throw new Error('[termux-vm-firmware-unsupported]')
 			const prefix = process.env.PREFIX || '/data/data/com.termux/files/usr'
-			const code = await firstExisting([nodePath.join(prefix, 'share/qemu/edk2-aarch64-code.fd'), nodePath.join(prefix, 'share/qemu/edk2-aarch64-code.fd')])
-			const vars = await firstExisting([nodePath.join(prefix, 'share/qemu/edk2-aarch64-vars.fd'), nodePath.join(prefix, 'share/qemu/edk2-aarch64-vars.fd')])
+			const code = await firstExisting([
+				nodePath.join(prefix, 'share/qemu/edk2-aarch64-code.fd'),
+				nodePath.join(prefix, 'share/AAVMF/AAVMF_CODE.fd'),
+				nodePath.join(prefix, 'share/edk2/aarch64/QEMU_EFI.fd'),
+			])
+			const vars = await firstExisting([
+				nodePath.join(prefix, 'share/qemu/edk2-aarch64-vars.fd'),
+				nodePath.join(prefix, 'share/AAVMF/AAVMF_VARS.fd'),
+				nodePath.join(prefix, 'share/edk2/aarch64/QEMU_VARS.fd'),
+			])
 			return {code, vars}
 		}
 		if (secureBoot) {
@@ -1317,7 +1325,12 @@ export default class Libvirt {
 		const qemu = termuxBinary('qemu-system-aarch64')
 		const args = ['-machine','virt','-cpu','max','-accel','tcg','-m',String(definition.memoryMb),'-smp',String(definition.cores),'-drive','if=none,id=umbrel-disk,format=qcow2,file=' + diskPath,'-device','virtio-blk-device,drive=umbrel-disk','-netdev','user,id=net0' + definition.portForwards.map(p => ',hostfwd=' + p.protocol + ':127.0.0.1:' + p.hostPort + '-:' + p.guestPort).join(''),'-device','virtio-net-device,netdev=net0','-display','none','-vnc','unix:' + nodePath.join(runtime,'display.sock'),'-serial','file:' + nodePath.join(runtime,'console.log'),'-monitor','none','-qmp','unix:' + nodePath.join(runtime,'qmp.sock') + ',server=on,wait=off']
 		if (definition.firmware === 'uefi') { const fw = await this.firmware('arm64'); args.push('-drive','if=pflash,format=raw,readonly=on,file=' + fw.code,'-drive','if=pflash,format=raw,file=' + nodePath.join(machineDirectory,'nvram.fd')) }
-		if (definition.installMedia) { const iso = nodePath.join(machineDirectory,definition.installMedia); args.push('-device','virtio-scsi-device,id=umbrel-scsi','-drive','if=none,id=umbrel-install-media,media=cdrom,readonly=on,file=' + iso,'-device','scsi-cd,drive=umbrel-install-media,id=umbrel-install-cdrom','-boot','order=d') }
+		if (definition.installMedia) { const iso = nodePath.join(machineDirectory,definition.installMedia); args.push(
+				'-device', 'virtio-scsi-device,id=umbrel-scsi',
+				'-drive', 'if=none,id=umbrel-install-media,media=cdrom,readonly=on,file=' + iso,
+				'-device', 'scsi-cd,drive=umbrel-install-media,bus=umbrel-scsi.0,id=umbrel-install-cdrom',
+				'-boot', 'order=d',
+			) }
 		if (definition.seedMedia) { const seed = nodePath.join(machineDirectory,definition.seedMedia); args.push('-drive','if=none,id=umbrel-seed,media=cdrom,readonly=on,file=' + seed,'-device','scsi-cd,drive=umbrel-seed,id=umbrel-seed-cdrom') }
 		const log = await fsp.open(nodePath.join(runtime,'qemu.log'),'a',0o600)
 		try { const child = spawn(qemu,args,{detached:true,stdio:['ignore',log.fd,log.fd],env:process.env}); child.unref(); if (!child.pid) throw new Error('[termux-qemu-spawn-failed]'); await fsp.writeFile(nodePath.join(runtime,'qemu.pid'),String(child.pid),{mode:0o600}) } finally { await log.close() }
