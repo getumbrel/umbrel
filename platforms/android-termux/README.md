@@ -116,11 +116,11 @@ Cada componente inicia separadamente; dependências são iniciadas antes dos com
 
 ## Próximas etapas
 
-1. Mapear dependências do `umbreld` e separar chamadas específicas de Linux.
-2. Criar adaptadores Android para armazenamento, rede, métricas e ciclo de vida.
-3. Iniciar o backend e a UI em modo compatível.
-4. Adicionar descoberta mDNS e fallback por IP.
-5. Criar testes automatizados em ARM64 e instruções de recuperação.
+1. Validar o arranque do Umbreld, dependências nativas e ciclo de vida de apps em um Android ARM64 real.
+2. Expor uma sondagem real de capacidades Termux/PRoot/QEMU e impedir tentativas em backends indisponíveis.
+3. Completar o gestor de VMs QEMU com imagem de sistema, console, recuperação e testes de desempenho no aparelho.
+4. Adicionar certificação criptográfica obrigatória aos pacotes de atualização protegidos; SHA-256 sozinho verifica integridade, não autenticidade.
+5. Ampliar os testes de recuperação, portas, dependências e falhas de processo.
 
 ## Integração com o motor de execução
 
