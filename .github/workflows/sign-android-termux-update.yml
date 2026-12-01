@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   sign:
@@ -75,6 +76,7 @@ jobs:
         env:
           UPDATE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY_PEM }}
           CHANGE_JUSTIFICATION: ${{ inputs.justification }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
           test -n "$UPDATE_SIGNING_PRIVATE_KEY_PEM" || {
@@ -166,5 +168,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$MANIFEST_PATH" "$SIGNATURE_PATH"
           git commit -m "Certify Android Termux update $UMBREL_CODE_SHA"
-          git push origin "HEAD:$UMBREL_BRANCH"
+          CERT_BRANCH="certify/android-termux-$GITHUB_RUN_ID"
+          git push origin "HEAD:$CERT_BRANCH"
+          gh pr create --base "$UMBREL_BRANCH" --head "$CERT_BRANCH" \\
+            --title "Certify Android Termux update $UMBREL_CODE_SHA" \\
+            --body "This PR contains only the Ed25519-signed update manifest and detached signature. It records the exact Umbrel/Moby commits, protected paths, justification, and successful CI checks. Review the linked signing workflow run before merging."
           rm -f "$PRIVATE_KEY" "$RUNNER_TEMP/manifest.sig" "$RUNNER_TEMP/previous.sig"
