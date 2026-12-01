@@ -301,7 +301,7 @@ export function PersonSuggestionCard({
 								'after:pointer-events-none after:absolute after:inset-0 after:rounded-full after:ring-1 after:ring-white/12 after:ring-inset',
 							)}
 						>
-							<PersonAvatar person={{cover: face}} size={96} fluid className='size-full shadow-md' />
+							<PersonAvatar person={{cover: face}} size={96} fluid detail className='size-full shadow-md' />
 						</span>
 					))}
 				</button>

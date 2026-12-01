@@ -1,6 +1,11 @@
 import {describe, expect, test} from 'vitest'
 
-import {avatarCrop, renditionSize, type AvatarCrop} from '@/features/photos/components/people/avatar-crop'
+import {
+	avatarCrop,
+	avatarRendition,
+	renditionSize,
+	type AvatarCrop,
+} from '@/features/photos/components/people/avatar-crop'
 
 // The square of the picture (in its own pixels) a crop shows
 function shown(crop: AvatarCrop, width: number) {
@@ -65,12 +70,12 @@ describe('avatarCrop', () => {
 		expect(square.y + square.side / 2).toBeCloseTo(250)
 	})
 
-	test('a small face is shown smaller rather than upscaled into mush', () => {
-		// A 20px face: padded it is 42px, but a 180px avatar needs 120px of picture
-		const crop = avatarCrop({x: 0.49, y: 0.48, width: 0.02, height: 0.04}, 1000, 500, 180)
-		expect(shown(crop, 1000).side).toBeCloseTo(120)
-		// … while a small avatar can afford the tight crop
-		expect(shown(avatarCrop({x: 0.49, y: 0.48, width: 0.02, height: 0.04}, 1000, 500, 36), 1000).side).toBeCloseTo(42)
+	test('a small face is framed close, stretched as far as it stays a face and no further', () => {
+		// A 20px face: padded it is 42px. A 96px avatar shows it at that (2.3x)
+		const face = {x: 0.49, y: 0.48, width: 0.02, height: 0.04}
+		expect(shown(avatarCrop(face, 1000, 500, 96), 1000).side).toBeCloseTo(42)
+		// … a 240px one would stretch it past 4x, and shows 60px of picture instead
+		expect(shown(avatarCrop(face, 1000, 500, 240), 1000).side).toBeCloseTo(60)
 	})
 
 	test('a face bigger than the picture allows gets the whole short edge', () => {
@@ -82,5 +87,42 @@ describe('avatarCrop', () => {
 	test('a face that was never located gets the centre square', () => {
 		const square = shown(avatarCrop({x: 0, y: 0, width: 0, height: 0}, 1000, 500, 96), 1000)
 		expect(square).toEqual({x: 250, y: 0, side: 500})
+	})
+})
+
+describe('avatarRendition', () => {
+	const sizes = [192, 512, 1280] as const
+	// A 4032×3024 photo
+	const pick = (faceShare: number, devicePx: number, allowed: readonly number[] = sizes) =>
+		avatarRendition({x: 0.4, y: 0.4, width: faceShare * 0.75, height: faceShare}, 4032, 3024, devicePx, allowed)
+
+	test('a face that fills its photo is drawn from the smallest rendition that keeps it sharp', () => {
+		// Half the short edge: 96px of the 192, padded past the whole of it
+		expect(pick(0.5, 180)).toBe(192)
+		expect(pick(0.5, 360)).toBe(512)
+	})
+
+	test('a face in a crowd takes the largest rendition allowed', () => {
+		// 4% of the short edge: 20px of the 512, 51px of the 1280
+		expect(pick(0.04, 192)).toBe(1280)
+		expect(pick(0.04, 192, [192, 512])).toBe(512)
+		expect(pick(0.04, 36, [192])).toBe(192)
+	})
+
+	test('takes no more than it needs', () => {
+		// 20% of the short edge: 102px of the 512, padded 215px, sharp up to 268px
+		expect(pick(0.2, 260)).toBe(512)
+		expect(pick(0.2, 280)).toBe(1280)
+	})
+
+	test('does not ask for a rendition the picture is too small to fill', () => {
+		// A 600×400 picture is whole in the 512 (never enlarged): the 1280 holds no more
+		expect(avatarRendition({x: 0.4, y: 0.4, width: 0.03, height: 0.04}, 600, 400, 300, sizes)).toBe(512)
+	})
+
+	test('a face never located is given enough of the picture to fill the circle', () => {
+		const none = {x: 0, y: 0, width: 0, height: 0}
+		expect(avatarRendition(none, 4032, 3024, 180, sizes)).toBe(192)
+		expect(avatarRendition(none, 4032, 3024, 360, sizes)).toBe(512)
 	})
 })

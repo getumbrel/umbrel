@@ -278,7 +278,7 @@ export function PeopleListing() {
 								{nextSuggestion && (
 									<div hidden>
 										{nextSuggestion.candidate.faces.slice(0, 4).map((face, index) => (
-											<PersonAvatar key={index} person={{cover: face}} size={96} />
+											<PersonAvatar key={index} person={{cover: face}} size={96} detail />
 										))}
 									</div>
 								)}
