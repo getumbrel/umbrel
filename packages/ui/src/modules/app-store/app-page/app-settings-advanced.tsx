@@ -148,6 +148,8 @@ export function RuntimeComponentsSettingsView({app, onBack}: {app: UserApp; onBa
 			/>
 			{query.isLoading ? <p className='text-12 text-white/45'>Loading runtime status…</p> : null}
 			{query.error ? <p className='text-12 text-red-300/80'>{query.error.message}</p> : null}
+			{start.error ? <p className='text-12 text-red-300/80'>{start.error.message}</p> : null}
+			{stop.error ? <p className='text-12 text-red-300/80'>{stop.error.message}</p> : null}
 			<div className='flex flex-col gap-y-2'>
 				{query.data?.components.map((component) => {
 					const process = query.data.processes.find((entry) => entry.componentId === component.id)
