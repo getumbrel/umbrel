@@ -1,6 +1,12 @@
 name: Sign Android Termux protected update
 
 on:
+  push:
+    branches:
+      - android-termux
+      - feature/android-termux-machines-safe-updater
+    paths:
+      - "platforms/android-termux/release-request.json"
   workflow_dispatch:
     inputs:
       justification:
@@ -76,7 +82,7 @@ jobs:
       - name: Create and sign protected update package
         env:
           UPDATE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY_PEM }}
-          CHANGE_JUSTIFICATION: ${{ inputs.justification }}
+          CHANGE_JUSTIFICATION: ${{ inputs.justification || 'Publish the tested Android Termux ARM64 package with an Ed25519-signed source manifest.' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
