@@ -980,6 +980,11 @@ export default class Libvirt {
 	}
 
 	async ejectInstallMedia(definition: MachineDefinition) {
+		if (TERMUX_QEMU) {
+			if ((await this.state(definition.id)) === 'stopped') return
+			await this.#termuxQmp(definition.id, 'eject')
+			return
+		}
 		if ((await this.state(definition.id)) === 'stopped') return
 		const target =
 			definition.arch === 'arm64'
@@ -1267,6 +1272,7 @@ export default class Libvirt {
 				const onData = (chunk: Buffer) => { data += chunk.toString(); const n = data.indexOf('\n'); if (n >= 0) { socket.off('data', onData); resolve(data.slice(0, n)) } }
 				socket.on('data', onData); socket.once('error', reject)
 			})
+			await readLine() // QMP greeting
 			socket.write(JSON.stringify({execute:'qmp_capabilities'}) + '\n')
 			await readLine()
 			socket.write(JSON.stringify({execute:command}) + '\n')
