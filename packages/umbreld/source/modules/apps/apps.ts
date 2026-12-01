@@ -941,6 +941,7 @@ export default class Apps {
 
 	async getInstallReview(appId: string) {
 		const {appTemplatePath, manifest} = await this.#readCompatibleAppTemplate(appId)
+		if (isAndroidTermux && manifest.runtimeComponents?.length) return {requiredFolders: [], gpuAccess: false}
 		const compose = await readComposeInDirectory(appTemplatePath)
 		const requiredFolders = getFolderAccessSlots(this.#umbreld, compose, [], manifest).flatMap(
 			({id, name, note, defaultSourcePath, mounts}) =>
