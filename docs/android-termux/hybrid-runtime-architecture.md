@@ -42,6 +42,19 @@ Runtime selection must be explicit and deterministic **per component**, not per 
 5. Prototype QEMU system emulation and test a small ARM64 guest image; advertise VM support only after boot, console, storage, networking, stop, and restart pass on the target phone.
 6. Integrate runtime selection and status into the existing Umbrel app and Machines UI.
 
+## Implemented in the Android/Termux branch
+
+- `AppRuntimeComponentsSchema` validates per-component runtime declarations, dependencies, cycles, and QEMU boot configuration.
+- `planAppRuntime()` classifies components independently against declared backend availability and host architecture. It is a planning helper; it is not yet a live capability probe.
+- `AndroidTermuxRuntimeSupervisor` starts and stops native Termux processes, PRoot Linux-userspace processes, and QEMU system-emulation processes. It records process state and app-local logs.
+- The app lifecycle uses runtime components for install/start/stop/restart/update/uninstall on Termux and avoids Docker Compose for those apps. Docker-only apps are rejected on Termux instead of being reported as installed or started.
+- The original app settings UI exposes per-component status and start/stop controls on Termux. Unsupported hosts receive an empty runtime component list.
+- QEMU uses persistent QCOW2 disks, user-mode NAT, optional port forwarding, and a package-supplied kernel/initrd or firmware. Paths for disks are constrained to app data; boot files are constrained to the app package directory.
+
 ## Current limitations
 
-The manifest schema and planner now support declaring and independently classifying multiple runtime components in one app. **This is not yet an execution backend**: the existing app lifecycle still uses Docker Compose and app scripts, and does not yet start the declared components through native Termux, proot, or QEMU adapters. The current Android/Termux compatibility mode starts the original Umbreld API but deliberately does not start Docker apps or libvirt Machines. The current Machines implementation requires QEMU plus libvirt/virsh and host facilities that are not available in the existing Termux mode. Therefore the full Umbrel Docker catalog and full VM lifecycle are not yet supported.
+This is an experimental process supervisor, not a complete container or virtual-machine management platform. PRoot shares Android's kernel and is not a VM or security boundary. QEMU currently starts a process with a pre-provisioned boot source; it does not download or install guest operating systems, provide an integrated console, snapshots, bridged networking, KVM acceleration detection, resource quotas, or recovery of VM processes after Umbreld itself restarts. QEMU x86_64 emulation on ARM64 uses software emulation and may be very slow.
+
+The runtime planner does not yet probe the actual device and automatically expose a live capability report to the UI. Missing executables, invalid package assets, port conflicts, and unsupported host features can still be discovered only when a component starts. A partial app start may leave independent components running while failed components are shown as failed; this is intentional for per-component independence, but apps must not assume every component is healthy just because the app-level state is ready.
+
+The full Umbrel Docker app catalog, Docker Compose translation, OCI image execution, and libvirt-based Machines UI are not supported on Termux. CI checks on GitHub-hosted Linux are not a substitute for installation, QEMU boot, performance, storage, and lifecycle tests on the target Android phone.
