@@ -21,7 +21,7 @@ Keep the original Umbrel UI and tRPC API while selecting an execution backend pe
 
 ## App manifest contract
 
-Runtime selection must be explicit and deterministic. A future manifest extension should declare supported runtime targets, architecture, required kernel features, ports, persistent paths, and required permissions. Do not infer that a Docker Compose app can be translated into a native Termux app merely because its image is ARM64.
+Runtime selection must be explicit and deterministic **per component**, not per app. The `runtimeComponents` manifest field can declare multiple independently routed components in one app. Each component declares an ID, runtime (`native-termux`, `linux-userspace`, or `qemu-vm`), architecture, entrypoint, arguments, dependencies, and ports. The runtime planner checks each component independently; an unavailable backend marks only that component unsupported and never moves sibling components into another runtime. Do not infer that a Docker Compose app can be translated into a native Termux app merely because its image is ARM64.
 
 ## Safety and data rules
 
@@ -36,7 +36,7 @@ Runtime selection must be explicit and deterministic. A future manifest extensio
 ## Delivery sequence
 
 1. Stabilize Android CPU sampling and publish accurate capability reporting.
-2. Add the runtime adapter interfaces and native Termux process supervisor.
+2. Add runtime adapters and a native Termux process supervisor; connect the per-component planner to install/start/stop lifecycle.
 3. Define and test a small native app package format; do not claim compatibility with the full Umbrel Docker app catalog.
 4. Add a proot Linux userspace backend for compatible Linux services.
 5. Prototype QEMU system emulation and test a small ARM64 guest image; advertise VM support only after boot, console, storage, networking, stop, and restart pass on the target phone.
@@ -44,4 +44,4 @@ Runtime selection must be explicit and deterministic. A future manifest extensio
 
 ## Current limitations
 
-The current Android/Termux compatibility mode starts the original Umbreld API but deliberately does not start Docker apps or libvirt Machines. The current app lifecycle still uses Docker Compose and app scripts; the current Machines implementation requires QEMU plus libvirt/virsh and host facilities that are not available in the existing Termux mode. Therefore the full Umbrel Docker catalog and full VM lifecycle are not yet supported.
+The manifest schema and planner now support declaring and independently classifying multiple runtime components in one app. **This is not yet an execution backend**: the existing app lifecycle still uses Docker Compose and app scripts, and does not yet start the declared components through native Termux, proot, or QEMU adapters. The current Android/Termux compatibility mode starts the original Umbreld API but deliberately does not start Docker apps or libvirt Machines. The current Machines implementation requires QEMU plus libvirt/virsh and host facilities that are not available in the existing Termux mode. Therefore the full Umbrel Docker catalog and full VM lifecycle are not yet supported.
