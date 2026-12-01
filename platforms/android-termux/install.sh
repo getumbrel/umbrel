@@ -18,7 +18,7 @@ say "Atualizando os índices de pacotes..."
 pkg update -y
 
 say "Instalando ferramentas básicas..."
-pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk
+pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot
 
 mkdir -p "$HOME/.local/share/umbrel-termux"
 mkdir -p "$HOME/.config/umbrel-termux"
