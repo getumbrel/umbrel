@@ -6,11 +6,11 @@ O Android não fornece o ambiente de host do umbrelOS: systemd, D-Bus de sistema
 
 ## Estado verificado
 
-- CI do branch: validação TypeScript do Umbreld, testes do planejador/supervisor híbrido, teste Ed25519 com rejeição de assinatura adulterada e commit Moby divergente, testes de backup/recuperação, sintaxe dos scripts e build de produção da UI original.
+- CI do branch: validação TypeScript do Umbreld, testes do planejador/supervisor híbrido, teste Ed25519 com rejeição de assinatura adulterada, testes de backup/recuperação, sintaxe dos scripts e build de produção da UI original. Após a certificação do manifesto, o workflow de pacote também executa os testes e cross-compila o motor Android ARM64.
 - O instalador inicia o console; o console chama `ui-dev.sh` com o backend original habilitado.
 - O backend original roda em um perfil Android restrito. Módulos que exigem serviços do host, Docker ou hardware não suportado podem permanecer indisponíveis.
 - O Vite serve a UI sob demanda em `127.0.0.1:3000`; o tRPC do Umbreld usa `127.0.0.1:3001`. O build de produção da UI é validado no CI, mas o fluxo de instalação no telefone ainda usa Vite para reduzir o pico de memória.
-- O Termux Engine é experimental e opcional. Ele **não** é Docker Engine e não oferece, por si só, isolamento OCI/container.
+- O Termux Engine ARM64 é instalado a partir do pacote CI assinado, mas continua experimental. Ele **não** é Docker Engine e não oferece, por si só, isolamento OCI/container.
 - A execução híbrida por componente (Termux nativo, PRoot ou QEMU) existe em caráter experimental. O painel mostra sondagem de executáveis disponíveis e controles por componente; isso não significa que os apps oficiais do catálogo estejam prontos para Android.
 - A verificação Ed25519 fail-closed e o workflow de certificação manual já estão no branch. Ainda falta configurar o segredo privado no ambiente GitHub Actions e emitir o primeiro manifesto assinado; sem isso, novas instalações e atualizações são bloqueadas.
 - Ainda faltam testes de instalação limpa e ciclo de vida no aparelho Android real, provisionamento completo de guests QEMU e validação da migração inicial de instalações antigas para o atualizador assinado.
