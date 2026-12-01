@@ -45,12 +45,11 @@ restore_old_install(){
   local rc=$?
   if (( rc != 0 )); then
     say "A reinstalação falhou; restaurando a instalação anterior..."
-    rm -rf "$ROOT" "$MOBY_ROOT" "$DATA_DIR" "$ENGINE_DATA_DIR" "$HOME/.config/umbrel-termux"
-    [[ ! -d "$ARCHIVE/umbrel-root" ]] || mv "$ARCHIVE/umbrel-root" "$ROOT"
-    [[ ! -d "$ARCHIVE/moby-root" ]] || mv "$ARCHIVE/moby-root" "$MOBY_ROOT"
-    [[ ! -d "$ARCHIVE/umbrel-data" ]] || mv "$ARCHIVE/umbrel-data" "$DATA_DIR"
-    [[ ! -d "$ARCHIVE/engine-data" ]] || mv "$ARCHIVE/engine-data" "$ENGINE_DATA_DIR"
-    [[ ! -d "$ARCHIVE/termux-config" ]] || { mkdir -p "$HOME/.config"; mv "$ARCHIVE/termux-config" "$HOME/.config/umbrel-termux"; }
+    if [[ -d "$ARCHIVE/umbrel-root" ]]; then rm -rf "$ROOT"; mv "$ARCHIVE/umbrel-root" "$ROOT"; fi
+    if [[ -d "$ARCHIVE/moby-root" ]]; then rm -rf "$MOBY_ROOT"; mv "$ARCHIVE/moby-root" "$MOBY_ROOT"; fi
+    if [[ -d "$ARCHIVE/umbrel-data" ]]; then rm -rf "$DATA_DIR"; mv "$ARCHIVE/umbrel-data" "$DATA_DIR"; fi
+    if [[ -d "$ARCHIVE/engine-data" ]]; then rm -rf "$ENGINE_DATA_DIR"; mv "$ARCHIVE/engine-data" "$ENGINE_DATA_DIR"; fi
+    if [[ -d "$ARCHIVE/termux-config" ]]; then rm -rf "$HOME/.config/umbrel-termux"; mkdir -p "$HOME/.config"; mv "$ARCHIVE/termux-config" "$HOME/.config/umbrel-termux"; fi
   fi
   exit "$rc"
 }
