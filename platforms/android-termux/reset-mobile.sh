@@ -41,13 +41,6 @@ printf '%s\n' "$ENGINE_DATA_DIR" > "$ARCHIVE/engine-data-dir-path.txt"
 printf '%s\n' "$BACKUP_PATH" > "$ARCHIVE/backup-path.txt"
 
 say "Arquivando a instalação atual e preservando os dados antigos..."
-mv "$ROOT" "$ARCHIVE/umbrel-root"
-mv "$MOBY_ROOT" "$ARCHIVE/moby-root"
-[[ ! -d "$DATA_DIR" ]] || mv "$DATA_DIR" "$ARCHIVE/umbrel-data"
-[[ ! -d "$ENGINE_DATA_DIR" ]] || mv "$ENGINE_DATA_DIR" "$ARCHIVE/engine-data"
-[[ ! -d "$HOME/.config/umbrel-termux" ]] || mv "$HOME/.config/umbrel-termux" "$ARCHIVE/termux-config"
-mkdir -p "$DATA_DIR" "$ENGINE_DATA_DIR"
-
 restore_old_install(){
   local rc=$?
   if (( rc != 0 )); then
@@ -62,6 +55,13 @@ restore_old_install(){
   exit "$rc"
 }
 trap restore_old_install EXIT INT TERM
+trap restore_old_install EXIT INT TERM
+mv "$ROOT" "$ARCHIVE/umbrel-root"
+mv "$MOBY_ROOT" "$ARCHIVE/moby-root"
+[[ ! -d "$DATA_DIR" ]] || mv "$DATA_DIR" "$ARCHIVE/umbrel-data"
+[[ ! -d "$ENGINE_DATA_DIR" ]] || mv "$ENGINE_DATA_DIR" "$ARCHIVE/engine-data"
+[[ ! -d "$HOME/.config/umbrel-termux" ]] || mv "$HOME/.config/umbrel-termux" "$ARCHIVE/termux-config"
+mkdir -p "$DATA_DIR" "$ENGINE_DATA_DIR"
 
 export UMBREL_ROOT="$ROOT"
 export MOBY_ROOT="$MOBY_ROOT"
