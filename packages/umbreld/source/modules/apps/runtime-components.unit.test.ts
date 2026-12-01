@@ -27,10 +27,22 @@ describe('AppRuntimeComponentsSchema', () => {
 		}
 	})
 
+	it('requires a bootable source for QEMU virtual machines', () => {
+		const withoutBootSource = AppRuntimeComponentsSchema.safeParse([
+			{id: 'vm', runtime: 'qemu-vm', entrypoint: 'qemu-system-aarch64', qemu: {diskImage: 'vm.qcow2'}},
+		])
+		expect(withoutBootSource.success).toBe(false)
+
+		const withKernel = AppRuntimeComponentsSchema.safeParse([
+			{id: 'vm', runtime: 'qemu-vm', entrypoint: 'qemu-system-aarch64', qemu: {diskImage: 'vm.qcow2', kernel: 'Image'}},
+		])
+		expect(withKernel.success).toBe(true)
+	})
+
 	it('keeps runtime planning independent per component', () => {
 		const components = AppRuntimeComponentsSchema.parse([
 			{id: 'native', runtime: 'native-termux', entrypoint: './native'},
-			{id: 'vm', runtime: 'qemu-vm', entrypoint: '/usr/bin/qemu-system-aarch64'},
+			{id: 'vm', runtime: 'qemu-vm', entrypoint: 'qemu-system-aarch64', qemu: {diskImage: 'vm.qcow2', kernel: 'Image'}},
 		])
 		expect(planAppRuntime(components, {
 			'native-termux': true,
