@@ -39,6 +39,17 @@ describe('AppRuntimeComponentsSchema', () => {
 		expect(withKernel.success).toBe(true)
 	})
 
+	it('allows QEMU to emulate an x86_64 guest on ARM64', () => {
+		const components = AppRuntimeComponentsSchema.parse([
+			{id: 'x64-vm', runtime: 'qemu-vm', architecture: 'x64', entrypoint: 'qemu-system-x86_64', qemu: {diskImage: 'vm.qcow2', kernel: 'vmlinuz'}},
+		])
+		expect(planAppRuntime(components, {
+			'native-termux': true,
+			'linux-userspace': true,
+			'qemu-vm': true,
+		}, 'arm64')).toMatchObject([{componentId: 'x64-vm', status: 'ready'}])
+	})
+
 	it('keeps runtime planning independent per component', () => {
 		const components = AppRuntimeComponentsSchema.parse([
 			{id: 'native', runtime: 'native-termux', entrypoint: './native'},
