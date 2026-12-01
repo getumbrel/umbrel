@@ -51,6 +51,7 @@ jobs:
           bash -n platforms/android-termux/install-and-start.sh
           bash -n platforms/android-termux/update-mobile.sh
           bash -n platforms/android-termux/verify-update-manifest.sh
+          bash -n platforms/android-termux/install-engine-release.sh
           bash -n platforms/android-termux/tests/update-manifest-verification.test.sh
           bash platforms/android-termux/tests/update-manifest-verification.test.sh
           bash -n platforms/android-termux/backup-mobile.sh
