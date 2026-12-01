@@ -1132,7 +1132,7 @@ export default class Libvirt {
 		onProgress?: (percent: number) => void,
 	) {
 		if (TERMUX_QEMU) {
-			await execa(termuxBinary('qemu-img'), ['convert', '-p', '-f', inputFormat, '-O', 'qcow2', source, destination], {timeout: MACHINE_INSTALL_COMMAND_TIMEOUT_MS, cancelSignal: signal})
+			await execa(termuxBinary('qemu-img'), ['convert', '-p', '-f', inputFormat, '-O', 'qcow2', source, destination], {timeout: MACHINE_INSTALL_COMMAND_TIMEOUT_MS, signal})
 			onProgress?.(100)
 			return
 		}
@@ -1192,7 +1192,7 @@ export default class Libvirt {
 
 	async createDisk(destination: string, sizeGb: number, signal: AbortSignal) {
 		if (TERMUX_QEMU) {
-			await execa(termuxBinary('qemu-img'), ['create', '-f', 'qcow2', destination, sizeGb + 'G'], {timeout: MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS, cancelSignal: signal})
+			await execa(termuxBinary('qemu-img'), ['create', '-f', 'qcow2', destination, sizeGb + 'G'], {timeout: MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS, signal})
 			return
 		}
 		await sandboxed(
