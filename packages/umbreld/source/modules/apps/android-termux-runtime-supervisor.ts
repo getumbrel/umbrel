@@ -122,8 +122,11 @@ export default class AndroidTermuxRuntimeSupervisor {
 					disk.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`qemu-img exited with code ${code}`)))
 				})
 			}
-			command = 'qemu-system-aarch64'
-			args = ['-machine', vm.machine, '-cpu', 'max', '-smp', String(vm.cpus), '-m', String(vm.memoryMiB), '-drive', `file=${diskPath},if=virtio,format=qcow2`, '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0', '-nographic', '-monitor', 'none']
+			const isX64Guest = component.architecture === 'x64'
+			command = isX64Guest ? 'qemu-system-x86_64' : 'qemu-system-aarch64'
+			const machine = vm.machine ?? (isX64Guest ? 'q35' : 'virt')
+			const networkDevice = isX64Guest ? 'virtio-net-pci,netdev=net0' : 'virtio-net-device,netdev=net0'
+			args = ['-machine', machine, '-cpu', 'max', '-smp', String(vm.cpus), '-m', String(vm.memoryMiB), '-drive', `file=${diskPath},if=virtio,format=qcow2`, '-netdev', 'user,id=net0', '-device', networkDevice, '-nographic', '-monitor', 'none']
 			if (vm.firmware) {
 				const firmware = await realpath(nodePath.resolve(appRoot, vm.firmware))
 				if (firmware === appRoot || !firmware.startsWith(appRoot + nodePath.sep)) throw new Error('[runtime-qemu-firmware-invalid] Firmware escapes the app directory')
