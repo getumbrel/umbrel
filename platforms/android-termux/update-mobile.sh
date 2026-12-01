@@ -216,6 +216,8 @@ write_journal "prepared"
 tar -xzf "$SELECTED/umbrel-android-termux.tar.gz" -C "$STAGE_DIR" --no-same-owner --no-same-permissions
 [[ -f "$STAGE_DIR/umbrel/platforms/android-termux/console.mjs" ]] || fail "Código Umbrel do pacote incompleto."
 [[ -f "$STAGE_DIR/umbrel/platforms/android-termux/update-mobile.sh" ]] || fail "Atualizador ausente no pacote."
+[[ -s "$STAGE_DIR/umbrel/platforms/android-termux/update-signing-public.pem" ]] || fail "Chave pública ausente no pacote."
+cmp -s "$ROOT/platforms/android-termux/update-signing-public.pem" "$STAGE_DIR/umbrel/platforms/android-termux/update-signing-public.pem" || fail "Rotação da chave de assinatura não é suportada; atualização bloqueada."
 [[ -f "$STAGE_DIR/umbrel/packages/umbreld/package.json" && -f "$STAGE_DIR/umbrel/packages/ui/package.json" ]] || fail "Manifestos de dependências ausentes."
 
 OLD_ROOT="$ROOT.old.$(date -u +%Y%m%dT%H%M%SZ)"
