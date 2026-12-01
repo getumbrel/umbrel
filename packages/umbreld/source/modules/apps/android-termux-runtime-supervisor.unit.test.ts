@@ -46,6 +46,35 @@ describe('AndroidTermuxRuntimeSupervisor', () => {
 		expect(supervisor.list('test-app')).toHaveLength(0)
 	})
 
+	it('reports unavailable optional runtimes without disabling native components', async () => {
+		temporaryDirectory = await mkdtemp(nodePath.join(os.tmpdir(), 'umbrel-runtime-'))
+		supervisor = new AndroidTermuxRuntimeSupervisor()
+		const originalPath = process.env.PATH
+		process.env.PATH = temporaryDirectory
+		try {
+			const components = [
+				{id: 'native', runtime: 'native-termux', entrypoint: './native'},
+				{id: 'proot', runtime: 'linux-userspace', entrypoint: '/bin/sh', rootfs: './rootfs'},
+				{
+					id: 'vm',
+					runtime: 'qemu-vm',
+					architecture: 'x64',
+					entrypoint: 'qemu-system-x86_64',
+					qemu: {diskImage: 'vm.qcow2', kernel: 'vmlinuz'},
+				},
+			]
+			const plans = await supervisor.plan(AppRuntimeComponentsSchema.parse(components))
+			expect(plans).toMatchObject([
+				{componentId: 'native', status: 'ready'},
+				{componentId: 'proot', status: 'unsupported'},
+				{componentId: 'vm', status: 'unsupported'},
+			])
+		} finally {
+			if (originalPath === undefined) delete process.env.PATH
+			else process.env.PATH = originalPath
+		}
+	})
+
 	it('rejects a native entrypoint that escapes the app directory', async () => {
 		temporaryDirectory = await mkdtemp(nodePath.join(os.tmpdir(), 'umbrel-runtime-'))
 		const appDirectory = nodePath.join(temporaryDirectory, 'app')
