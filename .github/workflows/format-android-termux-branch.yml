@@ -33,5 +33,6 @@ jobs:
           git add packages/umbreld/source/modules/apps/app.ts packages/umbreld/source/modules/apps/routes.ts packages/ui/src/modules/app-store/app-page/app-settings-advanced.tsx packages/ui/src/modules/app-store/app-page/app-settings-dialog.tsx
           if ! git diff --cached --quiet; then
             git commit -m "Format Android Termux runtime changes"
+            git pull --rebase origin feature/android-termux-machines-safe-updater
             git push origin HEAD:feature/android-termux-machines-safe-updater
           fi
