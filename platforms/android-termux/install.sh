@@ -18,7 +18,7 @@ say "Atualizando os índices de pacotes..."
 pkg update -y
 
 say "Instalando ferramentas necessárias para iniciar a interface..."
-pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot
+pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot x11-repo
 
 # QEMU não é necessário para abrir o painel. Tente instalá-lo separadamente:
 # se algum pacote não estiver disponível no mirror atual, a instalação base
