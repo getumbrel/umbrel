@@ -41,6 +41,13 @@ describe('AppRuntimeComponentsSchema', () => {
 		expect(withKernel.success).toBe(true)
 	})
 
+	it('rejects an initrd without a kernel', () => {
+		const result = AppRuntimeComponentsSchema.safeParse([
+			{id: 'vm', runtime: 'qemu-vm', entrypoint: 'qemu-system-aarch64', qemu: {diskImage: 'vm.qcow2', firmware: 'firmware.fd', initrd: 'initrd.img'}},
+		])
+		expect(result.success).toBe(false)
+	})
+
 	it('allows QEMU to emulate an x86_64 guest on ARM64', () => {
 		const components = AppRuntimeComponentsSchema.parse([
 			{
