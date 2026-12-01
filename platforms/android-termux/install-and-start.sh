@@ -53,15 +53,19 @@ fi
 say "Instalando dependências completas da plataforma (PRoot, QEMU, OpenSSL e utilitários)..."
 bash "$ROOT/platforms/android-termux/install.sh"
 
-say "Compilando o serviço Termux Engine (opcional nesta etapa)..."
 mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
-if (
-  cd "$MOBY_ROOT/platforms/android-termux"
-  GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$MOBY_ROOT/dist/termux-engine" ./cmd/termux-engine
-); then
-  say "Termux Engine compilado."
+if [[ "${UMBREL_SKIP_ENGINE_BUILD:-0}" == "1" ]]; then
+  say "Compilação do Termux Engine ignorada para acelerar o primeiro teste da interface."
 else
-  say "AVISO: não foi possível compilar o motor agora. A interface Umbrel Mobile ainda pode ser iniciada; o motor experimental ficará indisponível."
+  say "Compilando o serviço Termux Engine (opcional nesta etapa)..."
+  if (
+    cd "$MOBY_ROOT/platforms/android-termux"
+    GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$MOBY_ROOT/dist/termux-engine" ./cmd/termux-engine
+  ); then
+    say "Termux Engine compilado."
+  else
+    say "AVISO: não foi possível compilar o motor agora. A interface Umbrel Mobile ainda pode ser iniciada; o motor experimental ficará indisponível."
+  fi
 fi
 
 if [[ -x "$MOBY_ROOT/dist/termux-engine" ]] && curl -fsS "http://$ENGINE_ADDR/_ping" >/dev/null 2>&1; then
