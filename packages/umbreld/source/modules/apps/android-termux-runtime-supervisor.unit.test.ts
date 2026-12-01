@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it} from 'vitest'
-import {chmod, mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises'
+import {chmod, mkdir, mkdtemp, rm, symlink, writeFile} from 'node:fs/promises'
 import os from 'node:os'
 import nodePath from 'node:path'
 
@@ -54,12 +54,13 @@ describe('AndroidTermuxRuntimeSupervisor', () => {
 		const outsideEntrypoint = nodePath.join(temporaryDirectory, 'outside.sh')
 		await writeFile(outsideEntrypoint, '#!/bin/sh\nexit 0\n')
 		await chmod(outsideEntrypoint, 0o755)
+		await symlink(outsideEntrypoint, nodePath.join(appDirectory, 'escape'))
 
 		supervisor = new AndroidTermuxRuntimeSupervisor()
 		const component = AppRuntimeComponentSchema.parse({
 			id: 'escape',
 			runtime: 'native-termux',
-			entrypoint: '../outside.sh',
+			entrypoint: './escape',
 		})
 		await expect(supervisor.start({appId: 'test-app', appDirectory, dataDirectory, component})).rejects.toThrow(
 			'Native entrypoint must be a relative path beginning with ./',
