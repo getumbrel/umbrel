@@ -63,7 +63,7 @@ describe('AndroidTermuxRuntimeSupervisor', () => {
 			entrypoint: './escape',
 		})
 		await expect(supervisor.start({appId: 'test-app', appDirectory, dataDirectory, component})).rejects.toThrow(
-			'Native entrypoint must be a relative path beginning with ./',
+			'Entrypoint escapes the app directory',
 		)
 	})
 })
