@@ -52,8 +52,10 @@ MCowBQYDK2VwAyEA2899b7n5ZbJfToYn6O5t34xSgXBveWNs9f6r5RjHiys=
 PUBLIC_KEY
 
 asset_url(){
-  local release_file="$1" asset_name="$2"
-  jq -r --arg name "$asset_name" '[.assets[] | select(.name == $name) | .browser_download_url][0] // empty' "$release_file"
+  local release_file="$1" asset_name="$2" url
+  url="$(jq -r --arg name "$asset_name" '[.assets[] | select(.name == $name) | .browser_download_url][0] // empty' "$release_file")"
+  [[ "$url" == "https://github.com/$OWNER/$REPO/releases/download/"* ]] || return 1
+  printf '%s' "$url"
 }
 download_asset(){
   local release_file="$1" asset_name="$2" output="$3" url
