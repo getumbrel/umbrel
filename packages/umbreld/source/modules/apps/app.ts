@@ -631,7 +631,7 @@ export default class App {
 		for (const component of ordered) {
 			if (component.dependsOn.some((dependency) => !started.has(dependency))) {
 				failed.add(component.id)
-				this.logger.warn(`Skipping runtime component ${component.id}: a dependency is not running`)
+				this.logger.log(`Skipping runtime component ${component.id}: a dependency is not running`)
 				continue
 			}
 			try {
