@@ -6,13 +6,14 @@ O Android não fornece o ambiente de host do umbrelOS: systemd, D-Bus de sistema
 
 ## Estado verificado
 
-- CI do branch: validação TypeScript do Umbreld, testes do planejador/supervisor híbrido, testes de backup/recuperação, sintaxe dos scripts e build de produção da UI original.
+- CI do branch: validação TypeScript do Umbreld, testes do planejador/supervisor híbrido, teste Ed25519 com rejeição de assinatura adulterada e commit Moby divergente, testes de backup/recuperação, sintaxe dos scripts e build de produção da UI original.
 - O instalador inicia o console; o console chama `ui-dev.sh` com o backend original habilitado.
 - O backend original roda em um perfil Android restrito. Módulos que exigem serviços do host, Docker ou hardware não suportado podem permanecer indisponíveis.
 - O Vite serve a UI sob demanda em `127.0.0.1:3000`; o tRPC do Umbreld usa `127.0.0.1:3001`. O build de produção da UI é validado no CI, mas o fluxo de instalação no telefone ainda usa Vite para reduzir o pico de memória.
 - O Termux Engine é experimental e opcional. Ele **não** é Docker Engine e não oferece, por si só, isolamento OCI/container.
-- A execução híbrida por componente (Termux nativo, PRoot ou QEMU) existe em caráter experimental. Não significa que os apps oficiais do catálogo estejam prontos para Android.
-- Ainda faltam testes de instalação limpa e ciclo de vida no aparelho Android real, provisionamento completo de guests QEMU e autenticação criptográfica obrigatória de atualizações protegidas.
+- A execução híbrida por componente (Termux nativo, PRoot ou QEMU) existe em caráter experimental. O painel mostra sondagem de executáveis disponíveis e controles por componente; isso não significa que os apps oficiais do catálogo estejam prontos para Android.
+- A verificação Ed25519 fail-closed e o workflow de certificação manual já estão no branch. Ainda falta configurar o segredo privado no ambiente GitHub Actions e emitir o primeiro manifesto assinado; sem isso, novas instalações e atualizações são bloqueadas.
+- Ainda faltam testes de instalação limpa e ciclo de vida no aparelho Android real, provisionamento completo de guests QEMU e validação da migração inicial de instalações antigas para o atualizador assinado.
 
 CI verde comprova apenas os testes executados no runner Linux; não comprova compatibilidade física com todos os dispositivos Android.
 
@@ -32,7 +33,7 @@ No Termux nativo:
 curl -fsSL https://raw.githubusercontent.com/brawlstarsarthurgg415-byte/umbrel-on-android/android-termux/platforms/android-termux/install-and-start.sh | bash
 ```
 
-O instalador instala ferramentas-base, clona os branches `android-termux` do Umbrel e do Moby/Termux se ainda não existirem, tenta compilar o Termux Engine e cria o comando `umbrel`. Dependências Node do backend e da UI são instaladas no primeiro arranque quando necessário.
+O instalador usa `UMBREL_BRANCH` (por padrão, `feature/android-termux-machines-safe-updater` neste branch) e `MOBY_BRANCH` (por padrão, `android-termux`), clona os repositórios se ainda não existirem, instala PRoot/QEMU/OpenSSL, verifica o manifesto assinado em instalações novas, tenta compilar o Termux Engine e cria o comando `umbrel`. Dependências Node do backend e da UI são instaladas no primeiro arranque quando necessário.
 
 ### Primeiro teste da versão em desenvolvimento (sem mexer na instalação anterior)
 
@@ -95,9 +96,12 @@ O projeto Moby/Termux fornece um serviço experimental local. Ele não substitui
 ## Atualizações e segurança
 
 - O atualizador Android é separado do atualizador de releases do umbrelOS; o fluxo upstream de instalação de imagens do umbrelOS não deve ser usado no Termux.
-- O atualizador atual valida os repositórios de origem, consistência Git, avanço fast-forward, checksums do backup e tenta rollback de código/dependências/motor.
-- **SHA-256 detecta corrupção, mas não autentica o autor da atualização.** A verificação Ed25519 de manifesto/release e a política de autorização específica para alterar instalador, atualizador e recuperação ainda precisam ser concluídas antes de considerar o mecanismo protegido contra atualização maliciosa.
-- Não coloque tokens, senhas ou chaves privadas no repositório nem nesta conversa. Segredos de assinatura, quando o fluxo estiver implementado, devem ficar somente em GitHub Actions Secrets.
+- O atualizador valida os repositórios de origem, consistência Git, avanço fast-forward, checksums do backup e tenta rollback de código/dependências/motor.
+- Antes de qualquer merge, `verify-update-manifest.sh` exige assinatura Ed25519 válida, commits Umbrel/Moby exatos, lista coerente de arquivos protegidos, justificativa e registro de todos os testes obrigatórios. Instalações novas também falham fechadas sem o manifesto.
+- O workflow manual `Sign Android Termux protected update` executa os testes, cria o pacote `platforms/android-termux/protected-updates/current/`, registra alterações protegidas/justificativa e assina o manifesto. O job usa o ambiente GitHub `android-termux-release-signing`.
+- **Ativação pendente:** criar esse ambiente, adicionar nele o segredo `UPDATE_SIGNING_PRIVATE_KEY_PEM` e configurar revisores/aprovação. Até o primeiro manifesto ser emitido, instalações novas e atualizações ficam bloqueadas.
+- SHA-256 protege a integridade dos backups; não substitui a assinatura que autentica atualizações. Instalações antigas que ainda não possuem o verificador precisam de uma migração inicial confiável, pois o atualizador antigo não consegue validar retroativamente o primeiro salto.
+- Nunca coloque tokens, senhas ou chaves privadas no repositório ou em mensagens. A chave privada deve existir somente no ambiente de assinatura do GitHub Actions e na cópia offline guardada pelo proprietário.
 
 ## Backups
 
@@ -127,7 +131,7 @@ Para o servidor original, use o comando `umbrel` do instalador. Não inicie duas
 2. Auditoria das dependências nativas Node/Bionic e testes de autenticação/rotas no perfil restrito.
 3. Sondagem de capacidades reais antes de oferecer runtimes a cada app.
 4. Ciclo de vida persistente e recuperação de QEMU, provisionamento de imagens e console.
-5. Manifesto assinado Ed25519 e bloqueio fail-closed de alterações aos arquivos protegidos.
+5. Configurar o segredo de assinatura, emitir o primeiro manifesto Ed25519 e validar a instalação/atualização fail-closed em um Android real.
 6. Testes de falha/rollback no próprio Termux, incluindo pouco espaço, processo morto e interrupção durante atualização.
 
 Veja [COMPATIBILITY.md](COMPATIBILITY.md) e [MOBY_INTEGRATION.md](MOBY_INTEGRATION.md) para os detalhes técnicos.
