@@ -1276,6 +1276,7 @@ export default class Libvirt {
 	async #termuxQmp(id: string, command: string, arguments_: Record<string, unknown> = {}) {
 		const socket = net.createConnection(nodePath.join(this.runtimeDirectory(id), 'qmp.sock'))
 		socket.setTimeout(10_000)
+		socket.on('timeout', () => socket.destroy(new Error('[termux-qmp-timeout]')))
 		await new Promise<void>((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
 		const lines = createInterface({input: socket})
 		const iterator = lines[Symbol.asyncIterator]()
@@ -1290,7 +1291,7 @@ export default class Libvirt {
 			let requestId = 0
 			const execute = async (name: string) => {
 				const id = ++requestId
-				socket.write(JSON.stringify({execute: name, id}) + '\n')
+				socket.write(JSON.stringify({execute: name, ...(name === command && Object.keys(arguments_).length ? {arguments: arguments_} : {}), id}) + '\n')
 				while (true) {
 					const message = JSON.parse(await readLine()) as {id?: number; error?: unknown}
 					// QMP can interleave asynchronous events with command replies.
