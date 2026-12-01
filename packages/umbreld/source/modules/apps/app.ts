@@ -53,7 +53,7 @@ import {readAppGatewayConfig} from '../app-gateway/app-gateway.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import AndroidTermuxRuntimeSupervisor from './android-termux-runtime-supervisor.ts'
-import type {AppRuntimeComponent} from './runtime-components.ts'
+import type {AppRuntimeComponent, AppRuntimePlan} from './runtime-components.ts'
 
 async function readYaml(path: string) {
 	return yaml.load(await fse.readFile(path, 'utf8'))
@@ -614,6 +614,12 @@ export default class App {
 
 	getRuntimeProcesses() {
 		return this.#androidRuntime.list(this.id)
+	}
+
+	async getRuntimePlan(): Promise<AppRuntimePlan[]> {
+		if (!isAndroidTermux) return []
+		const manifest = await this.readManifest()
+		return this.#androidRuntime.plan(manifest.runtimeComponents ?? [])
 	}
 
 	async startRuntimeComponent(componentId: string) {
