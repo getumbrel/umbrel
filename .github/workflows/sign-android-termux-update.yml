@@ -118,7 +118,7 @@ jobs:
             exit 1
           }
 
-          PROTECTED_PATTERN='^(platforms/android-termux/(install\.sh|install-and-start\.sh|update-mobile\.sh|backup-mobile\.sh|rollback-mobile-backup\.sh|recover-mobile-update\.sh|restore-mobile-backup\.sh|reset-mobile\.sh|console\.mjs|verify-update-manifest\.sh|update-signing-public\.pem)|\.github/workflows/(sign-android-termux-update|publish-android-termux-packages)\.yml)$'
+          PROTECTED_PATTERN='^(platforms/android-termux/(install\.sh|install-and-start\.sh|install-engine-release\.sh|update-mobile\.sh|backup-mobile\.sh|rollback-mobile-backup\.sh|recover-mobile-update\.sh|restore-mobile-backup\.sh|reset-mobile\.sh|console\.mjs|verify-update-manifest\.sh|update-signing-public\.pem)|\.github/workflows/(sign-android-termux-update|publish-android-termux-packages)\.yml)$'
           mapfile -t PROTECTED_PATHS < <(git diff --name-only "$PREVIOUS_CODE_SHA" "$UMBREL_CODE_SHA" | grep -E "$PROTECTED_PATTERN" | sort || true)
           PROTECTED_JSON="$(printf '%s\n' "${PROTECTED_PATHS[@]}" | jq -R -s 'split("\n") | map(select(length > 0))')"
 
