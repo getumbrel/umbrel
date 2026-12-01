@@ -103,6 +103,16 @@ O projeto Moby/Termux fornece um serviço experimental local. Ele não substitui
 - SHA-256 protege a integridade dos backups; não substitui a assinatura que autentica atualizações. Instalações antigas que ainda não possuem o verificador precisam de uma migração inicial confiável, pois o atualizador antigo não consegue validar retroativamente o primeiro salto.
 - Nunca coloque tokens, senhas ou chaves privadas no repositório ou em mensagens. A chave privada deve existir somente no ambiente de assinatura do GitHub Actions e na cópia offline guardada pelo proprietário.
 
+### Ativação da assinatura (uma única vez)
+
+1. Em **Settings → Environments**, crie o ambiente `android-termux-release-signing`.
+2. Adicione nesse ambiente o secret `UPDATE_SIGNING_PRIVATE_KEY_PEM` com o conteúdo do arquivo PEM privado entregue separadamente. Não crie esse valor como arquivo do repositório nem o envie em mensagens.
+3. Configure revisores obrigatórios no ambiente. O workflow de assinatura deve exigir aprovação antes de acessar a chave.
+4. Em **Actions → Sign Android Termux protected update → Run workflow**, escolha o branch que está usando (`feature/android-termux-machines-safe-updater` para este PR ou `android-termux` após o merge) e informe uma justificativa real com pelo menos 20 caracteres.
+5. O workflow executa os testes e abre um PR separado contendo somente o manifesto e a assinatura. Revise o workflow e o PR de certificação antes de mesclá-lo.
+
+Até o PR de certificação ser mesclado, o verificador bloqueia novas instalações e atualizações. Instalações antigas, cujo atualizador não contém o verificador, precisam de uma migração inicial confiável antes de usar atualizações assinadas.
+
 ## Backups
 
 Snapshots locais ficam em `~/.local/share/umbrel-termux/backups`; `LATEST` aponta para o mais recente. O fluxo inclui os repositórios, histórico Git, dados Umbrel, configurações Termux, dependências e dados persistentes do motor quando presentes. Os arquivos são verificados por SHA-256 antes da restauração.
