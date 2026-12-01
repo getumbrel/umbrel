@@ -12,10 +12,14 @@ export const AppRuntimeComponentSchema = z.object({
 	runtime: z.enum(['native-termux', 'linux-userspace', 'qemu-vm']),
 	architecture: z.enum(['arm64', 'x64', 'any']).default('any'),
 	entrypoint: z.string().min(1),
+	rootfs: z.string().min(1).optional(),
 	args: z.array(z.string()).default([]),
 	dependsOn: z.array(z.string()).default([]),
 	ports: z.array(z.number().int().min(1).max(65535)).default([]),
 }).strict().superRefine((component, context) => {
+	if (component.runtime === 'linux-userspace' && !component.rootfs) {
+		context.addIssue({code: z.ZodIssueCode.custom, message: 'Linux userspace components require a rootfs path', path: ['rootfs']})
+	}
 	if (component.dependsOn.includes(component.id)) {
 		context.addIssue({code: z.ZodIssueCode.custom, message: 'A component cannot depend on itself', path: ['dependsOn']})
 	}
