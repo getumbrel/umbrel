@@ -51,16 +51,13 @@ export default class AndroidTermuxRuntimeSupervisor {
 			return existing.status
 		}
 
-		if (component.runtime === 'linux-userspace') {
-			throw new Error(`[runtime-backend-unavailable] Linux userspace backend is not installed for ${component.id}`)
-		}
-
 		// The app data directory is created on first install. Create it before
 		// resolving its canonical path; realpath() on a missing directory fails.
 		await mkdir(dataDirectory, {recursive: true})
 		const appRoot = await realpath(appDirectory)
 		const dataRoot = await realpath(dataDirectory)
 		let command = component.entrypoint
+		let args = component.args
 		if (component.runtime === 'native-termux') {
 			if (!command.startsWith('./') && !nodePath.isAbsolute(command)) {
 				throw new Error(`[runtime-entrypoint-invalid] Native entrypoint must be a relative path beginning with ./: ${command}`)
@@ -70,6 +67,17 @@ export default class AndroidTermuxRuntimeSupervisor {
 				throw new Error('[runtime-entrypoint-invalid] Entrypoint escapes the app directory')
 			}
 			command = resolved
+		} else if (component.runtime === 'linux-userspace') {
+			if (!component.rootfs) throw new Error('[runtime-rootfs-missing] Linux userspace component has no rootfs')
+			const rootfs = await realpath(nodePath.resolve(appRoot, component.rootfs))
+			if (rootfs !== appRoot && !rootfs.startsWith(appRoot + nodePath.sep)) {
+				throw new Error('[runtime-rootfs-invalid] Root filesystem escapes the app directory')
+			}
+			if (!nodePath.posix.isAbsolute(component.entrypoint)) {
+				throw new Error('[runtime-entrypoint-invalid] Linux userspace entrypoint must be an absolute guest path')
+			}
+			command = 'proot'
+			args = ['-0', '-r', rootfs, '-w', '/', '-b', `${appRoot}:/app`, '-b', `${dataRoot}:/app-data`, '--', component.entrypoint, ...component.args]
 		} else if (!nodePath.isAbsolute(command) && command.includes('/')) {
 			throw new Error('[runtime-qemu-invalid] QEMU binary must be an absolute path or a command on PATH')
 		}
@@ -78,7 +86,7 @@ export default class AndroidTermuxRuntimeSupervisor {
 		await mkdir(logDirectory, {recursive: true})
 		const logPath = nodePath.join(logDirectory, `${component.id}.log`)
 		const log = await open(logPath, 'a')
-		const child = spawn(command, component.args, {
+		const child = spawn(command, args, {
 			cwd: appRoot,
 			env: {...process.env, ...environment, UMBREL_APP_ID: appId, UMBREL_APP_DATA_DIR: dataRoot},
 			stdio: ['ignore', log.fd, log.fd],
