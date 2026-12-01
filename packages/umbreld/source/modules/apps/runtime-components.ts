@@ -1,7 +1,7 @@
 import {z} from 'zod'
 
 const QemuVmSchema = z.object({
-	machine: z.string().min(1).default('virt'),
+	machine: z.string().min(1).optional(),
 	memoryMiB: z.number().int().min(128).max(65536).default(1024),
 	cpus: z.number().int().min(1).max(32).default(2),
 	diskImage: z.string().min(1),
