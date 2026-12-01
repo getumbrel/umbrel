@@ -616,6 +616,57 @@ export default class App {
 		return this.#androidRuntime.list(this.id)
 	}
 
+	async startRuntimeComponent(componentId: string) {
+		if (!isAndroidTermux) throw new Error('Per-component runtime controls are only available on Android Termux')
+		const manifest = await this.readManifest()
+		const components = manifest.runtimeComponents ?? []
+		const byId = new Map(components.map((component) => [component.id, component]))
+		const target = byId.get(componentId)
+		if (!target) throw new Error(`Runtime component not found: ${componentId}`)
+		const required = new Set<string>()
+		const includeDependencies = (component: AppRuntimeComponent) => {
+			if (required.has(component.id)) return
+			required.add(component.id)
+			for (const dependencyId of component.dependsOn) {
+				const dependency = byId.get(dependencyId)
+				if (!dependency) throw new Error(`Runtime dependency not found: ${dependencyId}`)
+				includeDependencies(dependency)
+			}
+		}
+		includeDependencies(target)
+		await this.#startAndroidRuntimeComponents(components.filter((component) => required.has(component.id)))
+		return this.getRuntimeProcesses()
+	}
+
+	async stopRuntimeComponent(componentId: string) {
+		if (!isAndroidTermux) throw new Error('Per-component runtime controls are only available on Android Termux')
+		const manifest = await this.readManifest()
+		const components = manifest.runtimeComponents ?? []
+		const byId = new Map(components.map((component) => [component.id, component]))
+		if (!byId.has(componentId)) throw new Error(`Runtime component not found: ${componentId}`)
+		const running = new Set(
+			this.getRuntimeProcesses()
+				.filter((process) => process.state === 'running' || process.state === 'starting')
+				.map((process) => process.componentId),
+		)
+		const dependsTransitivelyOn = (component: AppRuntimeComponent, target: string, visited = new Set<string>()): boolean => {
+			if (visited.has(component.id)) return false
+			visited.add(component.id)
+			return component.dependsOn.some((dependencyId) => {
+				if (dependencyId === target) return true
+				const dependency = byId.get(dependencyId)
+				return dependency ? dependsTransitivelyOn(dependency, target, visited) : false
+			})
+		}
+		const activeDependents = components
+			.filter((component) => component.id !== componentId && running.has(component.id) && dependsTransitivelyOn(component, componentId))
+			.map((component) => component.id)
+		if (activeDependents.length) {
+			throw new Error(`Cannot stop runtime component ${componentId}; active dependents: ${activeDependents.join(', ')}`)
+		}
+		return this.#androidRuntime.stop(this.id, componentId)
+	}
+
 	async #startAndroidRuntimeComponents(components: AppRuntimeComponent[]) {
 		const started = new Set<string>()
 		const failed = new Set<string>()
