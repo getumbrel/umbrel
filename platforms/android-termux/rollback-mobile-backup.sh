@@ -50,8 +50,8 @@ tar -xpf "$TARGET/umbrel-repository.tar" -C "$TMP_ROOT"
 tar -xpf "$TARGET/moby-repository.tar" -C "$TMP_MOBY"
 tar -xpf "$TARGET/umbrel-data.tar" -C "$TMP_DATA"
 if [[ "$ENGINE_DATA_PRESENT" == "true" ]]; then tar -xpf "$TARGET/termux-engine-data.tar" -C "$TMP_ENGINE"; fi
-[[ -d "$TMP_ROOT/$(basename "$ROOT")/.git" ]] || die "Repositório Umbrel no backup inválido."
-[[ -d "$TMP_MOBY/$(basename "$MOBY_ROOT")/.git" ]] || die "Repositório Moby no backup inválido."
+[[ -f "$TMP_ROOT/$(basename "$ROOT")/platforms/android-termux/console.mjs" ]] || die "Pacote Umbrel no backup inválido."
+[[ -d "$TMP_MOBY/$(basename "$MOBY_ROOT")" ]] || die "Diretório do motor no backup inválido."
 [[ -d "$TMP_DATA/$(basename "$DATA_DIR")" ]] || die "Dados do Umbrel no backup inválidos."
 [[ ! -e "${ROOT}.before-rollback-$STAMP" && ! -e "${MOBY_ROOT}.before-rollback-$STAMP" && ! -e "${DATA_DIR}.before-rollback-$STAMP" && ! -e "${ENGINE_DATA_DIR}.before-rollback-$STAMP" ]] || die "Colisão no nome do arquivo de segurança."
 if [[ -e "$ROOT" ]]; then mv "$ROOT" "${ROOT}.before-rollback-$STAMP"; fi
