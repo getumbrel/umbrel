@@ -612,6 +612,10 @@ export default class App {
 		return readManifestInDirectory(this.dataDirectory)
 	}
 
+	getRuntimeProcesses() {
+		return this.#androidRuntime.list(this.id)
+	}
+
 	async #startAndroidRuntimeComponents(components: AppRuntimeComponent[]) {
 		const started = new Set<string>()
 		const failed = new Set<string>()
