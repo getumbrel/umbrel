@@ -5,6 +5,7 @@ on:
     paths:
       - "platforms/android-termux/**"
       - "packages/ui/**"
+      - "packages/umbreld/**"
       - ".github/workflows/android-termux.yml"
   pull_request:
     paths:
@@ -28,6 +29,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Install Umbreld dependencies
+        run: npm ci --prefix packages/umbreld
+
+      - name: Typecheck Umbreld
+        run: npm run typecheck --prefix packages/umbreld
 
       - name: Check shell syntax
         run: |
