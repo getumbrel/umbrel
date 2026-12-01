@@ -4,7 +4,7 @@ import os from 'node:os'
 import nodePath from 'node:path'
 
 import AndroidTermuxRuntimeSupervisor from './android-termux-runtime-supervisor.ts'
-import {AppRuntimeComponentSchema} from './runtime-components.ts'
+import {AppRuntimeComponentSchema, AppRuntimeComponentsSchema} from './runtime-components.ts'
 
 describe('AndroidTermuxRuntimeSupervisor', () => {
 	let temporaryDirectory: string | undefined
