@@ -32,7 +32,7 @@ jobs:
           node-version: 22
 
       - name: Install Umbreld dependencies
-        run: npm ci --prefix packages/umbreld
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix packages/umbreld
 
       - name: Typecheck Umbreld
         run: npm run typecheck --prefix packages/umbreld
