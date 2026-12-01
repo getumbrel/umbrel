@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process'
+import {createInterface} from 'node:readline'
 import fsp from 'node:fs/promises'
 import net from 'node:net'
 import nodePath from 'node:path'
@@ -259,11 +260,16 @@ export default class Libvirt {
 
 	async probe() {
 		if (TERMUX_QEMU) {
+			// Android/Termux does not run libvirtd. Probe the actual ARM64 QEMU
+			// emulator and image tool; this is the runtime that start() will spawn.
 			this.kvmAvailable = false
 			try {
-				await execa(termuxBinary('qemu-system-aarch64'), ['--version'], {timeout: 10_000})
+				const qemu = termuxBinary('qemu-system-aarch64')
+				await execa(qemu, ['--version'], {timeout: 10_000})
+				await execa(qemu, ['-machine', 'help'], {timeout: 10_000})
 				await execa(termuxBinary('qemu-img'), ['--version'], {timeout: 10_000})
 				this.available = true
+				this.logger.log('Termux machine runtime ready: QEMU ARM64 with TCG acceleration')
 			} catch (error) {
 				this.available = false
 				this.logger.log('Termux QEMU unavailable: ' + (error instanceof Error ? error.message : error))
@@ -1263,22 +1269,39 @@ export default class Libvirt {
 		})
 	}
 
-	async #termuxQmp(id: string, command: string, arguments_: Record<string, unknown> = {}) {
+	async #termuxQmp(id: string, command: string) {
 		const socket = net.createConnection(nodePath.join(this.runtimeDirectory(id), 'qmp.sock'))
+		socket.setTimeout(10_000)
 		await new Promise<void>((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
+		const lines = createInterface({input: socket})
+		const iterator = lines[Symbol.asyncIterator]()
 		try {
-			const readLine = () => new Promise<string>((resolve, reject) => {
-				let data = ''
-				const onData = (chunk: Buffer) => { data += chunk.toString(); const n = data.indexOf('\n'); if (n >= 0) { socket.off('data', onData); resolve(data.slice(0, n)) } }
-				socket.on('data', onData); socket.once('error', reject)
-			})
-			await readLine() // QMP greeting
-			socket.write(JSON.stringify({execute:'qmp_capabilities'}) + '\n')
-			await readLine()
-			socket.write(JSON.stringify({execute:command, ...(Object.keys(arguments_).length ? {arguments:arguments_} : {})}) + '\n')
-			const response = JSON.parse(await readLine()) as {error?: unknown}
-			if (response.error) throw new Error(JSON.stringify(response.error))
-		} finally { socket.destroy() }
+			const readLine = async () => {
+				const next = await iterator.next()
+				if (next.done) throw new Error('[termux-qmp-disconnected]')
+				return next.value
+			}
+			const greeting = JSON.parse(await readLine()) as {QMP?: unknown}
+			if (!greeting.QMP) throw new Error('[termux-qmp-invalid-greeting]')
+			let requestId = 0
+			const execute = async (name: string) => {
+				const id = ++requestId
+				socket.write(JSON.stringify({execute: name, id}) + '\n')
+				while (true) {
+					const message = JSON.parse(await readLine()) as {id?: number; error?: unknown}
+					// QMP can interleave asynchronous events with command replies.
+					// Ignore events and wait for the response belonging to this request.
+					if (message.id !== id) continue
+					if (message.error) throw new Error(JSON.stringify(message.error))
+					return
+				}
+			}
+			await execute('qmp_capabilities')
+			await execute(command)
+		} finally {
+			lines.close()
+			socket.destroy()
+		}
 	}
 	async #startTermuxQemu(definition: MachineDefinition, machineDirectory: string, diskPath: string) {
 		if (definition.arch !== 'arm64' || definition.platformProfile !== 'modern-arm64') throw new Error('[termux-vm-arm64-only]')
