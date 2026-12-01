@@ -34,6 +34,23 @@ curl -fsSL https://raw.githubusercontent.com/brawlstarsarthurgg415-byte/umbrel-o
 
 O instalador instala ferramentas-base, clona os branches `android-termux` do Umbrel e do Moby/Termux se ainda não existirem, tenta compilar o Termux Engine e cria o comando `umbrel`. Dependências Node do backend e da UI são instaladas no primeiro arranque quando necessário.
 
+### Primeiro teste da versão em desenvolvimento (sem mexer na instalação anterior)
+
+Para testar o branch de desenvolvimento em pastas separadas, sem sobrescrever uma instalação anterior, cole no Termux nativo:
+
+```sh
+export UMBREL_ROOT="$HOME/umbrel-on-android-test"
+export MOBY_ROOT="$HOME/moby-for-umbrel-on-android-test"
+export UMBREL_ENGINE_DATA_DIR="$HOME/.local/share/termux-engine-test"
+export UMBREL_BRANCH="feature/android-termux-machines-safe-updater"
+export MOBY_BRANCH="android-termux"
+export UMBREL_SKIP_QEMU_INSTALL=1
+export UMBREL_SKIP_ENGINE_BUILD=1
+curl -fsSL "https://raw.githubusercontent.com/brawlstarsarthurgg415-byte/umbrel-on-android/feature/android-termux-machines-safe-updater/platforms/android-termux/install-and-start.sh" | bash
+```
+
+Esse primeiro teste instala a interface e tenta iniciar o backend original, sem gastar tempo instalando QEMU ou compilando o motor experimental. Isso não apaga a instalação anterior. Depois de validar o painel, o suporte QEMU e o motor podem ser instalados/testados separadamente.
+
 Comandos do console:
 
 | Comando | Ação |
