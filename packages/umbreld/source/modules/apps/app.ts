@@ -51,6 +51,8 @@ import {
 import appScript from './legacy-compat/app-script.ts'
 import {readAppGatewayConfig} from '../app-gateway/app-gateway.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
+import AndroidTermuxRuntimeSupervisor from './android-termux-runtime-supervisor.ts'
+import type {AppRuntimeComponent} from './runtime-components.ts'
 
 async function readYaml(path: string) {
 	return yaml.load(await fse.readFile(path, 'utf8'))
@@ -558,6 +560,7 @@ export default class App {
 	// Set while setSettings() validates, persists, and applies a settings change
 	// so lifecycle operations cannot race compose regeneration or a restart.
 	#settingsInProgress = false
+	#androidRuntime = new AndroidTermuxRuntimeSupervisor()
 
 	constructor(umbreld: Umbreld, appId: string) {
 		// Throw on invalid appId
@@ -606,6 +609,33 @@ export default class App {
 
 	readManifest() {
 		return readManifestInDirectory(this.dataDirectory)
+	}
+
+	async #startAndroidRuntimeComponents(components: AppRuntimeComponent[]) {
+		const started = new Set<string>()
+		const failed = new Set<string>()
+		for (const component of components) {
+			if (component.dependsOn.some((dependency) => !started.has(dependency))) {
+				failed.add(component.id)
+				this.logger.warn(`Skipping runtime component ${component.id}: a dependency is not running`)
+				continue
+			}
+			try {
+				const status = await this.#androidRuntime.start({appId: this.id, appDirectory: this.dataDirectory, dataDirectory: nodePath.join(this.dataDirectory, 'data'), component})
+				if (status.state === 'running' || status.state === 'starting') started.add(component.id)
+				else failed.add(component.id)
+			} catch (error) {
+				failed.add(component.id)
+				this.logger.error(`Runtime component ${component.id} could not start (${component.runtime})`, error)
+			}
+		}
+		if (started.size === 0 && failed.size > 0) throw new Error(`No runtime component could start for app ${this.id}; inspect the app runtime logs`)
+		return {started: [...started], failed: [...failed]}
+	}
+
+	async #hasAndroidRuntimeComponents() {
+		const manifest = await this.readManifest()
+		return Array.isArray(manifest.runtimeComponents) && manifest.runtimeComponents.length > 0
 	}
 
 	readCompose() {
@@ -2388,7 +2418,17 @@ export default class App {
 		// Install choices must be in place before Compose is generated or any app
 		// lifecycle script runs. Resolve them against the copied template so the
 		// backend, not the UI, remains the authority on valid folder access.
-		const [compose, manifest] = await Promise.all([this.readCompose(), this.readManifest()])
+		const manifest = await this.readManifest()
+		if (manifest.runtimeComponents?.length) {
+			const saved = await this.store.update((settings) => { settings.dependencies = dependencies })
+			if (!saved) throw new Error(`Failed to save install settings for app '${this.id}'`)
+			this.state = 'starting'
+			await this.#startAndroidRuntimeComponents(manifest.runtimeComponents)
+			this.state = 'ready'
+			this.stateProgress = 0
+			return true
+		}
+		const compose = await this.readCompose()
 		const dependencyDataRootPaths = await this.#umbreld.apps.getDataRootPathsForApps(Object.values(dependencies))
 		const releaseStorageOperation = this.#umbreld.apps.beginStorageOperation(
 			this.id,
@@ -2510,6 +2550,8 @@ export default class App {
 		this.logger.log(`Starting app ${this.id}`)
 		try {
 			await this.#runStateTransition('starting', async () => {
+				const manifest = await this.readManifest()
+				if (manifest.runtimeComponents?.length) { await this.#startAndroidRuntimeComponents(manifest.runtimeComponents); return }
 				await this.#recoverDataRootMove()
 				// We re-run the patch here to fix an edge case where 0.5.x imported apps
 				// wont run because they haven't been patched.
@@ -2540,6 +2582,7 @@ export default class App {
 	async #stop({persistState = false}: {persistState?: boolean} = {}) {
 		try {
 			await this.#runStateTransition('stopping', async () => {
+				if (await this.#hasAndroidRuntimeComponents()) { await this.#androidRuntime.stopApp(this.id); return }
 				await pRetry(
 					async () => {
 						try {
@@ -2589,6 +2632,8 @@ export default class App {
 		this.#assertNoSettingsInProgress()
 		try {
 			await this.#runStateTransition('restarting', async () => {
+				const manifest = await this.readManifest()
+				if (manifest.runtimeComponents?.length) { await this.#androidRuntime.stopApp(this.id); await this.#startAndroidRuntimeComponents(manifest.runtimeComponents); return }
 				await this.#recoverDataRootMove()
 				const resetPending = (await this.store.get('dataRootResetPending')) === true
 				await this.#runAppScript(resetPending ? 'force-stop' : 'stop', true, {
@@ -2626,6 +2671,7 @@ export default class App {
 			await this.#recoverDataRootMove({cleanCommitted: true}).catch((error) =>
 				this.logger.error(`Could not recover app storage before uninstalling ${this.id}; leaving it behind`, error),
 			)
+			if (await this.#hasAndroidRuntimeComponents()) { await this.#androidRuntime.stopApp(this.id) } else {
 			await pRetry(() => this.#runAppScript('stop'), {
 				onFailedAttempt: (error) => {
 					this.logger.error(
@@ -2640,6 +2686,7 @@ export default class App {
 				this.logger.error(`Could not run stop hooks while uninstalling ${this.id}; forcing container teardown`, error)
 			})
 			await this.#runAppScript('force-stop', true, {fallbackToInternal: true})
+			}
 			// Revoke references before deleting app data so a later reinstall cannot
 			// inherit favorites or access granted to the previous installation.
 			await this.#umbreld.files.removeReferencesWithin(`/Apps/${this.id}`)
