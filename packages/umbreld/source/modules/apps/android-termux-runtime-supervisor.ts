@@ -104,17 +104,22 @@ export default class AndroidTermuxRuntimeSupervisor {
 		}
 		this.#processes.set(key, {child, status, logPath})
 
-		child.once('spawn', () => {
-			status.state = 'running'
-		})
-		child.once('error', (error) => {
-			status.state = 'error'
-			status.error = error.message
-		})
 		child.once('exit', (code, signal) => {
 			status.state = code === 0 || signal ? 'stopped' : 'error'
 			status.exitCode = code
 			if (signal) status.error = `Process exited from signal ${signal}`
+		})
+		await new Promise<void>((resolve, reject) => {
+			child.once('spawn', () => {
+				status.state = 'running'
+				resolve()
+			})
+			child.once('error', (error) => {
+				status.state = 'error'
+				status.error = error.message
+				this.#processes.delete(key)
+				reject(error)
+			})
 		})
 		return status
 	}
