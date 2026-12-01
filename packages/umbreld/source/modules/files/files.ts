@@ -199,7 +199,8 @@ export default class Files {
 			hiddenFiles: this.hiddenFiles,
 			hiddenExtensions: this.hiddenExtensions,
 			release: umbreld.version,
-			onPhotosChange: (accountIds) => this.#umbreld.eventBus.emit('photos:change', {accountIds}),
+			onPhotosChange: (accountIds, only) =>
+				this.#umbreld.eventBus.emit('photos:change', {accountIds, ...(only ? {only} : {})}),
 			onPhotosIndexingProgress: (progress) => {
 				for (const update of progress) this.#umbreld.eventBus.emit('photos:indexing-progress', update)
 			},

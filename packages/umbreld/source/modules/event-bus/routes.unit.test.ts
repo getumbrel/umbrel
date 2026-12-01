@@ -60,6 +60,7 @@ test('Photos subscriptions expose only the requesting account activity to member
 		(async function* () {
 			yield {accountIds: ['0']}
 			yield {accountIds: ['0', 'Bob', 'Alice']}
+			yield {accountIds: ['0', 'Alice'], only: 'people'}
 		})(),
 	)
 	const umbreld = {
@@ -77,6 +78,8 @@ test('Photos subscriptions expose only the requesting account activity to member
 	const subscription = await routes.createCaller(context).listen({event: 'photos:change'})
 	const iterator = subscription[Symbol.asyncIterator]()
 	await expect(iterator.next()).resolves.toEqual({done: false, value: {accountIds: ['Alice']}})
+	// What changed is still said, and whose else it was is still not
+	await expect(iterator.next()).resolves.toEqual({done: false, value: {accountIds: ['Alice'], only: 'people'}})
 	await iterator.return?.()
 })
 

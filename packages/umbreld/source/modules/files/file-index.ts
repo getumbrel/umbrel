@@ -61,7 +61,7 @@ export type FileIndexOptions = {
 	batchSize?: number
 	// The running umbreld version. Enrichment that gave up is retried once per release.
 	release?: string
-	onPhotosChange?: (accountIds: string[]) => void
+	onPhotosChange?: (accountIds: string[], only?: 'people') => void
 	onPhotosIndexingProgress?: (progress: PhotoIndexingProgress[]) => void
 }
 
@@ -112,7 +112,7 @@ export default class FileIndex {
 	#stopping = false
 	#backgroundReconciliationStarted = false
 	#enabledThumbnailVariants = new Set<ThumbnailVariant>()
-	#onPhotosChange?: (accountIds: string[]) => void
+	#onPhotosChange?: (accountIds: string[], only?: 'people') => void
 	#onPhotosIndexingProgress?: (progress: PhotoIndexingProgress[]) => void
 	#rebuild?: Promise<void>
 
@@ -263,7 +263,8 @@ export default class FileIndex {
 				this.#available = message.available
 				return
 			case 'photos-change':
-				this.#onPhotosChange?.(message.accountIds)
+				if (message.only) this.#onPhotosChange?.(message.accountIds, message.only)
+				else this.#onPhotosChange?.(message.accountIds)
 				return
 			case 'photos-indexing-progress':
 				this.#onPhotosIndexingProgress?.(message.progress)

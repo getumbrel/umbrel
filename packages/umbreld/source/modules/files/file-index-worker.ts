@@ -35,7 +35,7 @@ const index = new FileIndexEngine({
 	logger,
 	isHidden,
 	onAvailabilityChange: (available) => post({type: 'availability', available}),
-	onPhotosChange: (accountIds) => post({type: 'photos-change', accountIds}),
+	onPhotosChange: (accountIds, only) => post({type: 'photos-change', accountIds, ...(only ? {only} : {})}),
 	onPhotosIndexingProgress: (progress) => post({type: 'photos-indexing-progress', progress}),
 	reconciliationIntervalMs: options.reconciliationIntervalMs,
 	recoveryRetryMs: options.recoveryRetryMs,

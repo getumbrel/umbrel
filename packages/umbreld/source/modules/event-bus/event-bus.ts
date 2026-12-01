@@ -176,8 +176,10 @@ export type EventTypes = {
 	// e.g. connect/disconnect or an authorization/trust change
 	'hardware:thunderbolt:devices-change': undefined
 	// Fires when Photos data changes. Account ids let subscriptions discard
-	// unrelated activity before clients learn that it happened.
-	'photos:change': {accountIds: string[]}
+	// unrelated activity before clients learn that it happened. `only` is set
+	// when nothing but who is in the pictures changed (faces the models found
+	// were given to people), so clients read people again and not the library.
+	'photos:change': {accountIds: string[]; only?: 'people'}
 	// Fires with the latest indexing job snapshot for one Photos account.
 	'photos:indexing-progress': PhotoIndexingProgress
 	// Fires with how far the models have got through what there is to read,

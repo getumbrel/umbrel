@@ -655,6 +655,9 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		// The same portrait three times over: as it is, brighter and smaller,
 		// and mirrored. (Eileen Collins, a NASA photograph in the public domain.)
 		const portrait = await fse.readFile(nodePath.resolve(__dirname, 'fixtures/portrait.jpg'))
+		// What whoever has Photos open is told of while the portraits are read
+		const changes = umbreld.subscribeToEvents<{accountIds: string[]; only?: 'people'}>('photos:change')
+		await changes.started
 		await umbreld.vm.sshAsRoot(`
 			cd '${directory()}'
 			echo '${portrait.toString('base64')}' | base64 -d > portrait-one.jpg
@@ -675,6 +678,17 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 			return everyone[0]!
 		}, whenRead)
 		personId = person.id
+		// The portraits arriving changed the library. Their faces being given to
+		// someone changed only who is in the pictures, and that is what was said:
+		// nobody with Photos open reads the whole library again for it.
+		// (said within moments of the faces being placed, which they now are)
+		await pRetry(() => expect(changes.collected).toContainEqual({accountIds: ['0'], only: 'people'}), {
+			retries: 10,
+			factor: 1,
+			minTimeout: 500,
+		})
+		expect(changes.collected).toContainEqual({accountIds: ['0']})
+		changes.unsubscribe()
 		const theirs = await umbreld.client.photos.items.list.query({filter: {personIds: [person.id]}})
 		expect(await namesOf(theirs.items)).toEqual(['portrait-one.jpg', 'portrait-three.jpg', 'portrait-two.jpg'])
 

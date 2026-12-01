@@ -104,7 +104,7 @@ export type SerializedError = {
 export type FileIndexWorkerOutboundMessage =
 	| {type: 'ready'; threadId: number}
 	| {type: 'availability'; available: boolean}
-	| {type: 'photos-change'; accountIds: string[]}
+	| {type: 'photos-change'; accountIds: string[]; only?: 'people'}
 	| {type: 'photos-indexing-progress'; progress: PhotoIndexingProgress[]}
 	| {type: 'response'; id: number; result: unknown}
 	| {type: 'response'; id: number; error: SerializedError}

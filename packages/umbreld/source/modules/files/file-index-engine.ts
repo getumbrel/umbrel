@@ -199,7 +199,8 @@ export type FileIndexEngineOptions = {
 	logger: FileIndexLogger
 	isHidden: (name: string) => boolean
 	onAvailabilityChange?: (available: boolean) => void
-	onPhotosChange?: (accountIds: string[]) => void
+	// `only` says when nothing but who is in the pictures changed
+	onPhotosChange?: (accountIds: string[], only?: 'people') => void
 	onPhotosIndexingProgress?: (progress: PhotoIndexingProgress[]) => void
 	reconciliationIntervalMs?: number
 	recoveryRetryMs?: number
@@ -394,10 +395,11 @@ export default class FileIndexEngine {
 
 	#isHidden: (name: string) => boolean
 	#onAvailabilityChange?: (available: boolean) => void
-	#onPhotosChange?: (accountIds: string[]) => void
+	#onPhotosChange?: (accountIds: string[], only?: 'people') => void
 	#onPhotosIndexingProgress?: (progress: PhotoIndexingProgress[]) => void
 	#photosChangeTimer?: ReturnType<typeof setTimeout>
-	#photosChangedAccountIds = new Set<string>()
+	// The accounts with a change to announce, and whether it is only to their people
+	#photosChangedAccountIds = new Map<string, boolean>()
 	#photosIndexingProgressTimer?: ReturnType<typeof setTimeout>
 	#photosIndexingProgressAccountIds = new Set<string>()
 	#reconciliationIntervalMs: number
@@ -2774,12 +2776,20 @@ export default class FileIndexEngine {
 		}
 
 		if (this.#onPhotosChange) {
-			for (const accountId of changedAccountIds) this.#photosChangedAccountIds.add(accountId)
+			for (const accountId of changedAccountIds) {
+				this.#photosChangedAccountIds.set(accountId, byFaces && (this.#photosChangedAccountIds.get(accountId) ?? true))
+			}
 			this.#photosChangeTimer ??= setTimeout(() => {
 				this.#photosChangeTimer = undefined
-				const accountIds = [...this.#photosChangedAccountIds]
+				const changed = [...this.#photosChangedAccountIds]
 				this.#photosChangedAccountIds.clear()
-				this.#onPhotosChange?.(accountIds)
+				// Faces given to people leave the library as it was. While it is
+				// first read that is every couple of seconds for hours, and whoever
+				// has Photos open is not to read the whole library again each time.
+				const library = changed.flatMap(([accountId, onlyPeople]) => (onlyPeople ? [] : [accountId]))
+				const people = changed.flatMap(([accountId, onlyPeople]) => (onlyPeople ? [accountId] : []))
+				if (library.length > 0) this.#onPhotosChange?.(library)
+				if (people.length > 0) this.#onPhotosChange?.(people, 'people')
 			}, 250)
 		}
 

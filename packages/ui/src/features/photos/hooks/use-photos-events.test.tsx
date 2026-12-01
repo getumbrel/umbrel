@@ -174,6 +174,208 @@ it('leaves people unread while a change to them is still on its way', async () =
 	expect(mocks.invalidatePeople).toHaveBeenCalledOnce()
 })
 
+it('reads who is in the pictures again when faces were given to people, and not the library', async () => {
+	await act(async () => {
+		mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+		await vi.advanceTimersByTimeAsync(1000)
+	})
+	expect(mocks.invalidatePeople).toHaveBeenCalledOnce()
+	expect(mocks.invalidateItem).toHaveBeenCalledOnce()
+	expect(mocks.invalidateSummary).not.toHaveBeenCalled()
+	expect(mocks.invalidateSources).not.toHaveBeenCalled()
+	expect(mocks.invalidateAlbums).not.toHaveBeenCalled()
+	// A map of someone's pictures is refreshed, and the lists of them and the
+	// searches go stale. Every other map and list is left.
+	expect(mocks.invalidateQueries.mock.calls).toEqual([
+		[{queryKey: MAP_POINTS_KEY, predicate: expect.any(Function)}],
+		[{queryKey: [['photos', 'items', 'list']], refetchType: 'none', predicate: expect.any(Function)}],
+		[{queryKey: [['search', 'query']], refetchType: 'none'}],
+	])
+})
+
+it("refetches only the lists of someone's pictures when faces were given to people", async () => {
+	const list = (filter: object) => ({
+		queryKey: [['photos', 'items', 'list'], {input: {filter, limit: 200}, type: 'infinite'}],
+		state: {fetchStatus: 'idle', data: {pages: [{items: Array.from({length: 200})}]}},
+		isActive: () => true,
+		fetch: vi.fn(async () => undefined),
+	})
+	const timeline = list({})
+	const someone = list({personIds: ['Eileen']})
+	mocks.findQueries.mockImplementation((filters) => {
+		const [path] = (filters as {queryKey: string[][]}).queryKey
+		return path!.length === 3 ? [timeline, someone] : []
+	})
+	try {
+		await act(async () => {
+			mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+			await vi.advanceTimersByTimeAsync(1000)
+		})
+		expect(someone.fetch).toHaveBeenCalledOnce()
+		expect(timeline.fetch).not.toHaveBeenCalled()
+		// The same goes for which lists go stale, and which maps are refreshed
+		const mapOf = (filter: object) => ({queryKey: [...MAP_POINTS_KEY, {filter}]})
+		for (const [{predicate}] of mocks.invalidateQueries.mock.calls.slice(0, 2) as [
+			{predicate: (query: unknown) => boolean},
+		][]) {
+			expect([someone, timeline, mapOf({personIds: ['Eileen']}), mapOf({})].map((query) => predicate(query))).toEqual([
+				true,
+				false,
+				true,
+				false,
+			])
+		}
+
+		// A change to the library is to both
+		await act(async () => {
+			mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice']})
+			await vi.advanceTimersByTimeAsync(1000)
+		})
+		expect(someone.fetch).toHaveBeenCalledTimes(2)
+		expect(timeline.fetch).toHaveBeenCalledOnce()
+	} finally {
+		mocks.findQueries.mockReset().mockReturnValue([])
+	}
+})
+
+it('keeps to people for faces given to them during a refresh, and to the library for a change to it', async () => {
+	let finishItem!: () => void
+	mocks.invalidateItem.mockImplementationOnce(() => new Promise<void>((resolve) => (finishItem = resolve)))
+	await act(async () => {
+		mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+		await vi.advanceTimersByTimeAsync(1000)
+		// More faces, while that refresh is still reading
+		mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+		finishItem()
+		await vi.advanceTimersByTimeAsync(1000)
+	})
+	expect(mocks.invalidateItem).toHaveBeenCalledTimes(2)
+	expect(mocks.invalidateSummary).not.toHaveBeenCalled()
+
+	// A change to the library waiting its turn is not forgotten for faces that follow it
+	await act(async () => {
+		mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice']})
+		mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+		await vi.advanceTimersByTimeAsync(1000)
+	})
+	expect(mocks.invalidateSummary).toHaveBeenCalledOnce()
+})
+
+it('reads people at once, then at most every ten seconds while changes keep coming', async () => {
+	// The library being read for the first time: faces given to people, for 25 seconds
+	await act(async () => {
+		for (let second = 0; second < 25; second++) {
+			mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+			await vi.advanceTimersByTimeAsync(1000)
+		}
+	})
+	// At 1s, 11s and 21s
+	expect(mocks.invalidatePeople).toHaveBeenCalledTimes(3)
+	// … and once more for the faces since, when their turn comes
+	await act(async () => vi.advanceTimersByTimeAsync(10_000))
+	expect(mocks.invalidatePeople).toHaveBeenCalledTimes(4)
+
+	// An import is no different: the library is read for every change, and people at that pace
+	await act(async () => {
+		for (let second = 0; second < 25; second++) {
+			mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice']})
+			await vi.advanceTimersByTimeAsync(1000)
+		}
+	})
+	expect(mocks.invalidateSummary).toHaveBeenCalledTimes(25)
+	// At 41s and 51s
+	expect(mocks.invalidatePeople).toHaveBeenCalledTimes(6)
+	await act(async () => vi.advanceTimersByTimeAsync(60_000))
+	expect(mocks.invalidatePeople).toHaveBeenCalledTimes(7)
+})
+
+it('leaves people alone for twenty times as long as reading them took', async () => {
+	// A library whose people take three seconds to read
+	mocks.invalidatePeople.mockImplementation(() => new Promise<void>((resolve) => setTimeout(resolve, 3000)))
+	try {
+		await act(async () => {
+			for (let second = 0; second < 63; second++) {
+				mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+				await vi.advanceTimersByTimeAsync(1000)
+			}
+		})
+		// Read at 1s and in by 4s: not again before 64s, ten seconds or not
+		expect(mocks.invalidatePeople).toHaveBeenCalledOnce()
+		await act(async () => vi.advanceTimersByTimeAsync(1000))
+		expect(mocks.invalidatePeople).toHaveBeenCalledTimes(2)
+	} finally {
+		mocks.invalidatePeople.mockReset()
+	}
+})
+
+it('reads people once more for a change that came while they were being read, and then leaves them', async () => {
+	mocks.invalidatePeople.mockImplementation(() => new Promise<void>((resolve) => setTimeout(resolve, 3000)))
+	try {
+		await act(async () => {
+			mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+			await vi.advanceTimersByTimeAsync(2000)
+			// More faces at 2s, while the read begun at 1s is out, and none after
+			mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+			await vi.advanceTimersByTimeAsync(61_000)
+		})
+		expect(mocks.invalidatePeople).toHaveBeenCalledOnce()
+		// In at 4s, and read for those faces at 64s
+		await act(async () => vi.advanceTimersByTimeAsync(1000))
+		expect(mocks.invalidatePeople).toHaveBeenCalledTimes(2)
+		await act(async () => vi.advanceTimersByTimeAsync(600_000))
+		expect(mocks.invalidatePeople).toHaveBeenCalledTimes(2)
+	} finally {
+		mocks.invalidatePeople.mockReset()
+	}
+})
+
+it('leaves people alone for five minutes at most, however long reading them took by the clock', async () => {
+	// A read that was out while the computer slept for an hour
+	mocks.invalidatePeople.mockImplementationOnce(() => new Promise<void>((resolve) => setTimeout(resolve, 3_600_000)))
+	await act(async () => {
+		mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+		await vi.advanceTimersByTimeAsync(3_601_000)
+		mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+		await vi.advanceTimersByTimeAsync(299_000)
+	})
+	expect(mocks.invalidatePeople).toHaveBeenCalledOnce()
+	await act(async () => vi.advanceTimersByTimeAsync(2000))
+	expect(mocks.invalidatePeople).toHaveBeenCalledTimes(2)
+})
+
+it('leaves people stale, not read, when Photos is closed with a read of them waiting', async () => {
+	await act(async () => {
+		for (let second = 0; second < 2; second++) {
+			mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+			await vi.advanceTimersByTimeAsync(1000)
+		}
+	})
+	act(() => root.render(null))
+	await act(async () => vi.advanceTimersByTimeAsync(60_000))
+	expect(mocks.invalidatePeople.mock.calls).toEqual([
+		[undefined, undefined, {cancelRefetch: false}],
+		[undefined, {refetchType: 'none'}],
+	])
+})
+
+it('leaves people stale once a read of them is in, when Photos is closed with more faces since it began', async () => {
+	let finishPeople!: () => void
+	mocks.invalidatePeople.mockImplementationOnce(() => new Promise<void>((resolve) => (finishPeople = resolve)))
+	await act(async () => {
+		mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+		await vi.advanceTimersByTimeAsync(1000)
+		mocks.subscriptions.get('photos:change')!.onData({accountIds: ['Alice'], only: 'people'})
+		await vi.advanceTimersByTimeAsync(1000)
+	})
+	act(() => root.render(null))
+	// Marked stale now, the read still out would call them fresh when it arrived
+	expect(mocks.invalidatePeople).toHaveBeenCalledOnce()
+	await act(async () => finishPeople())
+	expect(mocks.invalidatePeople.mock.calls[1]).toEqual([undefined, {refetchType: 'none'}])
+	await act(async () => vi.advanceTimersByTimeAsync(600_000))
+	expect(mocks.invalidatePeople).toHaveBeenCalledTimes(2)
+})
+
 it('asks the ranked search on screen again when the library changes, and no other', async () => {
 	const shown = {isActive: () => true, fetch: vi.fn(async () => {})}
 	const cached = {isActive: () => false, fetch: vi.fn(async () => {})}
