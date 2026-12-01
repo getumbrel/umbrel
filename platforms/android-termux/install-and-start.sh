@@ -28,9 +28,12 @@ esac
 [[ "$(uname -m)" == "aarch64" ]] || fail "Esta versão requer Android ARM64 (aarch64)."
 command -v pkg >/dev/null 2>&1 || fail "Gerenciador pkg do Termux não encontrado."
 
-say "Instalando ferramentas-base (Node, Git, Go e utilitários)..."
+say "Instalando ferramentas-base (Node, Git e utilitários)..."
 pkg update -y
-pkg install -y nodejs-lts git curl jq golang rsync
+pkg install -y nodejs-lts git curl jq rsync
+if [[ "${UMBREL_SKIP_ENGINE_BUILD:-0}" != "1" ]]; then
+  pkg install -y golang
+fi
 
 if [[ ! -d "$ROOT/.git" ]]; then
   say "Baixando Umbrel Android..."
