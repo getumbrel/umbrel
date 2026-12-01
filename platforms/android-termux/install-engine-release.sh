@@ -61,11 +61,15 @@ jq -e \
     .umbrelCommit == $umbrelSha and
     .mobyCommit == $mobySha and
     (.files["termux-engine-android-arm64"] | type == "string" and test("^[a-f0-9]{64}$")) and
+    (.files["umbrel-android-termux.tar.gz"] | type == "string" and test("^[a-f0-9]{64}$")) and
     (.justification | type == "string" and length >= 20) and
     (.issuedBy | type == "string" and length > 0) and
     (.issuedAt | type == "string" and length > 0) and
     (.workflowRun | type == "string" and startswith("https://github.com/")) and
-    (.tests | type == "array")
+    (.tests | type == "array") and
+    (.tests | map(select(.status == "success") | .name)) as $passed |
+    ["umbreld-typecheck", "runtime-tests", "backup-recovery", "signed-update-verification", "ui-typecheck", "ui-build", "moby-engine-tests", "moby-engine-android-build"] as $required |
+    all($required[]; . as $name | $passed | index($name) != null)
   ' "$TMP/manifest.json" >/dev/null || {
     say "O release não corresponde aos commits locais ou tem manifesto inválido."
     exit 2
