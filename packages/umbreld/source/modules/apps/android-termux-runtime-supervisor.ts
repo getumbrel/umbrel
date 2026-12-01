@@ -1,0 +1,145 @@
+import {spawn, type ChildProcess} from 'node:child_process'
+import {mkdir, open, realpath} from 'node:fs/promises'
+import nodePath from 'node:path'
+
+import type {AppRuntimeComponent} from './runtime-components.ts'
+
+export type RuntimeProcessState = 'starting' | 'running' | 'stopped' | 'error'
+
+export type RuntimeProcessStatus = {
+	appId: string
+	componentId: string
+	runtime: AppRuntimeComponent['runtime']
+	state: RuntimeProcessState
+	pid?: number
+	exitCode?: number | null
+	error?: string
+}
+
+type ManagedProcess = {
+	child: ChildProcess
+	status: RuntimeProcessStatus
+	logPath: string
+}
+
+/**
+ * Per-component process supervisor for Android/Termux.
+ *
+ * Native components run as ordinary Termux child processes. QEMU components
+ * run as separate QEMU processes, allowing a single app to mix both. This
+ * class intentionally does not translate Docker Compose or claim that proot
+ * is a virtual machine.
+ */
+export default class AndroidTermuxRuntimeSupervisor {
+	#processes = new Map<string, ManagedProcess>()
+
+	#key(appId: string, componentId: string) {
+		return `${appId}:${componentId}`
+	}
+
+	async start(options: {
+		appId: string
+		appDirectory: string
+		dataDirectory: string
+		component: AppRuntimeComponent
+		environment?: NodeJS.ProcessEnv
+	}) {
+		const {appId, appDirectory, dataDirectory, component, environment = {}} = options
+		const key = this.#key(appId, component.id)
+		const existing = this.#processes.get(key)
+		if (existing && existing.child.exitCode === null && existing.child.signalCode === null) {
+			return existing.status
+		}
+
+		if (component.runtime === 'linux-userspace') {
+			throw new Error(`[runtime-backend-unavailable] Linux userspace backend is not installed for ${component.id}`)
+		}
+
+		const appRoot = await realpath(appDirectory)
+		const dataRoot = await realpath(dataDirectory)
+		let command = component.entrypoint
+		if (component.runtime === 'native-termux') {
+			if (!command.startsWith('./') && !nodePath.isAbsolute(command)) {
+				throw new Error(`[runtime-entrypoint-invalid] Native entrypoint must be a relative path beginning with ./: ${command}`)
+			}
+			const resolved = await realpath(nodePath.resolve(appRoot, command))
+			if (resolved !== appRoot && !resolved.startsWith(appRoot + nodePath.sep)) {
+				throw new Error('[runtime-entrypoint-invalid] Entrypoint escapes the app directory')
+			}
+			command = resolved
+		} else if (!nodePath.isAbsolute(command) && command.includes('/')) {
+			throw new Error('[runtime-qemu-invalid] QEMU binary must be an absolute path or a command on PATH')
+		}
+
+		await mkdir(dataRoot, {recursive: true})
+		const logDirectory = nodePath.join(dataRoot, 'runtime-logs')
+		await mkdir(logDirectory, {recursive: true})
+		const logPath = nodePath.join(logDirectory, `${component.id}.log`)
+		const log = await open(logPath, 'a')
+		const child = spawn(command, component.args, {
+			cwd: appRoot,
+			env: {...process.env, ...environment, UMBREL_APP_ID: appId, UMBREL_APP_DATA_DIR: dataRoot},
+			stdio: ['ignore', log.fd, log.fd],
+			shell: false,
+			detached: false,
+		})
+		await log.close()
+
+		const status: RuntimeProcessStatus = {
+			appId,
+			componentId: component.id,
+			runtime: component.runtime,
+			state: 'starting',
+			pid: child.pid,
+		}
+		this.#processes.set(key, {child, status, logPath})
+
+		child.once('spawn', () => {
+			status.state = 'running'
+		})
+		child.once('error', (error) => {
+			status.state = 'error'
+			status.error = error.message
+		})
+		child.once('exit', (code, signal) => {
+			status.state = code === 0 || signal ? 'stopped' : 'error'
+			status.exitCode = code
+			if (signal) status.error = `Process exited from signal ${signal}`
+		})
+		return status
+	}
+
+	async stop(appId: string, componentId: string, gracePeriodMs = 5_000) {
+		const key = this.#key(appId, componentId)
+		const managed = this.#processes.get(key)
+		if (!managed) return {appId, componentId, state: 'stopped' as const}
+		const {child, status} = managed
+		if (child.exitCode !== null || child.signalCode !== null) {
+			this.#processes.delete(key)
+			return status
+		}
+
+		child.kill('SIGTERM')
+		await Promise.race([
+			new Promise<void>((resolve) => child.once('exit', () => resolve())),
+			new Promise<void>((resolve) => setTimeout(resolve, gracePeriodMs)),
+		])
+		if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+		this.#processes.delete(key)
+		status.state = 'stopped'
+		return status
+	}
+
+	async stopApp(appId: string) {
+		const components = [...this.#processes.keys()]
+			.filter((key) => key.startsWith(`${appId}:`))
+			.map((key) => key.slice(appId.length + 1))
+		return Promise.all(components.map((componentId) => this.stop(appId, componentId)))
+	}
+
+	list(appId?: string) {
+		return [...this.#processes.values()]
+			.map(({status}) => status)
+			.filter((status) => appId === undefined || status.appId === appId)
+	}
+}
