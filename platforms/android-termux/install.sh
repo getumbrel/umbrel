@@ -17,8 +17,22 @@ command -v pkg >/dev/null 2>&1 || fail "Gerenciador 'pkg' não encontrado. Reins
 say "Atualizando os índices de pacotes..."
 pkg update -y
 
-say "Instalando ferramentas básicas..."
-pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot qemu-system-aarch64-headless qemu-system-x86-64-headless qemu-utils
+say "Instalando ferramentas necessárias para iniciar a interface..."
+pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot
+
+# QEMU não é necessário para abrir o painel. Tente instalá-lo separadamente:
+# se algum pacote não estiver disponível no mirror atual, a instalação base
+# continua e o Umbrel pode ser testado sem máquinas virtuais.
+if [[ "${UMBREL_SKIP_QEMU_INSTALL:-0}" != "1" ]]; then
+  say "Tentando instalar suporte QEMU opcional..."
+  if pkg install -y qemu-system-aarch64-headless qemu-system-x86-64-headless qemu-utils; then
+    say "Pacotes QEMU instalados."
+  else
+    say "AVISO: QEMU não foi instalado neste mirror. O painel e o backend ainda podem ser testados; componentes qemu-vm ficarão indisponíveis."
+  fi
+else
+  say "QEMU ignorado por UMBREL_SKIP_QEMU_INSTALL=1."
+fi
 
 mkdir -p "$HOME/.local/share/umbrel-termux"
 mkdir -p "$HOME/.config/umbrel-termux"
