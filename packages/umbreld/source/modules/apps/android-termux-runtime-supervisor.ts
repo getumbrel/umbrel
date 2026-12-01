@@ -1,8 +1,9 @@
 import {spawn, type ChildProcess} from 'node:child_process'
+import {constants} from 'node:fs'
 import {access, mkdir, open, realpath} from 'node:fs/promises'
 import nodePath from 'node:path'
 
-import type {AppRuntimeComponent} from './runtime-components.ts'
+import {planAppRuntime, type AppRuntimeComponent, type AppRuntimePlan} from './runtime-components.ts'
 
 export type RuntimeProcessState = 'starting' | 'running' | 'stopped' | 'error'
 
@@ -36,6 +37,52 @@ export default class AndroidTermuxRuntimeSupervisor {
 
 	#key(appId: string, componentId: string) {
 		return `${appId}:${componentId}`
+	}
+
+	async #commandAvailable(command: string) {
+		for (const directory of (process.env.PATH ?? '').split(nodePath.delimiter).filter(Boolean)) {
+			try {
+				await access(nodePath.join(directory, command), constants.X_OK)
+				return true
+			} catch {
+				// Continue through PATH; a missing optional runtime is reported as unsupported.
+			}
+		}
+		return false
+	}
+
+	async plan(components: AppRuntimeComponent[]): Promise<AppRuntimePlan[]> {
+		const [proot, qemuImg, qemuArm64, qemuX64] = await Promise.all([
+			this.#commandAvailable('proot'),
+			this.#commandAvailable('qemu-img'),
+			this.#commandAvailable('qemu-system-aarch64'),
+			this.#commandAvailable('qemu-system-x86_64'),
+		])
+		const architecture = process.arch === 'arm64' ? 'arm64' : 'x64'
+		const plans = planAppRuntime(
+			components,
+			{
+				'native-termux': true,
+				'linux-userspace': proot,
+				'qemu-vm': qemuImg && (qemuArm64 || qemuX64),
+			},
+			architecture,
+		)
+		return plans.map((plan) => {
+			const component = components.find(({id}) => id === plan.componentId)!
+			if (plan.status === 'unsupported' || component.runtime !== 'qemu-vm') return plan
+			const guestBinaryAvailable = component.architecture === 'x64' ? qemuX64 : qemuArm64
+			if (!qemuImg || !guestBinaryAvailable) {
+				return {
+					...plan,
+					status: 'unsupported' as const,
+					reason: !qemuImg
+						? 'Runtime backend unavailable: qemu-img'
+						: `Runtime backend unavailable: ${component.architecture === 'x64' ? 'qemu-system-x86_64' : 'qemu-system-aarch64'}`,
+				}
+			}
+			return plan
+		})
 	}
 
 	async start(options: {
