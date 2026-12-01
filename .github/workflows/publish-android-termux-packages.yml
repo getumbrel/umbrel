@@ -90,10 +90,8 @@ jobs:
           TAG="android-termux-package-${GITHUB_RUN_ID}"
           gh release create "$TAG" \
             dist/umbrel-android-termux.tar.gz \
-            dist/moby-termux-engine.tar.gz \
             dist/manifest.json \
             dist/manifest.sig \
-            dist/manifest.sig.b64 \
             dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --title "Android Termux package ${GITHUB_RUN_NUMBER}" \
