@@ -142,6 +142,8 @@ export default class AndroidTermuxRuntimeSupervisor {
 			command = isX64Guest ? 'qemu-system-x86_64' : 'qemu-system-aarch64'
 			const machine = vm.machine ?? (isX64Guest ? 'q35' : 'virt')
 			const networkDevice = isX64Guest ? 'virtio-net-pci,netdev=net0' : 'virtio-net-device,netdev=net0'
+			const forwardedPorts = component.ports.map((port) => `hostfwd=tcp:127.0.0.1:${port}-:${port}`)
+			const userNetwork = ['user', 'id=net0', ...forwardedPorts].join(',')
 			args = [
 				'-machine',
 				machine,
@@ -154,7 +156,7 @@ export default class AndroidTermuxRuntimeSupervisor {
 				'-drive',
 				`file=${diskPath},if=virtio,format=qcow2`,
 				'-netdev',
-				'user,id=net0',
+				userNetwork,
 				'-device',
 				networkDevice,
 				'-nographic',
