@@ -6,8 +6,19 @@ const QemuVmSchema = z.object({
 	cpus: z.number().int().min(1).max(32).default(2),
 	diskImage: z.string().min(1),
 	diskSizeGiB: z.number().int().min(1).max(512).default(8),
+	// A guest must have a boot source. Use a kernel/initrd pair or UEFI firmware.
+	kernel: z.string().min(1).optional(),
+	initrd: z.string().min(1).optional(),
+	kernelArgs: z.string().max(4096).optional(),
 	firmware: z.string().min(1).optional(),
-}).strict()
+}).strict().superRefine((vm, context) => {
+	if (!vm.kernel && !vm.firmware) {
+		context.addIssue({code: z.ZodIssueCode.custom, message: 'QEMU VM requires a kernel or firmware boot source', path: ['kernel']})
+	}
+	if (vm.initrd && !vm.kernel) {
+		context.addIssue({code: z.ZodIssueCode.custom, message: 'An initrd requires a kernel', path: ['initrd']})
+	}
+})
 
 /**
  * A single Umbrel app may contain components that need different execution
