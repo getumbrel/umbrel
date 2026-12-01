@@ -35,6 +35,8 @@ cp "$TMP/public.pem" "$UMBREL_ROOT/platforms/android-termux/update-signing-publi
 git -C "$UMBREL_ROOT" add platforms/android-termux/update-signing-public.pem
 git -C "$UMBREL_ROOT" commit -qm "pin test public key"
 CODE_SHA="$(git -C "$UMBREL_ROOT" rev-parse HEAD)"
+PREVIOUS_CODE_SHA="$CODE_SHA"
+PROTECTED_JSON="[]"
 MOBY_SHA="$(git -C "$MOBY_ROOT" rev-parse HEAD)"
 
 write_manifest(){
@@ -44,7 +46,8 @@ write_manifest(){
     --arg mobyBranch "$MOBY_BRANCH" \
     --arg umbrelCommit "$CODE_SHA" \
     --arg mobyCommit "$MOBY_SHA" \
-    --arg previous "$CODE_SHA" \
+    --arg previous "$PREVIOUS_CODE_SHA" \
+    --argjson protectedPaths "$PROTECTED_JSON" \
     '{
       schemaVersion: 1,
       signatureAlgorithm: "Ed25519",
@@ -56,7 +59,7 @@ write_manifest(){
       umbrelCommit: $umbrelCommit,
       mobyCommit: $mobyCommit,
       previousSignedCodeCommit: $previous,
-      protectedPaths: [],
+      protectedPaths: $protectedPaths,
       justification: "Automated verifier integration test with isolated temporary repositories.",
       issuedBy: "test",
       issuedAt: "2026-11-30T00:00:00Z",
@@ -120,5 +123,40 @@ if bash "$UMBREL_ROOT/platforms/android-termux/verify-update-manifest.sh" \
   echo "ERROR: mismatched Moby commit was accepted" >&2
   exit 1
 fi
+
+
+# Protected updater files must be listed exactly in the signed package.
+git -C "$MOBY_ROOT" reset --hard "$MOBY_SHA" >/dev/null
+git -C "$MOBY_ROOT" update-ref "refs/remotes/origin/$MOBY_BRANCH" "$MOBY_SHA"
+git -C "$UMBREL_ROOT" reset --hard "$CODE_SHA" >/dev/null
+mkdir -p "$UMBREL_ROOT/platforms/android-termux"
+printf 'protected updater revision\n' > "$UMBREL_ROOT/platforms/android-termux/update-mobile.sh"
+git -C "$UMBREL_ROOT" add platforms/android-termux/update-mobile.sh
+git -C "$UMBREL_ROOT" commit -qm "change protected updater"
+PREVIOUS_CODE_SHA="$CODE_SHA"
+CODE_SHA="$(git -C "$UMBREL_ROOT" rev-parse HEAD)"
+PROTECTED_JSON="[]"
+write_manifest
+git -C "$UMBREL_ROOT" add platforms/android-termux/protected-updates/current
+git -C "$UMBREL_ROOT" commit -qm "omit protected path from manifest"
+BAD_PROTECTED_SHA="$(git -C "$UMBREL_ROOT" rev-parse HEAD)"
+git -C "$UMBREL_ROOT" update-ref "refs/remotes/origin/$UMBREL_BRANCH" "$BAD_PROTECTED_SHA"
+if bash "$UMBREL_ROOT/platforms/android-termux/verify-update-manifest.sh" \
+  "$UMBREL_ROOT" "$MOBY_ROOT" "$UMBREL_BRANCH" "$MOBY_BRANCH" \
+  "origin/$UMBREL_BRANCH" "origin/$MOBY_BRANCH" >/dev/null 2>&1; then
+  echo "ERROR: missing protected path declaration was accepted" >&2
+  exit 1
+fi
+
+git -C "$UMBREL_ROOT" reset --hard "$CODE_SHA" >/dev/null
+PROTECTED_JSON='["platforms/android-termux/update-mobile.sh"]'
+write_manifest
+git -C "$UMBREL_ROOT" add platforms/android-termux/protected-updates/current
+git -C "$UMBREL_ROOT" commit -qm "certify protected updater path"
+GOOD_PROTECTED_SHA="$(git -C "$UMBREL_ROOT" rev-parse HEAD)"
+git -C "$UMBREL_ROOT" update-ref "refs/remotes/origin/$UMBREL_BRANCH" "$GOOD_PROTECTED_SHA"
+bash "$UMBREL_ROOT/platforms/android-termux/verify-update-manifest.sh" \
+  "$UMBREL_ROOT" "$MOBY_ROOT" "$UMBREL_BRANCH" "$MOBY_BRANCH" \
+  "origin/$UMBREL_BRANCH" "origin/$MOBY_BRANCH" >/dev/null
 
 echo "Ed25519 signature + branch identity + protected package + test attestation: PASS"
