@@ -57,6 +57,7 @@ if [[ ! -d "$ROOT/.git" ]]; then
   UMBREL_CLONED=1
 else
   ROOT_BRANCH="$(git -C "$ROOT" branch --show-current)"
+  UMBREL_BRANCH="$ROOT_BRANCH"
   [[ -n "$ROOT_BRANCH" ]] || fail "O clone do Umbrel nao tem branch ativa; mova a pasta de teste e tente novamente."
   say "Mantendo a versão existente do Umbrel Android (branch: $ROOT_BRANCH). Nenhuma atualização será baixada automaticamente."
   [[ "$ROOT_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$ROOT_BRANCH" != *".."* ]] || fail "Branch do Umbrel inválida."
@@ -68,6 +69,7 @@ if [[ ! -d "$MOBY_ROOT/.git" ]]; then
   MOBY_CLONED=1
 else
   CURRENT_MOBY_BRANCH="$(git -C "$MOBY_ROOT" branch --show-current)"
+  MOBY_BRANCH="$CURRENT_MOBY_BRANCH"
   [[ -n "$CURRENT_MOBY_BRANCH" ]] || fail "O clone do Moby nao tem branch ativa; mova a pasta de teste e tente novamente."
   say "Mantendo a versão existente do motor Moby/Termux (branch: $CURRENT_MOBY_BRANCH). Nenhuma atualização será baixada automaticamente."
 fi
