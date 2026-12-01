@@ -101,8 +101,11 @@ for bin in git node npm go curl tar sha256sum; do command -v "$bin" >/dev/null 2
 verify_origin(){
   local dir="$1" expected="$2" actual normalized
   actual="$(git -C "$dir" remote get-url origin 2>/dev/null)" || fail "Remote origin ausente em $dir."
+  case "$actual" in
+    https://github.com/*|git@github.com:*|ssh://git@github.com/*) ;;
+    *) fail "Remote origin precisa usar HTTPS ou SSH do GitHub: $actual" ;;
+  esac
   normalized="${actual#https://github.com/}"
-  normalized="${normalized#http://github.com/}"
   normalized="${normalized#git@github.com:}"
   normalized="${normalized#ssh://git@github.com/}"
   normalized="${normalized%.git}"
