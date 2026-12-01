@@ -96,6 +96,16 @@ estão implementados. Procedimentos desconhecidos retornam HTTP 501 em vez de
 simular sucesso. O endpoint `/health` informa explicitamente esse modo limitado.
 O serviço escuta somente em `127.0.0.1`; não o exponha à rede.
 
+## Execução híbrida por componente (experimental)
+
+O manifesto de um app pode declarar `runtimeComponents` para separar processos nativos Termux, processos Linux em rootfs via PRoot e processos QEMU. No Android, o ciclo de instalar/iniciar/parar/reiniciar de apps com esse manifesto usa o supervisor por componente e não tenta iniciar o Docker Compose global. O instalador inclui o pacote `proot`.
+
+- `native-termux`: executa um binário/script ARM64 incluído no diretório do app.
+- `linux-userspace`: executa o entrypoint dentro do rootfs declarado, usando PRoot; isso **não** fornece kernel Linux próprio nem isolamento de VM.
+- `qemu-vm`: inicia o executável QEMU e os argumentos declarados como processo gerenciado. Criação de discos, configuração completa da máquina, console e rede virtual ainda não estão integrados.
+
+Cada componente inicia separadamente; dependências são iniciadas antes dos componentes que dependem delas. Componentes com runtime indisponível são registrados como falha sem impedir que componentes independentes iniciem. Esta integração ainda é experimental e precisa passar pelo typecheck/CI e por testes no aparelho antes de ser considerada pronta para uso diário.
+
 ## Limitações conhecidas nesta fase
 
 - O umbrelOS completo ainda não inicia diretamente no Termux.
