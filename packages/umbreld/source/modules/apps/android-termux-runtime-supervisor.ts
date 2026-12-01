@@ -95,7 +95,18 @@ export default class AndroidTermuxRuntimeSupervisor {
 				throw new Error('[runtime-entrypoint-invalid] Linux userspace entrypoint must be an absolute guest path')
 			}
 			command = 'proot'
-			args = ['-0', '-r', rootfs, '-w', '/', '-b', `${appRoot}:/app`, '-b', `${dataRoot}:/app-data`, '--', component.entrypoint, ...component.args]
+			args = ['-0', '-r', rootfs, '-w', '/', '-b', `${appRoot}:/app`, '-b', `${dataRoot}:/app-data`]
+			// Expose the standard Linux process/device interfaces required by many
+			// userspace packages. PRoot still shares Android's kernel and is not a VM.
+			for (const hostPath of ['/dev', '/proc', '/sys', '/tmp']) {
+				try {
+					await access(hostPath)
+					args.push('-b', hostPath)
+				} catch {
+					// Optional host interface is unavailable on this Android build.
+				}
+			}
+			args.push('--', component.entrypoint, ...component.args)
 		} else if (component.runtime === 'qemu-vm') {
 			const vm = component.qemu
 			if (!vm) throw new Error('[runtime-qemu-config-missing] QEMU VM configuration is required')
