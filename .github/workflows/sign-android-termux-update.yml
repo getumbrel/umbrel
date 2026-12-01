@@ -20,15 +20,15 @@ jobs:
       - name: Checkout reviewed Android Termux branch
         uses: actions/checkout@v4
         with:
-          ref: android-termux
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
 
       - name: Require the protected branch
         run: |
-          test "$GITHUB_REF_NAME" = "android-termux" || {
-            echo "::error::Run this workflow with the android-termux branch selected."
-            exit 1
-          }
+          case "$GITHUB_REF_NAME" in
+            android-termux|feature/android-termux-machines-safe-updater) ;;
+            *) echo "::error::Select android-termux or feature/android-termux-machines-safe-updater."; exit 1 ;;
+          esac
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -84,6 +84,8 @@ jobs:
             exit 1
           }
 
+          UMBREL_BRANCH="$GITHUB_REF_NAME"
+          MOBY_BRANCH="android-termux"
           UMBREL_CODE_SHA="$(git rev-parse HEAD)"
           MANIFEST_DIR="platforms/android-termux/protected-updates/current"
           MANIFEST_PATH="$MANIFEST_DIR/manifest.json"
@@ -106,7 +108,7 @@ jobs:
           fi
           git merge-base --is-ancestor "$PREVIOUS_CODE_SHA" "$UMBREL_CODE_SHA"
 
-          MOBY_SHA="$(git ls-remote https://github.com/brawlstarsarthurgg415-byte/moby-for-umbrel-on-android.git refs/heads/android-termux | awk 'NR == 1 {print $1}')"
+          MOBY_SHA="$(git ls-remote https://github.com/brawlstarsarthurgg415-byte/moby-for-umbrel-on-android.git "refs/heads/$MOBY_BRANCH" | awk 'NR == 1 {print $1}')"
           [[ "$MOBY_SHA" =~ ^[a-f0-9]{40}$ ]] || {
             echo "::error::Could not resolve the Moby Android Termux branch."
             exit 1
@@ -117,7 +119,8 @@ jobs:
           PROTECTED_JSON="$(printf '%s\n' "${PROTECTED_PATHS[@]}" | jq -R -s 'split("\n") | map(select(length > 0))')"
 
           jq -n \
-            --arg branch "android-termux" \
+            --arg umbrelBranch "$UMBREL_BRANCH" \
+            --arg mobyBranch "$MOBY_BRANCH" \
             --arg umbrelRepo "brawlstarsarthurgg415-byte/umbrel-on-android" \
             --arg mobyRepo "brawlstarsarthurgg415-byte/moby-for-umbrel-on-android" \
             --arg umbrelCommit "$UMBREL_CODE_SHA" \
@@ -131,7 +134,7 @@ jobs:
             '{
               schemaVersion: 1,
               signatureAlgorithm: "Ed25519",
-              branch: $branch,
+              branches: {umbrel: $umbrelBranch, moby: $mobyBranch},
               repositories: {umbrel: $umbrelRepo, moby: $mobyRepo},
               umbrelCommit: $umbrelCommit,
               mobyCommit: $mobyCommit,
@@ -161,5 +164,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$MANIFEST_PATH" "$SIGNATURE_PATH"
           git commit -m "Certify Android Termux update $UMBREL_CODE_SHA"
-          git push origin HEAD:android-termux
+          git push origin "HEAD:$UMBREL_BRANCH"
           rm -f "$PRIVATE_KEY" "$RUNNER_TEMP/manifest.sig" "$RUNNER_TEMP/previous.sig"
