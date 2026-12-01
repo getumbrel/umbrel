@@ -2434,13 +2434,20 @@ export default class App {
 		// backend, not the UI, remains the authority on valid folder access.
 		const manifest = await this.readManifest()
 		if (isAndroidTermux && manifest.runtimeComponents?.length) {
-			const saved = await this.store.update((settings) => { settings.dependencies = dependencies })
+			const saved = await this.store.update((settings) => {
+				settings.dependencies = dependencies
+			})
 			if (!saved) throw new Error(`Failed to save install settings for app '${this.id}'`)
 			this.state = 'starting'
-			await this.#startAndroidRuntimeComponents(manifest.runtimeComponents)
-			this.state = 'ready'
-			this.stateProgress = 0
-			return true
+			try {
+				await this.#startAndroidRuntimeComponents(manifest.runtimeComponents)
+				this.state = 'ready'
+				this.stateProgress = 0
+				await this.setAutoStart(true)
+				return true
+			} finally {
+				await this.refreshLanIngress()
+			}
 		}
 		const compose = await this.readCompose()
 		const dependencyDataRootPaths = await this.#umbreld.apps.getDataRootPathsForApps(Object.values(dependencies))
@@ -2509,6 +2516,15 @@ export default class App {
 		this.logger.log(`Updating app ${this.id}`)
 
 		try {
+			const manifest = await this.readManifest()
+			if (isAndroidTermux && manifest.runtimeComponents?.length) {
+				await this.#androidRuntime.stopApp(this.id)
+				await this.#startAndroidRuntimeComponents(manifest.runtimeComponents)
+				this.state = 'ready'
+				this.stateProgress = 0
+				await this.setAutoStart(true)
+				return true
+			}
 			await this.#recoverDataRootMove()
 
 			// Update the app, patching the compose file half way through
