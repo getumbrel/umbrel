@@ -179,6 +179,14 @@ export const apps = router({
 			}
 		}),
 
+	runtimeStart: privateProcedure
+		.input(z.object({appId: z.string(), componentId: z.string()}))
+		.mutation(async ({ctx, input}) => ctx.apps.getApp(input.appId).startRuntimeComponent(input.componentId)),
+
+	runtimeStop: privateProcedure
+		.input(z.object({appId: z.string(), componentId: z.string()}))
+		.mutation(async ({ctx, input}) => ctx.apps.getApp(input.appId).stopRuntimeComponent(input.componentId)),
+
 	// Get state
 	// Temporarily used for polling the state of app mutations until we implement subscriptions
 	// App state. Members may query it for apps shared with them (their desktop
