@@ -52,8 +52,7 @@ jobs:
           bash -n platforms/android-termux/tests/backup-update-recovery.test.sh
           bash -n platforms/android-termux/update-mobile.sh
           bash -n platforms/android-termux/verify-update-manifest.sh
-          bash -n platforms/android-termux/install-engine-release.sh
-          bash -n platforms/android-termux/tests/update-manifest-verification.test.sh
+                    bash -n platforms/android-termux/tests/update-manifest-verification.test.sh
           bash -n platforms/android-termux/install-and-start.sh
           bash -n platforms/android-termux/doctor.sh
           bash -n platforms/android-termux/runtime/full-diagnostics.sh
@@ -89,8 +88,7 @@ jobs:
           test -s platforms/android-termux/runtime/examples/hello.json
           test -s platforms/android-termux/verify-update-manifest.sh
           test -s platforms/android-termux/update-signing-public.pem
-          test -s platforms/android-termux/install-engine-release.sh
-          grep -q "aarch64" platforms/android-termux/README.md
+                    grep -q "aarch64" platforms/android-termux/README.md
           grep -q "Termux nativo" platforms/android-termux/README.md
 
   build-umbrel-ui:
