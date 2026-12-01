@@ -109,7 +109,7 @@ O projeto Moby/Termux fornece um serviço experimental local. Ele não substitui
 
 1. Em **Settings → Environments**, crie o ambiente `android-termux-release-signing`.
 2. Adicione nesse ambiente o secret `UPDATE_SIGNING_PRIVATE_KEY_PEM` com o conteúdo do arquivo PEM privado entregue separadamente. Não crie esse valor como arquivo do repositório nem o envie em mensagens.
-3. Configure revisores obrigatórios no ambiente. O workflow de assinatura deve exigir aprovação antes de acessar a chave.
+3. Configure revisores obrigatórios no ambiente. O workflow de assinatura deve exigir aprovação antes de acessar a chave. A impressão digital SHA-256 DER da chave pública fixada é `e7e998838e0e7678d305bbf241aeb348c03556aa7a5f0da4f89e4561c41f2539`.
 4. Em **Actions → Sign Android Termux protected update → Run workflow**, escolha o branch que está usando (`feature/android-termux-machines-safe-updater` para este PR ou `android-termux` após o merge) e informe uma justificativa real com pelo menos 20 caracteres.
 5. O workflow executa os testes e abre um PR separado contendo somente o manifesto e a assinatura. Revise o workflow e o PR de certificação antes de mesclá-lo.
 6. Depois de mesclar o PR de certificação, aprove o job `Publish signed Android Termux packages`. Ele executa os testes, compila o binário ARM64 e publica o release assinado que o instalador/atualizador consome.
