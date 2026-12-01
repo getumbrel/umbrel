@@ -121,7 +121,7 @@ export function planAppRuntime(
 	architecture: 'arm64' | 'x64',
 ): AppRuntimePlan[] {
 	return components.map((component): AppRuntimePlan => {
-		if (component.architecture !== 'any' && component.architecture !== architecture) {
+		if (component.runtime !== 'qemu-vm' && component.architecture !== 'any' && component.architecture !== architecture) {
 			return {
 				componentId: component.id,
 				requestedRuntime: component.runtime,
