@@ -62,6 +62,8 @@ jobs:
         run: |
           node --check platforms/android-termux/runtime/runtime.mjs
           node --check platforms/android-termux/runtime/platform.mjs
+          node --check platforms/android-termux/runtime/process-utils.mjs
+          node --test platforms/android-termux/tests/process-utils.test.mjs
 
       - name: Validate service example
         run: node -e "JSON.parse(require('node:fs').readFileSync('platforms/android-termux/runtime/examples/hello.json', 'utf8'))"
