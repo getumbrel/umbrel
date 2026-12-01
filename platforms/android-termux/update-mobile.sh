@@ -94,7 +94,7 @@ fi
 trap on_exit EXIT
 
 [[ "${PREFIX:-}" == *com.termux* ]] || fail "Execute no Termux nativo."
-for bin in git node npm go curl tar sha256sum; do command -v "$bin" >/dev/null 2>&1 || fail "Ferramenta ausente: $bin. Execute o instalador primeiro."; done
+for bin in git node npm go curl tar sha256sum jq openssl base64; do command -v "$bin" >/dev/null 2>&1 || fail "Ferramenta ausente: $bin. Execute o instalador primeiro."; done
 [[ -d "$ROOT/.git" && -d "$MOBY_ROOT/.git" ]] || fail "Umbrel ou motor não encontrado. Execute install-and-start.sh primeiro."
 UMBREL_BRANCH="${UMBREL_BRANCH:-$(git -C "$ROOT" branch --show-current)}"
 MOBY_BRANCH="${MOBY_BRANCH:-$(git -C "$MOBY_ROOT" branch --show-current)}"
