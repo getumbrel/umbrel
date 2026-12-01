@@ -1,0 +1,44 @@
+import {describe, expect, it} from 'vitest'
+
+import {AppRuntimeComponentsSchema, planAppRuntime} from './runtime-components.ts'
+
+describe('AppRuntimeComponentsSchema', () => {
+	it('accepts a valid dependency chain', () => {
+		expect(AppRuntimeComponentsSchema.safeParse([
+			{id: 'database', runtime: 'native-termux', entrypoint: './database'},
+			{id: 'web', runtime: 'native-termux', entrypoint: './web', dependsOn: ['database']},
+		]).success).toBe(true)
+	})
+
+	it('rejects a direct and indirect dependency cycle', () => {
+		const direct = AppRuntimeComponentsSchema.safeParse([
+			{id: 'a', runtime: 'native-termux', entrypoint: './a', dependsOn: ['a']},
+		])
+		expect(direct.success).toBe(false)
+
+		const indirect = AppRuntimeComponentsSchema.safeParse([
+			{id: 'a', runtime: 'native-termux', entrypoint: './a', dependsOn: ['b']},
+			{id: 'b', runtime: 'qemu-vm', entrypoint: '/usr/bin/qemu-system-aarch64', dependsOn: ['c']},
+			{id: 'c', runtime: 'native-termux', entrypoint: './c', dependsOn: ['a']},
+		])
+		expect(indirect.success).toBe(false)
+		if (!indirect.success) {
+			expect(indirect.error.issues.some((issue) => issue.message.includes('a -> b -> c -> a'))).toBe(true)
+		}
+	})
+
+	it('keeps runtime planning independent per component', () => {
+		const components = AppRuntimeComponentsSchema.parse([
+			{id: 'native', runtime: 'native-termux', entrypoint: './native'},
+			{id: 'vm', runtime: 'qemu-vm', entrypoint: '/usr/bin/qemu-system-aarch64'},
+		])
+		expect(planAppRuntime(components, {
+			'native-termux': true,
+			'linux-userspace': false,
+			'qemu-vm': false,
+		}, 'arm64')).toMatchObject([
+			{componentId: 'native', status: 'ready'},
+			{componentId: 'vm', status: 'unsupported'},
+		])
+	})
+})
