@@ -47,7 +47,7 @@ jq -e 'type == "array"' "$TMP/releases.json" >/dev/null || fail "Resposta invál
 # chave pública baixada junto do pacote que ela própria deveria autenticar.
 cat > "$TMP/update-signing-public.pem" <<'PUBLIC_KEY'
 -----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAFs0zjSGHc/zFNbu6HV01gnS2yIFyNoRDx8xQ8OdVEGI=
+MCowBQYDK2VwAyEA2899b7n5ZbJfToYn6O5t34xSgXBveWNs9f6r5RjHiys=
 -----END PUBLIC KEY-----
 PUBLIC_KEY
 
