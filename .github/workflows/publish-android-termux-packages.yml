@@ -126,12 +126,15 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p dist
-          git -C umbrel archive --format=tar.gz --prefix=umbrel/ HEAD > dist/umbrel-android-termux.tar.gz
+          git -C umbrel archive --format=tar.gz --prefix=umbrel/ "$UMBREL_SHA" -- . ':(exclude)packages/os' > dist/umbrel-android-termux.tar.gz
           UMBREL_BRANCH="$GITHUB_REF_NAME"
           MOBY_BRANCH="android-termux"
-          UMBREL_SHA="$(git -C umbrel rev-parse HEAD)"
-          MOBY_SHA="$(git -C moby rev-parse HEAD)"
           BRANCH_MANIFEST="umbrel/platforms/android-termux/protected-updates/current/manifest.json"
+          UMBREL_SHA="$(jq -r '.umbrelCommit' "$BRANCH_MANIFEST")"
+          MOBY_SHA="$(jq -r '.mobyCommit' "$BRANCH_MANIFEST")"
+          BRANCH_MANIFEST_COMMIT="$(git -C umbrel rev-parse HEAD)"
+          git -C umbrel cat-file -e "$UMBREL_SHA^{commit}"
+          git -C moby cat-file -e "$MOBY_SHA^{commit}"
           BRANCH_JUSTIFICATION="$(jq -r '.justification' "$BRANCH_MANIFEST")"
           JUSTIFICATION="${INPUT_JUSTIFICATION:-$BRANCH_JUSTIFICATION}"
           test -n "$JUSTIFICATION"
@@ -164,6 +167,9 @@ jobs:
               branches: {umbrel: $umbrelBranch, moby: $mobyBranch},
               umbrelCommit: $umbrelSha,
               mobyCommit: $mobySha,
+              branchManifestCommit: $branchManifestCommit,
+              releaseCounter: $releaseCounter,
+              releaseAttempt: $releaseAttempt,
               protectedPaths: $protectedPaths,
               justification: $reason,
               issuedBy: $issuedBy,
@@ -211,7 +217,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
-          TAG="android-termux-package-${GITHUB_RUN_ID}"
+          TAG="android-termux-package-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$TAG" \
             dist/umbrel-android-termux.tar.gz \
             dist/termux-engine-android-arm64 \
