@@ -105,7 +105,7 @@ export default class AndroidTermuxRuntimeSupervisor {
 				})
 			}
 			command = 'qemu-system-aarch64'
-			args = ['-machine', vm.machine, '-cpu', 'max', '-smp', String(vm.cpus), '-m', String(vm.memoryMiB), '-drive', `file=${diskPath},if=virtio,format=qcow2`, '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=0', '-nographic', '-monitor', 'none']
+			args = ['-machine', vm.machine, '-cpu', 'max', '-smp', String(vm.cpus), '-m', String(vm.memoryMiB), '-drive', `file=${diskPath},if=virtio,format=qcow2`, '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0', '-nographic', '-monitor', 'none']
 			if (vm.firmware) {
 				const firmware = await realpath(nodePath.resolve(appRoot, vm.firmware))
 				if (firmware === appRoot || !firmware.startsWith(appRoot + nodePath.sep)) throw new Error('[runtime-qemu-firmware-invalid] Firmware escapes the app directory')
