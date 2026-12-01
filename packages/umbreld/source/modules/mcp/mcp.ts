@@ -1,4 +1,5 @@
 import {createHash, timingSafeEqual} from 'node:crypto'
+import {realpath} from 'node:fs/promises'
 import nodePath from 'node:path'
 
 import {CLIENT_INFO_META_KEY} from '@modelcontextprotocol/server'
@@ -597,7 +598,7 @@ export default class Mcp {
 				this.#umbreld.files.virtualToSystemPath(path, OWNER_USER_ID),
 				this.#umbreld.files.virtualToSystemPath(grant, OWNER_USER_ID),
 			])
-			const grantRealPath = await fse.realpath(grantSystemPath)
+			const grantRealPath = await realpath(grantSystemPath)
 			await assertSystemPathInsideBase(systemPath, grantRealPath, {virtualPath: path, baseLabel: grant})
 			return {path, systemPath, grant}
 		} catch {

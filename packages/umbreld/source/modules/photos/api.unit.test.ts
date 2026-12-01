@@ -11,6 +11,7 @@ import got from 'got'
 import {afterAll, beforeAll, beforeEach, describe, expect, test, vi} from 'vitest'
 
 import type Umbreld from '../../index.ts'
+import {heldFiles} from '../test-utilities/held-files.ts'
 import UploadDiskPreflight from '../server/upload-disk-preflight.ts'
 import photosApi from './api.ts'
 
@@ -64,6 +65,10 @@ describe('Photos HTTP account boundaries', () => {
 				map: {tile: mapTile},
 			},
 			files: {
+				...heldFiles(
+					() => directory,
+					(path, accountId) => (umbreld as unknown as Umbreld).files.virtualToSystemPath(path, accountId),
+				),
 				virtualToSystemPath: async (path: string, accountId: string) => {
 					if (accountId === 'owner' && path === '/Home/owner.jpg') return nodePath.join(directory, 'owner.jpg')
 					if (accountId === 'member' && path === '/Users/member/member.jpg')

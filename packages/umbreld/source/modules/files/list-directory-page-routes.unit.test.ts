@@ -6,6 +6,7 @@ import {afterEach, expect, test, vi} from 'vitest'
 
 import type Umbreld from '../../index.ts'
 import type {Context} from '../server/trpc/context.ts'
+import {holdDirectory} from '../utilities/held-directory.ts'
 import routes from './routes.ts'
 
 const temporaryDirectories: string[] = []
@@ -36,7 +37,9 @@ function contextFor(directory: string) {
 			files: {
 				normalizeVirtualPath: (path: string) => path,
 				virtualToSystemPath: vi.fn(async () => directory),
+				holdDirectory: async () => holdDirectory(directory),
 				status,
+				statusOf: async () => status(directory),
 				annotateIndexedDirectorySizes,
 				isHidden: (name: string) => name === '.DS_Store',
 				maxDirectoryListing: 10_000,

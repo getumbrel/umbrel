@@ -56,9 +56,17 @@ export default class Thumbnails {
 	) {
 		const systemPath = await this.#umbreld.files.virtualToSystemPath(virtualPath, userId)
 		// Skip the generation queue when the thumbnail is already ready.
-		const reference =
-			(await this.#umbreld.files.fileIndex.getExistingThumbnail(systemPath, variant)) ??
-			(await this.#umbreld.files.fileIndex.ensureThumbnail(systemPath, variant))
+		const existing = await this.#umbreld.files.fileIndex.getExistingThumbnail(systemPath, variant)
+		if (existing) return this.thumbnailUrl(existing, systemPath)
+		// The index reads the file by its path, which by then may lead to another
+		// file. It is told which file the user may reach, and makes a thumbnail
+		// of that one or of none.
+		const file = await this.#umbreld.files.openFileForRead(virtualPath, userId).catch(() => {
+			throw new Error('Unsupported or missing thumbnail source')
+		})
+		await file.handle.close()
+		const identity = `${file.stats.dev}:${file.stats.ino}`
+		const reference = await this.#umbreld.files.fileIndex.ensureThumbnail(systemPath, variant, identity)
 		return this.thumbnailUrl(reference, systemPath)
 	}
 

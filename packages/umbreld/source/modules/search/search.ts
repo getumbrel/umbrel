@@ -234,7 +234,7 @@ export default class Search {
 			found.slice(cursor, cursor + limit).map(async ({path, file, result}, index) => ({
 				...this.#result({
 					...result,
-					file: file ?? (await files.status(await files.virtualToSystemPath(path, accountId), accountId)),
+					file: file ?? (await files.statusOf(path, accountId)),
 				}),
 				// How far down the list a result is stands for how well it matched
 				score: Number((1 - (cursor + index) / found.length).toFixed(4)),

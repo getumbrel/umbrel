@@ -724,12 +724,16 @@ export default class FileIndexEnrichment {
 			})
 	}
 
+	// With `identity`, a thumbnail is made only if that is the file the entry is
+	// of. The file is opened by its path, and what is opened has to be the
+	// entry's file, so it is that one or none.
 	async ensureThumbnail(
 		entryId: number,
 		variant: ThumbnailVariant = FILES_THUMBNAIL_VARIANT,
+		identity?: string,
 	): Promise<ThumbnailReference> {
 		if (!this.#started || this.#stopping) throw new Error('File enrichment is unavailable')
-		const operationKey = `${entryId}:${variant}`
+		const operationKey = `${entryId}:${variant}:${identity ?? ''}`
 		const existing = this.#onDemandOperations.get(operationKey)
 		if (existing) return existing
 		const operation = this.#onDemandQueue.add(async () => {
@@ -737,7 +741,9 @@ export default class FileIndexEnrichment {
 			for (let attempt = 0; attempt < 2; attempt++) {
 				try {
 					const candidate = await this.#entryCandidate(entryId, ON_DEMAND_DATABASE_PRIORITY)
-					if (!candidate) throw new Error('Unsupported or missing thumbnail source')
+					if (!candidate || (identity !== undefined && `${candidate.device}:${candidate.inode}` !== identity)) {
+						throw new Error('Unsupported or missing thumbnail source')
+					}
 					if (candidate.thumbnailIdentityKind === 'transient') {
 						return await this.#ensureTransientThumbnail(candidate, variant)
 					}
@@ -4655,15 +4661,13 @@ async function runMediaTool(
 			writablePaths: [],
 			memoryLimit: 4 * GiB,
 			cpuLimit: 1,
-			...(sourceAtPath ? {user: 'root' as const, readableFile: {descriptor: 3, path: SOURCE_PATH}} : {}),
+			...(sourceAtPath ? {user: 'root' as const, readablePaths: [{path: SOURCE_PATH, descriptor: source.fd}]} : {}),
 		}
 		process = sandboxed(command, arguments_, sandbox, {
 			detached: true,
 			timeout: THUMBNAIL_GENERATION_TIMEOUT_MS,
 			killSignal: 'SIGKILL',
-			stdio: sourceAtPath
-				? ['ignore', 'pipe', 'pipe', source.fd]
-				: [source.fd, 'pipe', 'pipe', ...outputFileDescriptors],
+			stdio: sourceAtPath ? ['ignore', 'pipe', 'pipe'] : [source.fd, 'pipe', 'pipe', ...outputFileDescriptors],
 			// What the tool writes is a file's bytes, not text
 			...(binary ? {encoding: null} : {}),
 		} as ExecaOptions)

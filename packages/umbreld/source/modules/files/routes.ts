@@ -14,7 +14,6 @@ import {
 } from '../server/trpc/trpc.ts'
 import {CLOUD_SYNC_MODE_IDS, CLOUD_WEBDAV_FLAVOR_IDS} from './cloud-types.ts'
 import {supportsAppDataRootFilesystem} from './external-storage.ts'
-import {getDirectoryStream} from './files.ts'
 import {THUMBNAIL_VARIANT_NAMES} from './thumbnail-support.ts'
 
 // Numeric collation matches the Files UI. Distinct names can collate equally
@@ -118,8 +117,7 @@ export default router({
 	status: privateProcedure.input(z.object({path: z.string()})).query(async ({ctx, input}) => {
 		const userId = ctx.principal?.accountId ?? OWNER_USER_ID
 		const path = ctx.umbreld.files.normalizeVirtualPath(input.path)
-		const systemPath = await ctx.umbreld.files.virtualToSystemPath(path, userId)
-		return ctx.umbreld.files.status(systemPath, userId)
+		return ctx.umbreld.files.statusOf(path, userId)
 	}),
 
 	// Efficient name-cursor listing for consumers that only need one page. The
@@ -137,17 +135,17 @@ export default router({
 			const userId = ctx.principal?.accountId ?? OWNER_USER_ID
 			const path = ctx.umbreld.files.normalizeVirtualPath(input.path)
 			const systemPath = await ctx.umbreld.files.virtualToSystemPath(path, userId)
-			const directory = await ctx.umbreld.files.status(systemPath, userId).catch((error) => {
+			const directory = await ctx.umbreld.files.statusOf(path, userId).catch((error) => {
 				if (error?.message?.includes('ENOENT')) throw new Error('[does-not-exist]')
 				throw error
 			})
 
 			const entries: {name: string; systemPath: string}[] = []
 			let truncatedAt: number | undefined
-			for await (const entrySystemPath of getDirectoryStream(systemPath)) {
-				const name = nodePath.basename(entrySystemPath)
+			await using held = await ctx.umbreld.files.holdDirectory(path, userId)
+			for await (const name of held.names()) {
 				if (ctx.umbreld.files.isHidden(name)) continue
-				entries.push({name, systemPath: entrySystemPath})
+				entries.push({name, systemPath: nodePath.join(systemPath, name)})
 				if (entries.length >= ctx.umbreld.files.maxDirectoryListing) {
 					truncatedAt = ctx.umbreld.files.maxDirectoryListing
 					break
@@ -159,11 +157,13 @@ export default router({
 			const startIndex = start === -1 ? entries.length : start
 			const page = entries.slice(startIndex, startIndex + input.limit)
 			const files = await Promise.all(
-				page.map(({systemPath}) =>
-					ctx.umbreld.files.status(systemPath, userId, {includeIndexedDirectorySize: false}).catch((error) => {
-						ctx.umbreld.files.logger.error(`Failed to get status for '${systemPath}'`, error)
-						return undefined
-					}),
+				page.map(({name, systemPath}) =>
+					ctx.umbreld.files
+						.status(systemPath, userId, {includeIndexedDirectorySize: false, heldPath: held.entry(name)})
+						.catch((error) => {
+							ctx.umbreld.files.logger.error(`Failed to get status for '${systemPath}'`, error)
+							return undefined
+						}),
 				),
 			)
 			const annotatedFiles = await ctx.umbreld.files.annotateIndexedDirectorySizes(

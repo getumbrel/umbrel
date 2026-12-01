@@ -6,6 +6,7 @@ import fse from 'fs-extra'
 import {afterAll, beforeAll, expect, test, vi} from 'vitest'
 
 import type Umbreld from '../../index.ts'
+import {heldFiles} from '../test-utilities/held-files.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import temporaryDirectory from '../utilities/temporary-directory.ts'
 import Files from './files.ts'
@@ -26,6 +27,10 @@ function filesFixture(systemPath: string) {
 		mcp,
 	} as unknown as Umbreld)
 	Object.assign(files, {
+		...heldFiles(
+			() => nodePath.dirname(systemPath),
+			() => systemPath,
+		),
 		virtualToSystemPath: vi.fn(async () => systemPath),
 		getAllowedOperations: vi.fn(async () => ['writable', 'delete']),
 		isCloudPathOverlap: vi.fn(() => false),

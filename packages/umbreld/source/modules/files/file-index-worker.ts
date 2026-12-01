@@ -240,7 +240,7 @@ async function request(method: FileIndexRequestMethod, args: unknown[]) {
 		case 'getEntryBySystemPath':
 			return index.getEntryBySystemPath(stringArg(args))
 		case 'ensureThumbnail':
-			return index.ensureThumbnail(stringArg(args), thumbnailVariantArg(args, 1))
+			return index.ensureThumbnail(stringArg(args), thumbnailVariantArg(args, 1), optionalStringArg(args, 2))
 		case 'photosPrepareUpload':
 			return index.photosPrepareUpload(stringArg(args), bufferArg(args, 1), optionalStringArg(args, 2))
 		case 'photosRegisterUpload':

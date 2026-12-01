@@ -3,6 +3,7 @@ import nodePath from 'node:path'
 
 import bytes from 'bytes'
 
+import type {HeldPath} from './held-directory.ts'
 import {floorToTenthPercent} from './progress.ts'
 import {sandboxed} from './sandbox.ts'
 
@@ -38,7 +39,17 @@ export async function copyWithProgress(
 	source: string,
 	destination: string,
 	onProgress?: (progress: {progress: number; bytesPerSecond: number; secondsRemaining?: number}) => void,
-	{durable = false}: {durable?: boolean} = {},
+	{
+		durable = false,
+		readablePath,
+		writablePath,
+	}: {
+		durable?: boolean
+		// What rsync reads and what it writes to, where the caller holds them
+		// open. Without these they are worked out from the two paths, by name.
+		readablePath?: HeldPath
+		writablePath?: HeldPath
+	} = {},
 ) {
 	const rsyncExtraOptions = []
 
@@ -55,18 +66,24 @@ export async function copyWithProgress(
 	// A source that is itself a symlink is copied as the link it is, which
 	// rsync can only see from the directory holding it: listed on its own, the
 	// sandbox would show what the link points to in its place.
-	const sourcePath = nodePath.resolve(source)
-	const sourceIsLink = !source.endsWith(nodePath.sep) && (await lstat(sourcePath)).isSymbolicLink()
-	const destinationPath = nodePath.resolve(destination)
-	const destinationIsDirectory = await stat(destinationPath).then(
-		(status) => status.isDirectory(),
-		() => false,
-	)
+	const readable = async () => {
+		const sourcePath = nodePath.resolve(source)
+		const sourceIsLink = !source.endsWith(nodePath.sep) && (await lstat(sourcePath)).isSymbolicLink()
+		return sourceIsLink ? nodePath.dirname(sourcePath) : sourcePath
+	}
+	const writable = async () => {
+		const destinationPath = nodePath.resolve(destination)
+		const destinationIsDirectory = await stat(destinationPath).then(
+			(status) => status.isDirectory(),
+			() => false,
+		)
+		return destinationIsDirectory ? destinationPath : nodePath.dirname(destinationPath)
+	}
 	const sandbox = {
 		network: false,
 		gpu: false,
-		readablePaths: [sourceIsLink ? nodePath.dirname(sourcePath) : sourcePath],
-		writablePaths: [destinationIsDirectory ? destinationPath : nodePath.dirname(destinationPath)],
+		readablePaths: [readablePath ?? (await readable())],
+		writablePaths: [writablePath ?? (await writable())],
 		user: 'root' as const,
 		deviceFiles: true,
 	}

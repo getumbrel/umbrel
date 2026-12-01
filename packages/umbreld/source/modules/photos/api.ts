@@ -528,10 +528,8 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 			}
 			response.setHeader('Content-Type', 'application/zip')
 			response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''umbrel-photos.zip`)
-			await pipeline(
-				await umbreld.files.archive.createAuthorizedFlatFileZipStream(items, accountId(response)),
-				response,
-			)
+			const zip = await umbreld.files.archive.createAuthorizedFlatFileZipStream(items, accountId(response))
+			await umbreld.files.archive.send(zip, response)
 		} catch {
 			if (!response.headersSent) response.status(404).json({error: 'not found'})
 		}

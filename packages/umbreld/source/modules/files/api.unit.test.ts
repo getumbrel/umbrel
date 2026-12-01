@@ -1,5 +1,17 @@
 import {once} from 'node:events'
-import {chmod, chown, lstat, readdir, readFile, rename, stat, symlink, utimes, writeFile} from 'node:fs/promises'
+import {
+	chmod,
+	chown,
+	lstat,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	stat,
+	symlink,
+	utimes,
+	writeFile,
+} from 'node:fs/promises'
 import nodePath from 'node:path'
 import type {AddressInfo} from 'node:net'
 import {PassThrough} from 'node:stream'
@@ -11,6 +23,7 @@ import pWaitFor from 'p-wait-for'
 import {afterAll, beforeAll, describe, expect, test, vi} from 'vitest'
 
 import type Umbreld from '../../index.ts'
+import {heldFiles} from '../test-utilities/held-files.ts'
 import {OWNER_ACCOUNT_ID} from '../auth/auth.ts'
 import UploadDiskPreflight from '../server/upload-disk-preflight.ts'
 import temporaryDirectory from '../utilities/temporary-directory.ts'
@@ -25,7 +38,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 		...original,
 		open: async (...args: Parameters<typeof original.open>) => {
 			const file = await original.open(...args)
-			const path = String(args[0])
+			// A held directory is opened through the one above it, and not by its
+			// path, so a sync is told apart by where what was opened is
+			const path = await original.realpath(String(args[0])).catch(() => String(args[0]))
 			const sync = file.sync.bind(file)
 			file.sync = async () => {
 				const hook = beforeSync.get(path)
@@ -62,6 +77,10 @@ describe('file API authentication boundaries', () => {
 				authorizeHttpApi: async () => systemPrincipal,
 			},
 			files: {
+				...heldFiles(
+					() => uploadDirectory,
+					(virtualPath) => nodePath.join(uploadDirectory, nodePath.basename(virtualPath)),
+				),
 				thumbnails: {thumbnailDirectory},
 				virtualToSystemPath: async (virtualPath: string) =>
 					nodePath.join(uploadDirectory, nodePath.basename(virtualPath)),
@@ -304,6 +323,10 @@ describe('revision-checked file API', () => {
 				authorizeHttpApi: async () => systemPrincipal,
 			},
 			files: {
+				...heldFiles(
+					() => home,
+					(path) => `${home}${path}`,
+				),
 				virtualToSystemPath: async (path: string) => `${home}${path}`,
 				systemToVirtualPath: (systemPath: string) => systemPath.slice(home.length),
 				status: async () => ({type: 'text/plain'}),
@@ -424,7 +447,7 @@ describe('revision-checked file API', () => {
 	test('the revision answered is the one published, not one renamed over it since', async () => {
 		await writeFile(`${home}/shared.txt`, 'original')
 		// Another writer saves over the file while the upload makes its directory durable
-		beforeSync.set(home, async () => {
+		beforeSync.set(await realpath(home), async () => {
 			await writeFile(`${home}/.shared.txt.smb`, 'saved over SMB')
 			await rename(`${home}/.shared.txt.smb`, `${home}/shared.txt`)
 		})
@@ -468,7 +491,7 @@ describe('revision-checked file API', () => {
 	test('new files and replaced symlinks stay private and owned by umbrel', async () => {
 		expect((await upload('new.txt', 'new', {collision: 'error'})).statusCode).toBe(200)
 		expect((await stat(`${home}/new.txt`)).mode & 0o777).toBe(0o600)
-		expect(chownedToUmbrel).toContain(`${home}/new.txt`)
+		expect(chownedToUmbrel.map((path) => nodePath.basename(path))).toContain('new.txt')
 
 		// A symlink is replaced itself, without taking on its target's attributes
 		await writeFile(`${home}/target.txt`, 'target')

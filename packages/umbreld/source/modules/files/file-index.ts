@@ -414,8 +414,10 @@ export default class FileIndex {
 		await this.#request('reconcileRoot', [virtualPath, reason])
 	}
 
-	async ensureThumbnail(systemPath: string, variant?: ThumbnailVariant) {
-		return this.#request<ThumbnailReference>('ensureThumbnail', [systemPath, variant])
+	// `identity` is the file a thumbnail may be made of, whatever is at the
+	// path: its device and inode, as `device:inode`
+	async ensureThumbnail(systemPath: string, variant?: ThumbnailVariant, identity?: string) {
+		return this.#request<ThumbnailReference>('ensureThumbnail', [systemPath, variant, identity])
 	}
 
 	async photosRegisterUpload(

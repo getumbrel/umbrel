@@ -14,8 +14,10 @@ import type {Principal} from '../auth/auth.ts'
 import {authorizeDashboardRequest, authorizeHttpRequest} from '../auth/http-request.ts'
 import type UploadDiskPreflight from '../server/upload-disk-preflight.ts'
 import {PRIVATE_IMMUTABLE_CACHE_CONTROL} from '../server/cache-control.ts'
+import {heldPath, type HeldDirectory} from '../utilities/held-directory.ts'
 import {Blake3Hasher} from './blake3.ts'
 import type {PublishedFileRevision} from './file-index-enrichment.ts'
+import type {AuthorizedReadFile} from './files.ts'
 import {lookupMimeType} from './mime.ts'
 
 // Final publication must choose and claim a keep-both name atomically. Umbreld
@@ -183,15 +185,25 @@ function requireFileApiAuth(umbreld: Umbreld) {
 	}
 }
 
+// Sends a file umbreld holds open. It goes out by its descriptor, so what is
+// sent is the file that was authorized, whatever is at its path by now.
+function sendHeldFile(response: express.Response, {handle, systemPath}: AuthorizedReadFile) {
+	const close = () => void handle.close().catch(() => {})
+	// Whoever asked may be gone by now, and then no close is to come
+	if (response.destroyed) return close()
+	response.once('close', close)
+	response.sendFile(heldPath(handle, systemPath), {dotfiles: 'allow'})
+}
+
 // Express derives its ETag from size and modification time alone, which
 // uploads may now set to the file's original time. A replacement with the same
 // size and time would then revalidate as the old file, so the validator also
 // covers the inode and change time, which a client cannot set.
-async function sendFileRevision(response: express.Response, systemPath: string) {
-	const stats = await fse.stat(systemPath, {bigint: true})
+function sendFileRevision(response: express.Response, file: AuthorizedReadFile) {
+	const {stats} = file
 	const revision = [stats.size, stats.mtimeNs, stats.ctimeNs, stats.ino].map((value) => value.toString(16))
 	response.setHeader('ETag', `W/"${revision.join('-')}"`)
-	response.sendFile(systemPath, {dotfiles: 'allow'})
+	sendHeldFile(response, file)
 }
 
 export function downloadFiles(umbreld: Umbreld) {
@@ -217,21 +229,28 @@ export function downloadFiles(umbreld: Umbreld) {
 		)
 
 		// If we only have a single file, serve it directly
-		if (files.length === 1 && (await fse.stat(files[0])).isFile()) {
+		const file =
+			files.length === 1
+				? await umbreld.files
+						.openFileForRead(requestedPaths[0], accountId(response), {followLinks: true})
+						.catch(() => undefined)
+				: undefined
+		if (file) {
 			const filename = nodePath.basename(files[0])
 			response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`)
 			response.setHeader('Content-Type', 'application/octet-stream')
 			response.setHeader('X-Content-Type-Options', 'nosniff')
-			return await sendFileRevision(response, files[0])
+			return sendFileRevision(response, file)
 		}
 
 		// For directory or multiple files, create zip archive
 		// Create an archive and stream it to the response
 		try {
 			const filename = umbreld.files.archive.zipName(files, {defaultName: 'umbrel-files.zip'})
+			const zip = await umbreld.files.archive.createZipStream(requestedPaths, accountId(response))
 			response.setHeader('Content-Type', 'application/zip')
 			response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`)
-			await pipeline(await umbreld.files.archive.createZipStream(files), response)
+			await umbreld.files.archive.send(zip, response)
 		} catch (error) {
 			if ((error as Error).message === 'paths must be in same directory') {
 				return response.status(400).json({error: (error as Error).message})
@@ -379,15 +398,20 @@ export async function receiveUpload(
 
 	let promoted = false
 	const hasher = calculateBlake3 ? new Blake3Hasher() : undefined
+	// The upload is written and published through the directory it goes in,
+	// held open, with what is missing of that directory made. Whatever is done
+	// to the path while the body arrives, this is where the file ends up.
+	let held: HeldDirectory | undefined
 	try {
-		await fse.ensureDir(directory)
+		held = await umbreld.files.holdDirectoryMaking(directory, accountId(response))
+		const at = (systemPath: string) => held!.entryAt(systemPath)
 		let temporaryFile: Awaited<ReturnType<typeof open>> | undefined
 		try {
 			// Write the file
 			// Never open a predictable path or follow a pre-existing link. Archive
 			// extraction can create symlinks, and umbreld writes uploads as root.
 			temporaryFile = await open(
-				temporarySystemPath,
+				at(temporarySystemPath),
 				constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
 				0o600,
 			)
@@ -406,7 +430,7 @@ export async function receiveUpload(
 			} else {
 				await pipeline(request, writeStream)
 			}
-			const syncHandle = await open(temporarySystemPath, constants.O_RDONLY | constants.O_NOFOLLOW)
+			const syncHandle = await open(at(temporarySystemPath), constants.O_RDONLY | constants.O_NOFOLLOW)
 			try {
 				// Stamp the hidden temporary file, so the published name never
 				// exists with another modification time and the revision read
@@ -444,9 +468,10 @@ export async function receiveUpload(
 			if (blake3 && (await onBeforePublish?.(blake3)) === 'skip') return {skipped: true as const}
 			while (true) {
 				let candidate = requestedSystemPath
-				if (await fse.pathExists(candidate)) {
+				// A name is taken by whatever is there, a link that leads nowhere too
+				if (await lstat(at(candidate)).catch(() => undefined)) {
 					if (collision === 'error') return
-					if (collision === 'keep-both') candidate = await umbreld.files.getUniqueName(candidate)
+					if (collision === 'keep-both') candidate = await umbreld.files.getUniqueName(candidate, {directory: held})
 				}
 				candidate = await umbreld.files.authorizeWritableDestinationSystemPath(candidate, accountId(response), {
 					replace: collision === 'replace',
@@ -455,14 +480,14 @@ export async function receiveUpload(
 				if (collision === 'replace') {
 					// Check again while serialized with every other upload, right before
 					// the rename. lstat sees the entry being replaced, never a link target.
-					const replaced = await lstat(candidate, {bigint: true}).catch(() => undefined)
+					const replaced = await lstat(at(candidate), {bigint: true}).catch(() => undefined)
 					if (ifMatch !== undefined && !satisfiesIfMatch(ifMatch, replaced)) return {revisionMismatch: true as const}
 					// Work on a descriptor: umbreld runs as root, and SMB clients or apps
 					// writing this directory could swap the temporary path for a link (or a
 					// FIFO, stalling every upload here). After the rename it still names the
 					// file this request published, whatever has been put at its path since.
 					const temporaryFile = await open(
-						temporarySystemPath,
+						at(temporarySystemPath),
 						constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
 					)
 					try {
@@ -479,7 +504,7 @@ export async function receiveUpload(
 							const {userId, groupId} = umbreld.files.fileOwner
 							await temporaryFile.chown(userId, groupId).catch(() => {})
 						}
-						await fse.rename(temporarySystemPath, candidate)
+						await fse.rename(at(temporarySystemPath), at(candidate))
 						// Renaming moves the change time, so read the revision after it
 						stats = await temporaryFile.stat({bigint: true})
 					} finally {
@@ -487,22 +512,17 @@ export async function receiveUpload(
 					}
 				} else {
 					try {
-						await publishUploadWithoutReplacing(temporarySystemPath, candidate, {modifiedMs})
+						await publishUploadWithoutReplacing(at(temporarySystemPath), at(candidate), {modifiedMs})
 					} catch (error) {
 						if ((error as NodeJS.ErrnoException).code === 'EEXIST' && collision === 'keep-both') continue
 						throw error
 					}
 					// Set owner to the umbrel user. This is expected to fail on filesystems
 					// such as exFAT, where ownership is supplied by mount options.
-					await umbreld.files.chownSystemPath(candidate).catch(() => {})
-					stats = await lstat(candidate, {bigint: true})
+					await umbreld.files.chownSystemPath(at(candidate)).catch(() => {})
+					stats = await lstat(at(candidate), {bigint: true})
 				}
-				const directoryHandle = await open(nodePath.dirname(candidate), constants.O_RDONLY)
-				try {
-					await directoryHandle.sync()
-				} finally {
-					await directoryHandle.close()
-				}
+				await held!.sync()
 				const upload: PublishedUpload = {
 					path: umbreld.files.systemToVirtualPath(candidate),
 					systemPath: candidate,
@@ -558,12 +578,13 @@ export async function receiveUpload(
 		let restoreCapacity = false
 		if (!promoted) {
 			try {
-				await fse.remove(temporarySystemPath)
+				await held?.remove(nodePath.basename(temporarySystemPath))
 				restoreCapacity = true
 			} catch {
 				// Keep the reservation because the partial file may remain.
 			}
 		}
+		await held?.close()
 		if (preflighted) await uploadDiskPreflight.release(temporarySystemPath, {restoreCapacity})
 	}
 }
@@ -659,14 +680,18 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 	api.get('/view', async (request, response) => {
 		try {
 			if (typeof request.query.path !== 'string') return response.status(400).json({error: 'path is required'})
-			const systemPath = await umbreld.files.virtualToSystemPath(request.query.path, accountId(response))
-			const status = await umbreld.files.status(systemPath, accountId(response))
-			if (status.type === 'directory') return response.status(400).json({error: 'cannot view a directory'})
 			// A regular file goes out with the revision clients send back in If-Match
 			// (send keeps an ETag that is already set and checks conditional and range
 			// requests against it). A symlink's own revision doesn't follow the bytes
 			// served, so it gets the download's weak tag, which If-Match never satisfies.
-			const stats = await lstat(systemPath, {bigint: true})
+			let stats: BigIntStats
+			let systemPath: string
+			{
+				await using entry = await umbreld.files.holdEntry(request.query.path, accountId(response))
+				stats = await lstat(entry.path, {bigint: true})
+				systemPath = entry.systemPath
+			}
+			if (stats.isDirectory()) return response.status(400).json({error: 'cannot view a directory'})
 			response.setHeader(
 				'Content-Security-Policy',
 				"sandbox; default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'",
@@ -686,9 +711,10 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 				response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`)
 				response.setHeader('Content-Type', 'application/octet-stream')
 			}
-			if (!stats.isFile()) return await sendFileRevision(response, systemPath)
-			response.setHeader('ETag', `"${fileRevision(stats)}"`)
-			response.sendFile(systemPath, {dotfiles: 'allow'})
+			const file = await umbreld.files.openFileForRead(request.query.path, accountId(response), {followLinks: true})
+			if (!stats.isFile()) return sendFileRevision(response, file)
+			response.setHeader('ETag', `"${fileRevision(file.stats)}"`)
+			sendHeldFile(response, file)
 		} catch {
 			return response.status(404).json({error: 'not found'})
 		}

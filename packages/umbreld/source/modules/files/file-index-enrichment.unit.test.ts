@@ -384,18 +384,17 @@ test('extracts oriented photo metadata, capture offset, GPS, and Apple live iden
 		{
 			network: false,
 			gpu: false,
-			readablePaths: [],
+			readablePaths: [{path: '/source', descriptor: expect.any(Number)}],
 			writablePaths: [],
 			memoryLimit: 4 * 1024 ** 3,
 			cpuLimit: 1,
 			user: 'root',
-			readableFile: {descriptor: 3, path: '/source'},
 		},
 		{
 			detached: true,
 			timeout: THUMBNAIL_GENERATION_TIMEOUT_MS,
 			killSignal: 'SIGKILL',
-			stdio: ['ignore', 'pipe', 'pipe', expect.any(Number)],
+			stdio: ['ignore', 'pipe', 'pipe'],
 		},
 	)
 	const arguments_ = vi.mocked(sandboxed).mock.calls[0]![1] as string[]
@@ -670,7 +669,7 @@ test('combines descriptor-backed FFprobe structure with ExifTool video semantics
 		detached: true,
 		timeout: THUMBNAIL_GENERATION_TIMEOUT_MS,
 		killSignal: 'SIGKILL',
-		stdio: ['ignore', 'pipe', 'pipe', expect.any(Number)],
+		stdio: ['ignore', 'pipe', 'pipe'],
 	})
 	const exifToolArguments = argumentsOf('exiftool')
 	expect(exifToolArguments).toEqual(

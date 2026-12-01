@@ -58,6 +58,44 @@ test('list() throws on symlink traversal attempt', async () => {
 	await umbreld.vm.ssh(`rm ${guestHome}/symlink-to-root`)
 })
 
+test('list() throws on a symlink that goes up from where another symlink leads', async () => {
+	// `a` leads to /etc/ssl, so `up` leads to the folder that is in: /etc. Read
+	// as text, `a/..` is the folder the links are in, where a folder named like
+	// one in /etc waits.
+	await umbreld.vm.ssh(`
+		mkdir -p ${guestHome}/climb/ssl
+		ln -s /etc/ssl ${guestHome}/climb/a
+		ln -s a/.. ${guestHome}/climb/up
+	`)
+	await expect(umbreld.vm.ssh(`ls ${guestHome}/climb/up/ | grep -c '^hostname$'`)).resolves.toMatch(/^1\s*$/)
+	for (const path of ['/Home/climb/up', '/Home/climb/up/ssl', '/Home/climb/up/new']) {
+		await expect(umbreld.client.files.list.query({path}), path).rejects.toThrow('[escapes-base]')
+	}
+	// A link that stays in Home is still followed
+	await umbreld.vm.ssh(`ln -s ssl/.. ${guestHome}/climb/around`)
+	await expect(umbreld.client.files.list.query({path: '/Home/climb/around/ssl'})).resolves.toMatchObject({files: []})
+
+	await umbreld.vm.ssh(`rm -r ${guestHome}/climb`)
+})
+
+test('list() throws on a symlink whose target is not text and leads out', async () => {
+	// `odd` leads to a link named with one byte that is no text, which leads to
+	// /etc. Read as text, that byte is the replacement character, and a folder
+	// of that name waits beside it.
+	await umbreld.vm.ssh(`
+		mkdir -p ${guestHome}/bytes && cd ${guestHome}/bytes
+		ln -s /etc "$(printf '\\xff')"
+		ln -s "$(printf '\\xff')" odd
+		mkdir -p "$(printf '\\xef\\xbf\\xbd')/ssl"
+	`)
+	await expect(umbreld.vm.ssh(`ls ${guestHome}/bytes/odd/ | grep -c '^hostname$'`)).resolves.toMatch(/^1\s*$/)
+	for (const path of ['/Home/bytes/odd', '/Home/bytes/odd/ssl']) {
+		await expect(umbreld.client.files.list.query({path}), path).rejects.toThrow('[escapes-base]')
+	}
+
+	await umbreld.vm.ssh(`rm -r ${guestHome}/bytes`)
+})
+
 test('list() throws on relative paths', async () => {
 	await Promise.all(
 		['', ' ', '.', '..', 'Home', 'Home/..', 'Home/Documents'].map((path) =>

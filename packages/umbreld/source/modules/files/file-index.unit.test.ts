@@ -1211,7 +1211,19 @@ test('hashes and generates a content-addressed thumbnail on demand', async () =>
 	const image = nodePath.join(homeDirectory, 'photo.png')
 	await writeFile(image, 'image')
 
-	const reference = await index.ensureThumbnail(image)
+	// None is made of a file other than the one it was asked for
+	const {dev, ino} = await lstat(image)
+	await expect(index.ensureThumbnail(image, undefined, `${dev}:${ino + 1}`)).rejects.toThrow(
+		'Unsupported or missing thumbnail source',
+	)
+	expect(hashFile).not.toHaveBeenCalled()
+
+	// Nor of a file with the same number on another device
+	await expect(index.ensureThumbnail(image, undefined, `${dev + 1}:${ino}`)).rejects.toThrow(
+		'Unsupported or missing thumbnail source',
+	)
+	expect(hashFile).not.toHaveBeenCalled()
+	const reference = await index.ensureThumbnail(image, undefined, `${dev}:${ino}`)
 	expect(reference).toStrictEqual({
 		kind: 'content',
 		key: digest.toString('hex'),

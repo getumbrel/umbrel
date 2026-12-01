@@ -5,6 +5,7 @@ import {afterEach, expect, test, vi} from 'vitest'
 
 import Umbreld from '../../index.ts'
 import * as system from '../system/system.ts'
+import {HeldDirectory} from '../utilities/held-directory.ts'
 import temporaryDirectory from '../utilities/temporary-directory.ts'
 
 vi.mock('execa', async (importOriginal) => ({
@@ -12,8 +13,12 @@ vi.mock('execa', async (importOriginal) => ({
 	$: vi.fn(async () => ({stdout: ''})),
 }))
 
+// The command that copies is shown its source and destination at places of
+// its own in the sandbox, which only the OS has. Here the copy is made between
+// the two paths the operation is tracked by.
+const copying = vi.hoisted(() => ({source: '', destination: ''}))
 vi.mock('../utilities/copy-with-progress.ts', () => ({
-	copyWithProgress: (source: string, destination: string) => fse.copy(source, destination),
+	copyWithProgress: () => fse.copy(copying.source, copying.destination),
 }))
 
 const cleanups: Array<() => Promise<void>> = []
@@ -49,7 +54,14 @@ async function referenceFixture(path = '/Apps/example/shared') {
 		'delete',
 	])
 	vi.spyOn(files, 'isCloudPathOverlap').mockReturnValue(false)
-	vi.spyOn(files, 'trackOperation').mockImplementation(async (_operation, run) => run(() => {}))
+	vi.spyOn(files, 'trackOperation').mockImplementation(async (operation, run) => {
+		Object.assign(copying, {source: operation.sourceSystemPath, destination: operation.destinationSystemPath})
+		return run(() => {})
+	})
+	// A folder with something in it is removed in the sandbox, which only the OS has
+	vi.spyOn(HeldDirectory.prototype, 'remove').mockImplementation(async function (this: HeldDirectory, name) {
+		await fse.remove(this.entry(name))
+	})
 	vi.spyOn(system, 'getDiskUsageByPath').mockResolvedValue({size: 10e9, totalUsed: 0, available: 10e9})
 	const expectReferences = async (remaining: string[]) => {
 		expect(await umbreld.user.getAccountFavorites('0')).toEqual(remaining)

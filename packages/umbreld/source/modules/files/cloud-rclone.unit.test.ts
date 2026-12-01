@@ -6,6 +6,7 @@ import {TRPCError} from '@trpc/server'
 import {execa, type Options} from 'execa'
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
+import {holdDirectory} from '../utilities/held-directory.ts'
 import type {Sandbox} from '../utilities/sandbox.ts'
 
 import CloudRclone, {
@@ -417,6 +418,17 @@ describe('CloudRclone', () => {
 			destination,
 			minimumFreeBytes: 0n,
 		})
+		// With the folder held open, rclone is shown what is held and not the path
+		await using held = await holdDirectory(destination)
+		await rclone.sync({
+			accountId: ACCOUNT_ID,
+			provider: 'dropbox',
+			syncId: SYNC_ID,
+			remote: {path: '/'},
+			destination,
+			held,
+			minimumFreeBytes: 0n,
+		})
 		const transaction = await rclone.beginConfigTransaction(ACCOUNT_ID)
 		await transaction.abort()
 
@@ -433,6 +445,11 @@ describe('CloudRclone', () => {
 			{command: fakeBinary, subcommand: 'lsjson', sandbox: policy([paths.directory])},
 			{command: fakeBinary, subcommand: 'about', sandbox: policy([paths.directory])},
 			{command: fakeBinary, subcommand: 'sync', sandbox: policy([paths.directory, destination])},
+			{
+				command: fakeBinary,
+				subcommand: 'sync',
+				sandbox: policy([paths.directory, {path: destination, descriptor: expect.any(Number)}]),
+			},
 			// The config daemon is reached through a socket in a directory made for it
 			{
 				command: fakeBinary,

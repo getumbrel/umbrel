@@ -2003,15 +2003,23 @@ export default class FileIndexEngine {
 		return row && this.#roots.get(root.virtualPath) === root ? indexedEntry(row) : undefined
 	}
 
-	async ensureThumbnail(systemPath: string, variant?: ThumbnailVariant): Promise<ThumbnailReference> {
+	// With `identity`, the device and inode of the one file a thumbnail may be
+	// made of, nothing is read or recorded of any other file at the path
+	async ensureThumbnail(
+		systemPath: string,
+		variant?: ThumbnailVariant,
+		identity?: string,
+	): Promise<ThumbnailReference> {
 		this.#noteForeground()
 		if (!supportsThumbnail(nodePath.basename(systemPath))) throw new Error('Unsupported or missing thumbnail source')
-		const stats = await lstat(systemPath).catch(() => undefined)
-		if (!stats?.isFile()) throw new Error('Unsupported or missing thumbnail source')
+		const stats = await lstat(systemPath, {bigint: true}).catch(() => undefined)
+		if (!stats?.isFile() || (identity !== undefined && `${stats.dev}:${stats.ino}` !== identity)) {
+			throw new Error('Unsupported or missing thumbnail source')
+		}
 		await this.reconcilePath(systemPath)
 		const entry = await this.getEntryBySystemPath(systemPath)
 		if (!entry?.thumbnailEligible || entry.type !== 'file') throw new Error('Unsupported or missing thumbnail source')
-		return this.#enrichment.ensureThumbnail(entry.id, variant)
+		return this.#enrichment.ensureThumbnail(entry.id, variant, identity)
 	}
 
 	async photosRegisterUpload(
