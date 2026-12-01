@@ -22,8 +22,8 @@ CI verde comprova apenas os testes executados no runner Linux; não comprova com
 - Android 10+ recomendado.
 - Termux atualizado, executado nativamente (não dentro do Ubuntu/PRoot).
 - ARM64 / `aarch64`.
-- Node.js 22.13.0 ou superior, Git, Go e espaço livre para dependências e dados.
-- Conexão de internet durante a instalação inicial.
+- Espaço livre para o pacote, dependências Node e dados persistentes.
+- Conexão de internet durante a instalação inicial. O Node.js e o motor ARM64 são fornecidos pelo instalador/pacote CI; Git e Go não são necessários no telefone.
 
 ## Instalação
 
@@ -33,7 +33,7 @@ No Termux nativo:
 curl -fsSL https://raw.githubusercontent.com/brawlstarsarthurgg415-byte/umbrel-on-android/android-termux/platforms/android-termux/install-and-start.sh | bash
 ```
 
-O instalador usa `UMBREL_BRANCH` (por padrão, `android-termux`; para testar este PR, defina `UMBREL_BRANCH=feature/android-termux-machines-safe-updater`) e `MOBY_BRANCH` (por padrão, `android-termux`), clona os repositórios se ainda não existirem, instala PRoot/QEMU/OpenSSL, verifica o manifesto assinado em instalações novas, tenta compilar o Termux Engine e cria o comando `umbrel`. Dependências Node do backend e da UI são instaladas no primeiro arranque quando necessário.
+O instalador usa `UMBREL_BRANCH` (por padrão, `android-termux`; para testar este PR, defina `UMBREL_BRANCH=feature/android-termux-machines-safe-updater`) e `MOBY_BRANCH=android-termux`. Ele baixa um release compacto, verifica a assinatura Ed25519, o manifesto, os commits, os testes, os hashes e a arquitetura ARM64; extrai o código e instala o motor pré-compilado pelo GitHub Actions. Não clona repositórios nem baixa histórico Git. Depois instala as dependências da plataforma e cria o comando `umbrel`. As dependências Node do backend e da UI são instaladas no primeiro arranque.
 
 ### Primeiro teste da versão em desenvolvimento (sem mexer na instalação anterior)
 
@@ -50,7 +50,7 @@ export UMBREL_SKIP_ENGINE_BUILD=1
 curl -fsSL "https://raw.githubusercontent.com/brawlstarsarthurgg415-byte/umbrel-on-android/feature/android-termux-machines-safe-updater/platforms/android-termux/install-and-start.sh" | bash
 ```
 
-Esse primeiro teste instala a interface e tenta iniciar o backend original, sem gastar tempo instalando QEMU ou compilando o motor experimental. Isso não apaga a instalação anterior. Depois de validar o painel, o suporte QEMU e o motor podem ser instalados/testados separadamente.
+Esse teste usa diretórios separados para o código e o motor. O motor ARM64 vem pré-compilado no release assinado; `UMBREL_SKIP_ENGINE_BUILD` não é necessário. A opção de pular QEMU só afeta os pacotes opcionais. Isso não apaga uma instalação anterior nem altera `~/umbrel-data`.
 
 Comandos do console:
 
@@ -95,12 +95,14 @@ O projeto Moby/Termux fornece um serviço experimental local. Ele não substitui
 
 ## Atualizações e segurança
 
-- O atualizador Android é separado do atualizador de releases do umbrelOS; o fluxo upstream de instalação de imagens do umbrelOS não deve ser usado no Termux.
-- O atualizador valida os repositórios de origem, consistência Git, avanço fast-forward, checksums do backup e tenta rollback de código/dependências/motor.
-- Antes de qualquer merge, `verify-update-manifest.sh` exige assinatura Ed25519 válida, commits Umbrel/Moby exatos, lista coerente de arquivos protegidos, justificativa e registro de todos os testes obrigatórios. Instalações novas também falham fechadas sem o manifesto.
-- O workflow manual `Sign Android Termux protected update` executa os testes, cria o pacote `platforms/android-termux/protected-updates/current/`, registra alterações protegidas/justificativa e assina o manifesto. O job usa o ambiente GitHub `android-termux-release-signing`.
-- **Ativação pendente:** criar esse ambiente, adicionar nele o segredo `UPDATE_SIGNING_PRIVATE_KEY_PEM` e configurar revisores/aprovação. Até o primeiro manifesto ser emitido, instalações novas e atualizações ficam bloqueadas.
-- SHA-256 protege a integridade dos backups; não substitui a assinatura que autentica atualizações. Instalações antigas que ainda não possuem o verificador precisam de uma migração inicial confiável, pois o atualizador antigo não consegue validar retroativamente o primeiro salto.
+- O atualizador Android usa releases assinados do GitHub; não usa `git pull`, histórico Git ou o atualizador de imagens do umbrelOS.
+- Cada pacote contém um manifesto Ed25519, commits exatos Umbrel/Moby, branch, atestação dos testes, hashes SHA-256, contador monotônico de release e artefato Android ARM64.
+- Antes de instalar, o dispositivo valida assinatura com a chave pública fixada, identidade dos repositórios/branches, testes obrigatórios, hashes, ELF AArch64 e caminhos do arquivo. Links simbólicos/hardlinks no pacote são recusados.
+- A atualização cria um backup, extrai em staging, troca os diretórios atomicamente, verifica dependências/TypeScript e restaura automaticamente a versão anterior se algo falhar ou o processo for interrompido.
+- O workflow manual `Sign Android Termux protected update` testa e assina o manifesto do código, listando exatamente os arquivos protegidos alterados e a justificativa. Ele abre um PR de certificação separado.
+- Depois que o PR de certificação é mesclado, `Publish signed Android Termux packages` executa novamente os testes, compila o Termux Engine para Android ARM64 e publica o release assinado. O ambiente GitHub `android-termux-release-signing` exige aprovação antes de acessar a chave.
+- **Ativação pendente:** criar esse ambiente, adicionar o segredo `UPDATE_SIGNING_PRIVATE_KEY_PEM` e configurar revisores obrigatórios. Até existir um release assinado para a branch, instalação e atualização são bloqueadas.
+- SHA-256 protege a integridade dos backups; a assinatura Ed25519 autentica os pacotes. A chave pública está fixada no instalador e sua troca é bloqueada nesta versão (rotação de chave ainda não é suportada).
 - Nunca coloque tokens, senhas ou chaves privadas no repositório ou em mensagens. A chave privada deve existir somente no ambiente de assinatura do GitHub Actions e na cópia offline guardada pelo proprietário.
 
 ### Ativação da assinatura (uma única vez)
@@ -110,14 +112,15 @@ O projeto Moby/Termux fornece um serviço experimental local. Ele não substitui
 3. Configure revisores obrigatórios no ambiente. O workflow de assinatura deve exigir aprovação antes de acessar a chave.
 4. Em **Actions → Sign Android Termux protected update → Run workflow**, escolha o branch que está usando (`feature/android-termux-machines-safe-updater` para este PR ou `android-termux` após o merge) e informe uma justificativa real com pelo menos 20 caracteres.
 5. O workflow executa os testes e abre um PR separado contendo somente o manifesto e a assinatura. Revise o workflow e o PR de certificação antes de mesclá-lo.
+6. Depois de mesclar o PR de certificação, aprove o job `Publish signed Android Termux packages`. Ele executa os testes, compila o binário ARM64 e publica o release assinado que o instalador/atualizador consome.
 
-Até o PR de certificação ser mesclado, o verificador bloqueia novas instalações e atualizações. Instalações antigas, cujo atualizador não contém o verificador, precisam de uma migração inicial confiável antes de usar atualizações assinadas.
+Até o primeiro release assinado ser publicado, novas instalações e atualizações ficam bloqueadas. Instalações antigas baseadas em clone Git precisam de migração única: faça um backup pelo console antigo, pare o Umbrel, renomeie as pastas antigas `~/umbrel-on-android` e `~/moby-for-umbrel-on-android` (não apague `~/umbrel-data` nem `~/.local/share/termux-engine`) e execute o instalador novo. Ele instala o pacote compacto e reutiliza os diretórios de dados preservados.
 
 ## Backups
 
-Snapshots locais ficam em `~/.local/share/umbrel-termux/backups`; `LATEST` aponta para o mais recente. O fluxo inclui os repositórios, histórico Git, dados Umbrel, configurações Termux, dependências e dados persistentes do motor quando presentes. Os arquivos são verificados por SHA-256 antes da restauração.
+Snapshots locais ficam em `~/.local/share/umbrel-termux/backups`; `LATEST` aponta para o mais recente. O fluxo inclui o código instalado (sem `.git`), binário ARM64, dados Umbrel, configurações Termux, dependências Node e dados persistentes do motor quando presentes. Os arquivos são verificados por SHA-256 antes da restauração.
 
-Rollback preserva o estado anterior em uma pasta `.before-rollback-<data>`. Reset arquiva a instalação anterior e exige a confirmação literal `CONFIRMAR`. Nenhum backup local protege contra falha física do armazenamento ou remoção manual dos próprios snapshots; mantenha cópias externas dos dados importantes.
+Rollback preserva o estado anterior em uma pasta `.before-rollback-<data>`. Reset arquiva a instalação anterior e baixa novamente o pacote assinado, preservando o backup e os dados antigos. Nenhum backup local protege contra falha física do armazenamento ou remoção manual dos próprios snapshots; mantenha cópias externas dos dados importantes.
 
 ## Diagnóstico e desenvolvimento
 
