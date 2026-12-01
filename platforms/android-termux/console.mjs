@@ -199,7 +199,7 @@ async function start() {
   const log=await open(LOG,'a')
   const header='\n===== Umbrel Mobile start '+new Date().toISOString()+' =====\n'
   await log.write(header)
-  child=spawn('bash',[SCRIPT],{cwd:ROOT,detached:true,stdio:['ignore','pipe','pipe'],env:{...process.env,UMBREL_USE_REAL_BACKEND:'1',UMBREL_MOBILE_CONTROL_TOKEN:controlToken}})
+  child=spawn('bash',[SCRIPT],{cwd:ROOT,detached:true,stdio:['ignore','pipe','pipe'],env:{...process.env,UMBREL_USE_REAL_BACKEND:'1',UMBREL_ANDROID_TERMUX:'1',UMBREL_MOBILE_CONTROL_TOKEN:controlToken}})
   const showOutput=(stream,isStderr=false)=>{
     stream.on('data',chunk=>{
       void log.write(chunk)
