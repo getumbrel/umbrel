@@ -32,12 +32,30 @@ type ManagedProcess = {
  */
 export default class AndroidTermuxRuntimeSupervisor {
 	#processes = new Map<string, ManagedProcess>()
+	#starting = new Map<string, Promise<RuntimeProcessStatus>>()
 
 	#key(appId: string, componentId: string) {
 		return `${appId}:${componentId}`
 	}
 
 	async start(options: {
+		appId: string
+		appDirectory: string
+		dataDirectory: string
+		component: AppRuntimeComponent
+		environment?: NodeJS.ProcessEnv
+	}) {
+		const key = this.#key(options.appId, options.component.id)
+		const existing = this.#processes.get(key)
+		if (existing && existing.child.exitCode === null && existing.child.signalCode === null) return existing.status
+		const pending = this.#starting.get(key)
+		if (pending) return pending
+		const starting = this.#start(options).finally(() => this.#starting.delete(key))
+		this.#starting.set(key, starting)
+		return starting
+	}
+
+	async #start(options: {
 		appId: string
 		appDirectory: string
 		dataDirectory: string
@@ -131,6 +149,12 @@ export default class AndroidTermuxRuntimeSupervisor {
 		await mkdir(logDirectory, {recursive: true})
 		const logPath = nodePath.join(logDirectory, `${component.id}.log`)
 		const log = await open(logPath, 'a')
+		const status: RuntimeProcessStatus = {
+			appId,
+			componentId: component.id,
+			runtime: component.runtime,
+			state: 'starting',
+		}
 		const child = spawn(command, args, {
 			cwd: appRoot,
 			env: {...process.env, ...environment, UMBREL_APP_ID: appId, UMBREL_APP_DATA_DIR: dataRoot},
@@ -138,15 +162,7 @@ export default class AndroidTermuxRuntimeSupervisor {
 			shell: false,
 			detached: false,
 		})
-		await log.close()
-
-		const status: RuntimeProcessStatus = {
-			appId,
-			componentId: component.id,
-			runtime: component.runtime,
-			state: 'starting',
-			pid: child.pid,
-		}
+		status.pid = child.pid
 		this.#processes.set(key, {child, status, logPath})
 
 		child.once('exit', (code, signal) => {
@@ -154,7 +170,7 @@ export default class AndroidTermuxRuntimeSupervisor {
 			status.exitCode = code
 			if (signal) status.error = `Process exited from signal ${signal}`
 		})
-		await new Promise<void>((resolve, reject) => {
+		const spawned = new Promise<void>((resolve, reject) => {
 			child.once('spawn', () => {
 				status.state = 'running'
 				resolve()
@@ -166,6 +182,8 @@ export default class AndroidTermuxRuntimeSupervisor {
 				reject(error)
 			})
 		})
+		await log.close()
+		await spawned
 		return status
 	}
 
@@ -191,9 +209,15 @@ export default class AndroidTermuxRuntimeSupervisor {
 	}
 
 	async stopApp(appId: string) {
+		const prefix = `${appId}:`
+		await Promise.all(
+			[...this.#starting.entries()]
+				.filter(([key]) => key.startsWith(prefix))
+				.map(([, pending]) => pending.catch(() => undefined)),
+		)
 		const components = [...this.#processes.keys()]
-			.filter((key) => key.startsWith(`${appId}:`))
-			.map((key) => key.slice(appId.length + 1))
+			.filter((key) => key.startsWith(prefix))
+			.map((key) => key.slice(prefix.length))
 		return Promise.all(components.map((componentId) => this.stop(appId, componentId)))
 	}
 
