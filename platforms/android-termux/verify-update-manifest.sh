@@ -67,7 +67,7 @@ git -C "$ROOT" merge-base --is-ancestor "$PREVIOUS_CODE_SHA" "$MANIFEST_UMBREL_S
 git -C "$ROOT" diff --quiet "$MANIFEST_UMBREL_SHA" "$SIGNED_UMBREL_SHA" -- . \
   ":(exclude)$MANIFEST_REL" ":(exclude)$SIGNATURE_REL" || fail "O commit de certificação contém alterações fora do pacote de manifesto."
 
-protected_pattern='^(platforms/android-termux/(install\.sh|install-and-start\.sh|update-mobile\.sh|backup-mobile\.sh|rollback-mobile-backup\.sh|recover-mobile-update\.sh|restore-mobile-backup\.sh|reset-mobile\.sh|console\.mjs|verify-update-manifest\.sh|update-signing-public\.pem)|\.github/workflows/(sign-android-termux-update|publish-android-termux-packages)\.yml)$'
+protected_pattern='^(platforms/android-termux/(install\.sh|install-and-start\.sh|install-engine-release\.sh|update-mobile\.sh|backup-mobile\.sh|rollback-mobile-backup\.sh|recover-mobile-update\.sh|restore-mobile-backup\.sh|reset-mobile\.sh|console\.mjs|verify-update-manifest\.sh|update-signing-public\.pem)|\.github/workflows/(sign-android-termux-update|publish-android-termux-packages)\.yml)$'
 EXPECTED_PROTECTED="$(git -C "$ROOT" diff --name-only "$PREVIOUS_CODE_SHA" "$MANIFEST_UMBREL_SHA" | grep -E "$protected_pattern" | sort || true)"
 MANIFEST_PROTECTED="$(jq -r '.protectedPaths[]?' "$TMP/manifest.json" | sort)"
 [[ "$EXPECTED_PROTECTED" == "$MANIFEST_PROTECTED" ]] || fail "A lista de arquivos protegidos alterados não corresponde ao histórico."
