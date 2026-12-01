@@ -15,7 +15,9 @@ while [[ -e "$DEST" ]]; do SUFFIX=$((SUFFIX + 1)); DEST="$BACKUP_ROOT/${STAMP}-$
 say(){ printf '[backup] %s\n' "$*"; }
 die(){ printf '[backup][ERRO] %s\n' "$*" >&2; exit 1; }
 for bin in tar sha256sum curl du df awk; do command -v "$bin" >/dev/null 2>&1 || die "Ferramenta ausente: $bin"; done
-[[ "${PREFIX:-}" == *com.termux* ]] || die "Execute no Termux nativo."
+if [[ "${UMBREL_BACKUP_TEST_MODE:-0}" != "1" ]]; then
+  [[ "${PREFIX:-}" == *com.termux* ]] || die "Execute no Termux nativo."
+fi
 [[ -d "$ROOT" && -d "$MOBY_ROOT" ]] || die "Instalação Umbrel/Engine não encontrada."
 [[ -d "$DATA_DIR" ]] || die "Diretório de dados não encontrado: $DATA_DIR. Defina UMBREL_DATA_DIR corretamente; nenhum dado foi alterado."
 for port in 3000 3001; do
