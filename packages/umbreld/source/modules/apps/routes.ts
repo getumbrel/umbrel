@@ -2,6 +2,7 @@ import z from 'zod'
 
 import {router, privateProcedure, privateProcedureWithMembers} from '../server/trpc/trpc.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import {
 	AppCustomEnvironmentVariableSchema,
 	AppCustomMountSchema,
@@ -171,6 +172,7 @@ export const apps = router({
 	runtimeStatus: privateProcedure
 		.input(z.object({appId: z.string()}))
 		.query(async ({ctx, input}) => {
+			if (!isAndroidTermux) return {components: [], processes: []}
 			const app = ctx.apps.getApp(input.appId)
 			const manifest = await app.readManifest()
 			return {
