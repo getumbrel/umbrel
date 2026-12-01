@@ -37,24 +37,39 @@ fi
 
 UMBREL_CLONED=0
 MOBY_CLONED=0
+# A pasta .git sozinha nao prova que existe um clone utilizavel: uma tentativa
+# interrompida pode deixar HEAD inexistente. Preserve a pasta quebrada e clone
+# novamente, em vez de tentar usa-la ou apagar dados do usuario.
+prepare_repo_dir() {
+  local dir="$1" label="$2"
+  if [[ -e "$dir" ]] && ! git -C "$dir" rev-parse --verify HEAD >/dev/null 2>&1; then
+    local backup="${dir}.invalid-git-backup-$(date +%Y%m%d-%H%M%S)"
+    say "A pasta de $label existe, mas nao tem um HEAD Git valido. Preservando-a em: $backup"
+    mv "$dir" "$backup"
+  fi
+}
+prepare_repo_dir "$ROOT" "Umbrel Android"
+prepare_repo_dir "$MOBY_ROOT" "Moby/Termux"
+
 if [[ ! -d "$ROOT/.git" ]]; then
-  say "Baixando Umbrel Android..."
+  say "Baixando Umbrel Android (branch: $UMBREL_BRANCH)..."
   git clone --branch "$UMBREL_BRANCH" --single-branch "$UMBREL_REPO" "$ROOT"
   UMBREL_CLONED=1
 else
-  say "Mantendo a versão existente do Umbrel Android (branch: $(git -C "$ROOT" branch --show-current)). Nenhuma atualização será baixada automaticamente."
   ROOT_BRANCH="$(git -C "$ROOT" branch --show-current)"
+  [[ -n "$ROOT_BRANCH" ]] || fail "O clone do Umbrel nao tem branch ativa; mova a pasta de teste e tente novamente."
+  say "Mantendo a versão existente do Umbrel Android (branch: $ROOT_BRANCH). Nenhuma atualização será baixada automaticamente."
   [[ "$ROOT_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$ROOT_BRANCH" != *".."* ]] || fail "Branch do Umbrel inválida."
 fi
 
 if [[ ! -d "$MOBY_ROOT/.git" ]]; then
-  say "Baixando o motor Moby/Termux..."
+  say "Baixando o motor Moby/Termux (branch: $MOBY_BRANCH)..."
   git clone --branch "$MOBY_BRANCH" --single-branch "$MOBY_REPO" "$MOBY_ROOT"
   MOBY_CLONED=1
 else
-  say "Mantendo a versão existente do motor Moby/Termux (branch: $(git -C "$MOBY_ROOT" branch --show-current)). Nenhuma atualização será baixada automaticamente."
-  MOBY_BRANCH="$(git -C "$MOBY_ROOT" branch --show-current)"
-  [[ "$MOBY_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$MOBY_BRANCH" != *".."* ]] || fail "Branch do motor inválida."
+  CURRENT_MOBY_BRANCH="$(git -C "$MOBY_ROOT" branch --show-current)"
+  [[ -n "$CURRENT_MOBY_BRANCH" ]] || fail "O clone do Moby nao tem branch ativa; mova a pasta de teste e tente novamente."
+  say "Mantendo a versão existente do motor Moby/Termux (branch: $CURRENT_MOBY_BRANCH). Nenhuma atualização será baixada automaticamente."
 fi
 
 say "Instalando dependências completas da plataforma (PRoot, QEMU, OpenSSL e utilitários)..."
