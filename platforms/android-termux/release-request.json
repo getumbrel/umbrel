@@ -1,7 +1,9 @@
 {
   "purpose": "Request the protected Android Termux source certification workflow to run, then publish the signed ARM64 package.",
   "requestedBy": "repository owner",
-  "requestedAt": "2026-12-01",
+  "requestedAt": "2026-12-01T03:04:00Z",
   "targetBranch": "feature/android-termux-machines-safe-updater",
-  "package": "android-termux-aarch64"
+  "package": "android-termux-aarch64",
+  "retry": 2,
+  "reason": "Retry signing after fixing CI backup test to run safely outside Termux."
 }
