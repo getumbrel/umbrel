@@ -55,6 +55,9 @@ export default class AndroidTermuxRuntimeSupervisor {
 			throw new Error(`[runtime-backend-unavailable] Linux userspace backend is not installed for ${component.id}`)
 		}
 
+		// The app data directory is created on first install. Create it before
+		// resolving its canonical path; realpath() on a missing directory fails.
+		await mkdir(dataDirectory, {recursive: true})
 		const appRoot = await realpath(appDirectory)
 		const dataRoot = await realpath(dataDirectory)
 		let command = component.entrypoint
@@ -71,7 +74,6 @@ export default class AndroidTermuxRuntimeSupervisor {
 			throw new Error('[runtime-qemu-invalid] QEMU binary must be an absolute path or a command on PATH')
 		}
 
-		await mkdir(dataRoot, {recursive: true})
 		const logDirectory = nodePath.join(dataRoot, 'runtime-logs')
 		await mkdir(logDirectory, {recursive: true})
 		const logPath = nodePath.join(logDirectory, `${component.id}.log`)
