@@ -189,6 +189,16 @@ mkdir -p "$PREFIX/bin"
 cat > "$PREFIX/bin/umbrel" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
+STATE="${UMBREL_UPDATE_STATE_DIR:-$HOME/.local/state/umbrel-mobile}"
+export UMBREL_ROOT="$ROOT" UMBREL_UPDATE_STATE_DIR="$STATE"
+RECOVERY="$STATE/recover-mobile-update.sh"
+if [[ -f "$STATE/update-journal.env" && -f "$RECOVERY" ]]; then
+  bash "$RECOVERY" || exit 1
+fi
+[[ -f "$ROOT/platforms/android-termux/console.mjs" ]] || {
+  echo "[ERRO] Umbrel não está instalado ou a recuperação precisa ser executada manualmente." >&2
+  exit 1
+}
 exec node "$ROOT/platforms/android-termux/console.mjs" "$@"
 EOF
 chmod 700 "$PREFIX/bin/umbrel"
