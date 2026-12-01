@@ -177,7 +177,11 @@ export function RuntimeComponentsSettingsView({app, onBack}: {app: UserApp; onBa
 								}
 								className='flex shrink-0 items-center gap-1.5 rounded-8 bg-white/10 px-3 py-2 text-12 text-white/80 hover:bg-white/15 disabled:opacity-40'
 							>
-								{unsupported ? null : active ? <TbPlayerPause className='size-3.5' /> : <TbPlayerPlay className='size-3.5' />}
+								{unsupported ? null : active ? (
+									<TbPlayerPause className='size-3.5' />
+								) : (
+									<TbPlayerPlay className='size-3.5' />
+								)}
 								{unsupported ? 'Unavailable' : active ? 'Stop' : 'Start'}
 							</button>
 						</div>
