@@ -536,7 +536,8 @@ export async function getCpuUsage(umbreld: Umbreld): Promise<{
 				// Report an explicit sampling error instead of returning NaN.
 			}
 		}
-		if (totalUsed === undefined) throw new Error('Android CPU usage is unavailable: neither Toybox top nor /proc/stat could be read')
+		if (totalUsed === undefined)
+			throw new Error('Android CPU usage is unavailable: neither Toybox top nor /proc/stat could be read')
 		return {threads: os.cpus().length, totalUsed, system: totalUsed, apps: [], machines: []}
 	}
 
@@ -947,19 +948,21 @@ export async function getNetworkInterfaces(umbreld?: Umbreld): Promise<NetworkIn
 	if (isAndroidTermux) {
 		const configuredStaticSettings = (await umbreld?.store.get('settings.staticIp')) ?? {}
 		const wifiDevices = Object.entries(os.networkInterfaces()).filter(([name]) => /^wlan\d*$/.test(name))
-		return await Promise.all(wifiDevices.map(async ([device, addresses]) => {
-			const mac = (await fse.readFile(`/sys/class/net/${device}/address`, 'utf8').catch(() => '')).trim()
-			const ipv4 = addresses?.find((address) => address.family === 'IPv4' && !address.internal)
-			const iface: NetworkInterface = {id: device, mac, type: 'wifi', connected: Boolean(ipv4)}
-			const configured = mac ? configuredStaticSettings[mac] : undefined
-			if (configured) iface.configuredStaticSettings = configured
-			if (ipv4) {
-				iface.ip = ipv4.address
-				iface.subnetPrefix = ipv4.cidr ? Number(ipv4.cidr.split('/')[1]) : undefined
-				iface.ipMethod = 'dhcp'
-			}
-			return iface
-		}))
+		return await Promise.all(
+			wifiDevices.map(async ([device, addresses]) => {
+				const mac = (await fse.readFile(`/sys/class/net/${device}/address`, 'utf8').catch(() => '')).trim()
+				const ipv4 = addresses?.find((address) => address.family === 'IPv4' && !address.internal)
+				const iface: NetworkInterface = {id: device, mac, type: 'wifi', connected: Boolean(ipv4)}
+				const configured = mac ? configuredStaticSettings[mac] : undefined
+				if (configured) iface.configuredStaticSettings = configured
+				if (ipv4) {
+					iface.ip = ipv4.address
+					iface.subnetPrefix = ipv4.cidr ? Number(ipv4.cidr.split('/')[1]) : undefined
+					iface.ipMethod = 'dhcp'
+				}
+				return iface
+			}),
+		)
 	}
 	const {stdout: deviceOutput} = await $`nmcli --terse --fields DEVICE,TYPE,STATE,CONNECTION device status`
 	const configuredStaticSettings = (await umbreld?.store.get('settings.staticIp')) ?? {}

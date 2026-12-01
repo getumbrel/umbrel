@@ -229,47 +229,46 @@ export default class Apps {
 		// Docker is not available in Termux. Runtime-component apps are started
 		// individually by their native/proot/QEMU supervisors below.
 		if (!isAndroidTermux) {
-		// Attempt to pre-load local Docker images
-		try {
-			// Loop over iamges in /images
-			const images = await fse.readdir(`/images`)
-			await Promise.all(
-				images.map(async (image) => {
-					try {
-						this.logger.log(`Pre-loading local Docker image ${image}`)
-						await $({stdio: 'inherit'})`docker load --input /images/${image}`
-					} catch (error) {
-						this.logger.error(`Failed to pre-load local Docker image ${image}`, error)
-					}
-				}),
-			)
-		} catch (error) {
-			this.logger.error(`Failed to pre-load local Docker images`, error)
-		}
-
-		// Start app environment
-		try {
+			// Attempt to pre-load local Docker images
 			try {
-				await appEnvironment(this.#umbreld, 'up')
+				// Loop over iamges in /images
+				const images = await fse.readdir(`/images`)
+				await Promise.all(
+					images.map(async (image) => {
+						try {
+							this.logger.log(`Pre-loading local Docker image ${image}`)
+							await $({stdio: 'inherit'})`docker load --input /images/${image}`
+						} catch (error) {
+							this.logger.error(`Failed to pre-load local Docker image ${image}`, error)
+						}
+					}),
+				)
 			} catch (error) {
-				this.logger.error(`Failed to start app environment`, error)
-				this.logger.log('Attempting to clean Docker state before retrying...')
-				await this.cleanDockerState()
+				this.logger.error(`Failed to pre-load local Docker images`, error)
 			}
-			await pRetry(() => appEnvironment(this.#umbreld, 'up'), {
-				onFailedAttempt: (error) => {
-					this.logger.error(
-						`Attempt ${error.attemptNumber} starting app environmnet failed. There are ${error.retriesLeft} retries left.`,
-						error,
-					)
-				},
-				retries: 7, // This will do exponential backoff for 1s, 2s, 4s, 8s, 16s, 32s, 64s (~2 minutes total)
-			})
-		} catch (error) {
-			// Log the error but continue to try to bring apps up to make it a less bad failure
-			this.logger.error(`Failed to start app environment`, error)
-		}
 
+			// Start app environment
+			try {
+				try {
+					await appEnvironment(this.#umbreld, 'up')
+				} catch (error) {
+					this.logger.error(`Failed to start app environment`, error)
+					this.logger.log('Attempting to clean Docker state before retrying...')
+					await this.cleanDockerState()
+				}
+				await pRetry(() => appEnvironment(this.#umbreld, 'up'), {
+					onFailedAttempt: (error) => {
+						this.logger.error(
+							`Attempt ${error.attemptNumber} starting app environmnet failed. There are ${error.retriesLeft} retries left.`,
+							error,
+						)
+					},
+					retries: 7, // This will do exponential backoff for 1s, 2s, 4s, 8s, 16s, 32s, 64s (~2 minutes total)
+				})
+			} catch (error) {
+				// Log the error but continue to try to bring apps up to make it a less bad failure
+				this.logger.error(`Failed to start app environment`, error)
+			}
 		}
 		try {
 			// Set permissions for tor data directory

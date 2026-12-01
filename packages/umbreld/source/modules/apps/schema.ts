@@ -169,7 +169,9 @@ export function validateManifest(parsed: unknown): AppManifest {
 	if (parsed.runtimeComponents !== undefined) {
 		const runtimeComponents = AppRuntimeComponentsSchema.safeParse(parsed.runtimeComponents)
 		if (!runtimeComponents.success) {
-			throw new Error(`invalid manifest runtimeComponents: ${runtimeComponents.error.issues.map((issue) => issue.message).join('; ')}`)
+			throw new Error(
+				`invalid manifest runtimeComponents: ${runtimeComponents.error.issues.map((issue) => issue.message).join('; ')}`,
+			)
 		}
 		parsed.runtimeComponents = runtimeComponents.data
 	}

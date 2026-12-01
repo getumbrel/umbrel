@@ -265,8 +265,7 @@ export default class Umbreld {
 			if ((await this.store.get('appRepositories')) === undefined)
 				await this.store.set('appRepositories', [UMBREL_APP_STORE_REPO])
 			if ((await this.store.get('torEnabled')) === undefined) await this.store.set('torEnabled', false)
-			if ((await this.store.get('recentlyOpenedApps')) === undefined)
-				await this.store.set('recentlyOpenedApps', [])
+			if ((await this.store.get('recentlyOpenedApps')) === undefined) await this.store.set('recentlyOpenedApps', [])
 
 			// Files.start() also launches Linux-only services (Samba, mount
 			// watchers and external storage). Create only its harmless directory

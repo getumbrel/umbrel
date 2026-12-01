@@ -66,9 +66,9 @@ async function getMountedPaths() {
 			if (fields.length < 2) continue
 			const mountPath = decodeMountPath(fields[1])
 			if (
-				mountPath.startsWith('/storage/') &&
-				!mountPath.startsWith('/storage/emulated/') &&
-				!mountPath.startsWith('/storage/self/') ||
+				(mountPath.startsWith('/storage/') &&
+					!mountPath.startsWith('/storage/emulated/') &&
+					!mountPath.startsWith('/storage/self/')) ||
 				mountPath.startsWith('/mnt/media_rw/')
 			) {
 				mounted.add(mountPath)

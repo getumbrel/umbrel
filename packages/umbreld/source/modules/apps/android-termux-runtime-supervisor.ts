@@ -78,7 +78,9 @@ export default class AndroidTermuxRuntimeSupervisor {
 		let args = component.args
 		if (component.runtime === 'native-termux') {
 			if (!command.startsWith('./') && !nodePath.isAbsolute(command)) {
-				throw new Error(`[runtime-entrypoint-invalid] Native entrypoint must be a relative path beginning with ./: ${command}`)
+				throw new Error(
+					`[runtime-entrypoint-invalid] Native entrypoint must be a relative path beginning with ./: ${command}`,
+				)
 			}
 			const resolved = await realpath(nodePath.resolve(appRoot, command))
 			if (resolved !== appRoot && !resolved.startsWith(appRoot + nodePath.sep)) {
@@ -128,29 +130,53 @@ export default class AndroidTermuxRuntimeSupervisor {
 			} catch (error) {
 				if (error instanceof Error && error.message.includes('[runtime-qemu-disk-invalid]')) throw error
 				await new Promise<void>((resolve, reject) => {
-					const disk = spawn('qemu-img', ['create', '-f', 'qcow2', diskPath, `${vm.diskSizeGiB}G`], {stdio: 'ignore', shell: false})
+					const disk = spawn('qemu-img', ['create', '-f', 'qcow2', diskPath, `${vm.diskSizeGiB}G`], {
+						stdio: 'ignore',
+						shell: false,
+					})
 					disk.once('error', reject)
-					disk.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`qemu-img exited with code ${code}`)))
+					disk.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`qemu-img exited with code ${code}`))))
 				})
 			}
 			const isX64Guest = component.architecture === 'x64'
 			command = isX64Guest ? 'qemu-system-x86_64' : 'qemu-system-aarch64'
 			const machine = vm.machine ?? (isX64Guest ? 'q35' : 'virt')
 			const networkDevice = isX64Guest ? 'virtio-net-pci,netdev=net0' : 'virtio-net-device,netdev=net0'
-			args = ['-machine', machine, '-cpu', 'max', '-smp', String(vm.cpus), '-m', String(vm.memoryMiB), '-drive', `file=${diskPath},if=virtio,format=qcow2`, '-netdev', 'user,id=net0', '-device', networkDevice, '-nographic', '-monitor', 'none']
+			args = [
+				'-machine',
+				machine,
+				'-cpu',
+				'max',
+				'-smp',
+				String(vm.cpus),
+				'-m',
+				String(vm.memoryMiB),
+				'-drive',
+				`file=${diskPath},if=virtio,format=qcow2`,
+				'-netdev',
+				'user,id=net0',
+				'-device',
+				networkDevice,
+				'-nographic',
+				'-monitor',
+				'none',
+			]
 			if (vm.firmware) {
 				const firmware = await realpath(nodePath.resolve(appRoot, vm.firmware))
-				if (firmware === appRoot || !firmware.startsWith(appRoot + nodePath.sep)) throw new Error('[runtime-qemu-firmware-invalid] Firmware escapes the app directory')
+				if (firmware === appRoot || !firmware.startsWith(appRoot + nodePath.sep))
+					throw new Error('[runtime-qemu-firmware-invalid] Firmware escapes the app directory')
 				args.push('-bios', firmware)
 			}
 			if (vm.kernel) {
 				const kernel = await realpath(nodePath.resolve(appRoot, vm.kernel))
-				if (kernel === appRoot || !kernel.startsWith(appRoot + nodePath.sep)) throw new Error('[runtime-qemu-kernel-invalid] Kernel escapes the app directory')
+				if (kernel === appRoot || !kernel.startsWith(appRoot + nodePath.sep))
+					throw new Error('[runtime-qemu-kernel-invalid] Kernel escapes the app directory')
 				args.push('-kernel', kernel)
 			}
 			if (vm.initrd) {
 				const initrd = await realpath(nodePath.resolve(appRoot, vm.initrd))
-				if (initrd === appRoot || !initrd.startsWith(appRoot + nodePath.sep)) throw new Error('[runtime-qemu-initrd-invalid] Initrd escapes the app directory')
+				if (initrd === appRoot || !initrd.startsWith(appRoot + nodePath.sep))
+					throw new Error('[runtime-qemu-initrd-invalid] Initrd escapes the app directory')
 				args.push('-initrd', initrd)
 			}
 			if (vm.kernelArgs) args.push('-append', vm.kernelArgs)

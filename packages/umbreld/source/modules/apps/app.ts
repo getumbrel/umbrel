@@ -635,7 +635,12 @@ export default class App {
 				continue
 			}
 			try {
-				const status = await this.#androidRuntime.start({appId: this.id, appDirectory: this.dataDirectory, dataDirectory: nodePath.join(this.dataDirectory, 'data'), component})
+				const status = await this.#androidRuntime.start({
+					appId: this.id,
+					appDirectory: this.dataDirectory,
+					dataDirectory: nodePath.join(this.dataDirectory, 'data'),
+					component,
+				})
 				if (status.state === 'running' || status.state === 'starting') started.add(component.id)
 				else failed.add(component.id)
 			} catch (error) {
@@ -643,7 +648,8 @@ export default class App {
 				this.logger.error(`Runtime component ${component.id} could not start (${component.runtime})`, error)
 			}
 		}
-		if (started.size === 0 && failed.size > 0) throw new Error(`No runtime component could start for app ${this.id}; inspect the app runtime logs`)
+		if (started.size === 0 && failed.size > 0)
+			throw new Error(`No runtime component could start for app ${this.id}; inspect the app runtime logs`)
 		return {started: [...started], failed: [...failed]}
 	}
 
@@ -2519,7 +2525,9 @@ export default class App {
 			const manifest = await this.readManifest()
 			if (isAndroidTermux) {
 				if (!manifest.runtimeComponents?.length) {
-					throw new Error(`App '${this.id}' has no Android Termux runtime manifest; Docker-only apps cannot be updated here`)
+					throw new Error(
+						`App '${this.id}' has no Android Termux runtime manifest; Docker-only apps cannot be updated here`,
+					)
 				}
 				await this.#androidRuntime.stopApp(this.id)
 				if (runtimeTemplatePath) {
@@ -2595,7 +2603,9 @@ export default class App {
 				const manifest = await this.readManifest()
 				if (isAndroidTermux) {
 					if (!manifest.runtimeComponents?.length) {
-						throw new Error(`App '${this.id}' has no Android Termux runtime manifest; Docker-only apps cannot start here`)
+						throw new Error(
+							`App '${this.id}' has no Android Termux runtime manifest; Docker-only apps cannot start here`,
+						)
 					}
 					await this.#startAndroidRuntimeComponents(manifest.runtimeComponents)
 					return
@@ -2687,7 +2697,9 @@ export default class App {
 				const manifest = await this.readManifest()
 				if (isAndroidTermux) {
 					if (!manifest.runtimeComponents?.length) {
-						throw new Error(`App '${this.id}' has no Android Termux runtime manifest; Docker-only apps cannot restart here`)
+						throw new Error(
+							`App '${this.id}' has no Android Termux runtime manifest; Docker-only apps cannot restart here`,
+						)
 					}
 					await this.#androidRuntime.stopApp(this.id)
 					await this.#startAndroidRuntimeComponents(manifest.runtimeComponents)
@@ -2733,20 +2745,20 @@ export default class App {
 			if (isAndroidTermux) {
 				if (await this.#hasAndroidRuntimeComponents()) await this.#androidRuntime.stopApp(this.id)
 			} else {
-			await pRetry(() => this.#runAppScript('stop'), {
-				onFailedAttempt: (error) => {
-					this.logger.error(
-						`Attempt ${error.attemptNumber} stopping app ${this.id} failed. There are ${error.retriesLeft} retries left.`,
-						error,
-					)
-				},
-				retries: 2,
-			}).catch((error) => {
-				// A malformed storage record must not make local container teardown and
-				// uninstall impossible. force-stop below performs the hook-free teardown.
-				this.logger.error(`Could not run stop hooks while uninstalling ${this.id}; forcing container teardown`, error)
-			})
-			await this.#runAppScript('force-stop', true, {fallbackToInternal: true})
+				await pRetry(() => this.#runAppScript('stop'), {
+					onFailedAttempt: (error) => {
+						this.logger.error(
+							`Attempt ${error.attemptNumber} stopping app ${this.id} failed. There are ${error.retriesLeft} retries left.`,
+							error,
+						)
+					},
+					retries: 2,
+				}).catch((error) => {
+					// A malformed storage record must not make local container teardown and
+					// uninstall impossible. force-stop below performs the hook-free teardown.
+					this.logger.error(`Could not run stop hooks while uninstalling ${this.id}; forcing container teardown`, error)
+				})
+				await this.#runAppScript('force-stop', true, {fallbackToInternal: true})
 			}
 			// Revoke references before deleting app data so a later reinstall cannot
 			// inherit favorites or access granted to the previous installation.

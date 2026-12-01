@@ -17,7 +17,13 @@ import {reboot} from '../system/system.ts'
 import {setSystemStatus} from '../system/routes.ts'
 import {sandboxed} from '../utilities/sandbox.ts'
 
-type MigrationDrive = { device: string; isUSB: boolean; isRemovable: boolean; isSystem: boolean; mountpoints: {path: string}[] }
+type MigrationDrive = {
+	device: string
+	isUSB: boolean
+	isRemovable: boolean
+	isSystem: boolean
+	mountpoints: {path: string}[]
+}
 async function listMigrationDrives(): Promise<MigrationDrive[]> {
 	if (isAndroidTermux) return (await import('../../platforms/android-termux/compat/drivelist.ts')).list()
 	const {default: drivelist} = await import('drivelist')

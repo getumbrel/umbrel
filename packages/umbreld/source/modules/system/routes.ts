@@ -161,13 +161,17 @@ export default router({
 					if (supervisorAlive || updaterAlive) return 'updating' as const
 					// Older releases did not record process ownership. A missing/dead
 					// owner means this is an abandoned flag, not an active update.
-					await fse.writeJson(updatePath, {
-						running: false,
-						progress: 0,
-						description: 'A atualização anterior foi interrompida.',
-						error: false,
-						completed: false,
-					}, {spaces: 2})
+					await fse.writeJson(
+						updatePath,
+						{
+							running: false,
+							progress: 0,
+							description: 'A atualização anterior foi interrompida.',
+							error: false,
+							completed: false,
+						},
+						{spaces: 2},
+					)
 				} else if (update.error) {
 					return 'updating' as const
 				}
