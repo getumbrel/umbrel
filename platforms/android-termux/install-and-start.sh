@@ -35,9 +35,12 @@ if [[ "${UMBREL_SKIP_ENGINE_BUILD:-0}" != "1" ]]; then
   pkg install -y golang
 fi
 
+UMBREL_CLONED=0
+MOBY_CLONED=0
 if [[ ! -d "$ROOT/.git" ]]; then
   say "Baixando Umbrel Android..."
   git clone --branch "$UMBREL_BRANCH" --single-branch "$UMBREL_REPO" "$ROOT"
+  UMBREL_CLONED=1
 else
   say "Mantendo a versão existente do Umbrel Android (branch: $(git -C "$ROOT" branch --show-current)). Nenhuma atualização será baixada automaticamente."
   ROOT_BRANCH="$(git -C "$ROOT" branch --show-current)"
@@ -47,6 +50,7 @@ fi
 if [[ ! -d "$MOBY_ROOT/.git" ]]; then
   say "Baixando o motor Moby/Termux..."
   git clone --branch "$MOBY_BRANCH" --single-branch "$MOBY_REPO" "$MOBY_ROOT"
+  MOBY_CLONED=1
 else
   say "Mantendo a versão existente do motor Moby/Termux (branch: $(git -C "$MOBY_ROOT" branch --show-current)). Nenhuma atualização será baixada automaticamente."
   MOBY_BRANCH="$(git -C "$MOBY_ROOT" branch --show-current)"
@@ -55,6 +59,16 @@ fi
 
 say "Instalando dependências completas da plataforma (PRoot, QEMU, OpenSSL e utilitários)..."
 bash "$ROOT/platforms/android-termux/install.sh"
+
+if [[ "$UMBREL_CLONED" == "1" || "$MOBY_CLONED" == "1" ]]; then
+  say "Verificando certificado do pacote Android Termux..."
+  git -C "$ROOT" fetch --no-tags origin "$UMBREL_BRANCH"
+  git -C "$MOBY_ROOT" fetch --no-tags origin "$MOBY_BRANCH"
+  [[ -s "$ROOT/platforms/android-termux/verify-update-manifest.sh" ]] || fail "Verificador de assinatura ausente no pacote."
+  bash "$ROOT/platforms/android-termux/verify-update-manifest.sh" \
+    "$ROOT" "$MOBY_ROOT" "$UMBREL_BRANCH" "$MOBY_BRANCH" \
+    "origin/$UMBREL_BRANCH" "origin/$MOBY_BRANCH" || fail "Pacote sem assinatura válida. A instalação foi bloqueada."
+fi
 
 mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
 if [[ "${UMBREL_SKIP_ENGINE_BUILD:-0}" == "1" ]]; then
