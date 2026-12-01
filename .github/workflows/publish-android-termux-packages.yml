@@ -186,7 +186,7 @@ jobs:
             }' > dist/manifest.json
           (
             cd dist
-            sha256sum umbrel-android-termux.tar.gz termux-engine-android-arm64 > SHA256SUMS
+            sha256sum termux-engine-android-arm64 > SHA256SUMS
           )
 
       - name: Sign package manifest
