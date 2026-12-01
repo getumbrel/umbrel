@@ -126,7 +126,6 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p dist
-          git -C umbrel archive --format=tar.gz --prefix=umbrel/ "$UMBREL_SHA" -- . ':(exclude)packages/os' > dist/umbrel-android-termux.tar.gz
           UMBREL_BRANCH="$GITHUB_REF_NAME"
           MOBY_BRANCH="android-termux"
           BRANCH_MANIFEST="umbrel/platforms/android-termux/protected-updates/current/manifest.json"
@@ -135,6 +134,7 @@ jobs:
           BRANCH_MANIFEST_COMMIT="$(git -C umbrel rev-parse HEAD)"
           git -C umbrel cat-file -e "$UMBREL_SHA^{commit}"
           git -C moby cat-file -e "$MOBY_SHA^{commit}"
+          git -C umbrel archive --format=tar.gz --prefix=umbrel/ "$UMBREL_SHA" -- . ':(exclude)packages/os' > dist/umbrel-android-termux.tar.gz
           BRANCH_JUSTIFICATION="$(jq -r '.justification' "$BRANCH_MANIFEST")"
           JUSTIFICATION="${INPUT_JUSTIFICATION:-$BRANCH_JUSTIFICATION}"
           test -n "$JUSTIFICATION"
@@ -149,6 +149,9 @@ jobs:
             --arg mobyBranch "$MOBY_BRANCH" \
             --arg umbrelSha "$UMBREL_SHA" \
             --arg mobySha "$MOBY_SHA" \
+            --arg branchManifestCommit "$BRANCH_MANIFEST_COMMIT" \
+            --argjson releaseCounter "$GITHUB_RUN_NUMBER" \
+            --argjson releaseAttempt "$GITHUB_RUN_ATTEMPT" \
             --arg reason "$JUSTIFICATION" \
             --arg issuedBy "$GITHUB_ACTOR" \
             --arg issuedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
