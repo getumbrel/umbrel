@@ -9,6 +9,7 @@ import dgram from 'node:dgram'
 import http from 'node:http'
 import net from 'node:net'
 import {randomBytes} from 'node:crypto'
+import {isPidEntry, formatPidFile} from './runtime/process-utils.mjs'
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..')
 const SCRIPT = path.join(ROOT, 'platforms/android-termux/ui-dev.sh')
@@ -129,7 +130,7 @@ async function saveState() {
 async function findEnginePid() {
   const entries=await readdir('/proc').catch(()=>[])
   for(const entry of entries) {
-    if(!/^\\d+$/.test(entry)) continue
+    if(!isPidEntry(entry)) continue
     const cmd=await readFile('/proc/'+entry+'/cmdline','utf8').catch(()=> '')
     if(cmd.includes(ENGINE_BIN) && cmd.includes(ENGINE_ROOT)) return Number(entry)
   }
@@ -167,7 +168,7 @@ async function startEngine() {
   if(await findEnginePid()) {
     const pid=await findEnginePid()
     await mkdir(ENGINE_ROOT,{recursive:true})
-    await writeFile(ENGINE_PIDFILE,String(pid)+'\\n',{mode:0o600})
+    await writeFile(ENGINE_PIDFILE,formatPidFile(pid),{mode:0o600})
     return
   }
   if(await enginePing()) {
@@ -180,7 +181,7 @@ async function startEngine() {
   if(spawnError) { line('[engine] Não foi possível iniciar o motor: '+spawnError.message); return }
   proc.unref()
   await mkdir(ENGINE_ROOT,{recursive:true})
-  await writeFile(ENGINE_PIDFILE,String(proc.pid)+'\\n',{mode:0o600})
+  await writeFile(ENGINE_PIDFILE,formatPidFile(proc.pid),{mode:0o600})
   for(let i=0;i<50;i++) {
     if(await enginePing()) { line('[engine] Termux Engine ativo.'); return }
     if(proc.exitCode!==null) break
