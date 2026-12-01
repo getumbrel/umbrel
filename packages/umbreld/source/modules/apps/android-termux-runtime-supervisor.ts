@@ -88,7 +88,7 @@ export default class AndroidTermuxRuntimeSupervisor {
 			await mkdir(nodePath.dirname(diskPath), {recursive: true})
 			try { await access(diskPath) } catch {
 				await new Promise<void>((resolve, reject) => {
-					const disk = spawn('qemu-img', ['create', '-f', 'qcow2', diskPath, ${vm.diskSizeGiB}G], {stdio: 'ignore', shell: false})
+					const disk = spawn('qemu-img', ['create', '-f', 'qcow2', diskPath, `${vm.diskSizeGiB}G`], {stdio: 'ignore', shell: false})
 					disk.once('error', reject)
 					disk.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`qemu-img exited with code ${code}`)))
 				})
