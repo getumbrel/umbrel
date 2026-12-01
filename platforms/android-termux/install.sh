@@ -25,10 +25,10 @@ pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proo
 # continua e o Umbrel pode ser testado sem máquinas virtuais.
 if [[ "${UMBREL_SKIP_QEMU_INSTALL:-0}" != "1" ]]; then
   say "Tentando instalar suporte QEMU opcional..."
-  if pkg install -y qemu-system-aarch64-headless qemu-system-x86-64-headless qemu-utils; then
-    say "Pacotes QEMU instalados."
+  if pkg install -y qemu-system-aarch64-headless qemu-utils ovmf; then
+    say "Pacotes QEMU ARM64, qemu-img e firmware UEFI instalados."
   else
-    say "AVISO: QEMU não foi instalado neste mirror. O painel e o backend ainda podem ser testados; componentes qemu-vm ficarão indisponíveis."
+    say "AVISO: QEMU/OVMF não foram instalados neste mirror. O painel ainda abre, mas Máquinas ficará indisponível."
   fi
 else
   say "QEMU ignorado por UMBREL_SKIP_QEMU_INSTALL=1."
