@@ -59,7 +59,7 @@ export function planAppRuntime(
 	capabilities: AppRuntimeCapabilities,
 	architecture: 'arm64' | 'x64',
 ): AppRuntimePlan[] {
-	return components.map((component) => {
+	return components.map((component): AppRuntimePlan => {
 		if (component.architecture !== 'any' && component.architecture !== architecture) {
 			return {
 				componentId: component.id,
