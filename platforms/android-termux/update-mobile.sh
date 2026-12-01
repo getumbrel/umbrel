@@ -1,7 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
 
-BRANCH="android-termux"
+UMBREL_BRANCH="${UMBREL_BRANCH:-}"
+MOBY_BRANCH="${MOBY_BRANCH:-}"
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
 MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
 ENGINE_OUT="$MOBY_ROOT/dist/termux-engine"
@@ -95,6 +96,11 @@ trap on_exit EXIT
 [[ "${PREFIX:-}" == *com.termux* ]] || fail "Execute no Termux nativo."
 for bin in git node npm go curl tar sha256sum; do command -v "$bin" >/dev/null 2>&1 || fail "Ferramenta ausente: $bin. Execute o instalador primeiro."; done
 [[ -d "$ROOT/.git" && -d "$MOBY_ROOT/.git" ]] || fail "Umbrel ou motor não encontrado. Execute install-and-start.sh primeiro."
+UMBREL_BRANCH="${UMBREL_BRANCH:-$(git -C "$ROOT" branch --show-current)}"
+MOBY_BRANCH="${MOBY_BRANCH:-$(git -C "$MOBY_ROOT" branch --show-current)}"
+[[ "$UMBREL_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$UMBREL_BRANCH" != *".."* ]] || fail "Branch do Umbrel inválida."
+[[ "$MOBY_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$MOBY_BRANCH" != *".."* ]] || fail "Branch do motor inválida."
+export UMBREL_BRANCH MOBY_BRANCH
 
 # Refuse to fetch from a substituted repository. HTTPS and SSH GitHub URLs are
 # accepted, but the owner/repository identity is fixed for this distribution.
@@ -128,10 +134,10 @@ for port in 3000 3001; do
     fail "Umbrel parece estar rodando na porta $port. Encerre o Umbrel antes de atualizar."
   fi
 done
-for dir in "$ROOT" "$MOBY_ROOT"; do
-  [[ -z "$(git -C "$dir" status --porcelain)" ]] || fail "Há alterações locais em $dir. O atualizador não vai sobrescrevê-las."
-  [[ "$(git -C "$dir" branch --show-current)" == "$BRANCH" ]] || fail "$dir não está na branch $BRANCH."
-done
+[[ -z "$(git -C "$ROOT" status --porcelain)" ]] || fail "Há alterações locais em $ROOT. O atualizador não vai sobrescrevê-las."
+[[ -z "$(git -C "$MOBY_ROOT" status --porcelain)" ]] || fail "Há alterações locais em $MOBY_ROOT. O atualizador não vai sobrescrevê-las."
+[[ "$(git -C "$ROOT" branch --show-current)" == "$UMBREL_BRANCH" ]] || fail "$ROOT não está na branch $UMBREL_BRANCH."
+[[ "$(git -C "$MOBY_ROOT" branch --show-current)" == "$MOBY_BRANCH" ]] || fail "$MOBY_ROOT não está na branch $MOBY_BRANCH."
 if [[ "${UMBREL_UPDATER_REEXEC:-0}" != "1" ]]; then
   OLD_UMBREL="$(git -C "$ROOT" rev-parse HEAD)"
   OLD_MOBY="$(git -C "$MOBY_ROOT" rev-parse HEAD)"
@@ -200,17 +206,17 @@ else
 fi
 
 say "Buscando atualizações oficiais do Umbrel Mobile..."
-git -C "$ROOT" fetch --no-tags origin "$BRANCH"
-git -C "$MOBY_ROOT" fetch --no-tags origin "$BRANCH"
+git -C "$ROOT" fetch --no-tags origin "$UMBREL_BRANCH"
+git -C "$MOBY_ROOT" fetch --no-tags origin "$MOBY_BRANCH"
 git -C "$ROOT" fsck --full --no-reflogs --connectivity-only >/dev/null || fail "Objetos recebidos do Umbrel falharam na verificação Git."
 git -C "$MOBY_ROOT" fsck --full --no-reflogs --connectivity-only >/dev/null || fail "Objetos recebidos do motor falharam na verificação Git."
 
 # SHA-256 protects the local backup from accidental corruption; only the signed
 # Ed25519 manifest authenticates code and protected updater/installer changes.
 bash "$ROOT/platforms/android-termux/verify-update-manifest.sh" \
-  "$ROOT" "$MOBY_ROOT" "$BRANCH" "origin/$BRANCH" "origin/$BRANCH" || fail "Pacote de atualização não certificado; nenhum código foi alterado."
-SIGNED_UMBREL_SHA="$(git -C "$ROOT" rev-parse "origin/$BRANCH")"
-SIGNED_MOBY_SHA="$(git -C "$MOBY_ROOT" rev-parse "origin/$BRANCH")"
+  "$ROOT" "$MOBY_ROOT" "$UMBREL_BRANCH" "$MOBY_BRANCH" "origin/$UMBREL_BRANCH" "origin/$MOBY_BRANCH" || fail "Pacote de atualização não certificado; nenhum código foi alterado."
+SIGNED_UMBREL_SHA="$(git -C "$ROOT" rev-parse "origin/$UMBREL_BRANCH")"
+SIGNED_MOBY_SHA="$(git -C "$MOBY_ROOT" rev-parse "origin/$MOBY_BRANCH")"
 if [[ -n "${UMBREL_EXPECTED_UMBREL_SHA:-}" && "$SIGNED_UMBREL_SHA" != "$UMBREL_EXPECTED_UMBREL_SHA" ]]; then
   fail "A branch do Umbrel mudou depois da verificação. Verifique novamente."
 fi
