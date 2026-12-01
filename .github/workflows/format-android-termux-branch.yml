@@ -1,0 +1,37 @@
+name: Format Android Termux branch
+on:
+  push:
+    branches:
+      - feature/android-termux-machines-safe-updater
+    paths:
+      - ".github/workflows/format-android-termux-branch.yml"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/android-termux-machines-safe-updater
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Umbreld formatter
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix packages/umbreld
+      - name: Install UI formatter
+        run: npm ci --ignore-scripts --prefix packages/ui
+      - name: Format changed Umbreld files
+        run: ./packages/umbreld/node_modules/.bin/prettier --write packages/umbreld/source/modules/apps/app.ts packages/umbreld/source/modules/apps/routes.ts
+      - name: Format changed UI files
+        run: ./packages/ui/node_modules/.bin/prettier --write packages/ui/src/modules/app-store/app-page/app-settings-advanced.tsx packages/ui/src/modules/app-store/app-page/app-settings-dialog.tsx
+      - name: Commit formatting
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packages/umbreld/source/modules/apps/app.ts packages/umbreld/source/modules/apps/routes.ts packages/ui/src/modules/app-store/app-page/app-settings-advanced.tsx packages/ui/src/modules/app-store/app-page/app-settings-dialog.tsx
+          if ! git diff --cached --quiet; then
+            git commit -m "Format Android Termux runtime changes"
+            git push origin HEAD:feature/android-termux-machines-safe-updater
+          fi
