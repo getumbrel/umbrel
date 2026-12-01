@@ -33,6 +33,8 @@ jobs:
           git add packages/umbreld/source/modules/apps/app.ts packages/umbreld/source/modules/apps/routes.ts packages/umbreld/source/modules/apps/android-termux-runtime-supervisor.unit.test.ts packages/ui/src/modules/app-store/app-page/app-settings-advanced.tsx packages/ui/src/modules/app-store/app-page/app-settings-dialog.tsx
           if ! git diff --cached --quiet; then
             git commit -m "Format Android Termux runtime changes"
+            git stash push --include-untracked -m formatter-temporary-files
             git pull --rebase origin feature/android-termux-machines-safe-updater
+            git stash drop
             git push origin HEAD:feature/android-termux-machines-safe-updater
           fi
