@@ -148,7 +148,7 @@ tar -xzf "$SELECTED/umbrel-android-termux.tar.gz" -C "$STAGE" --no-same-owner --
 [[ -f "$STAGE/umbrel/platforms/android-termux/console.mjs" ]] || fail "O pacote Umbrel está incompleto."
 mv "$STAGE/umbrel" "$ROOT"
 mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
-ELF_MACHINE="$(od -An -t x1 -j18 -N2 "$SELECTED/termux-engine-android-arm64" | tr -d ' \\n')"
+ELF_MACHINE="$(od -An -t x1 -j18 -N2 "$SELECTED/termux-engine-android-arm64" | tr -d '[:space:]')"
 [[ "$ELF_MACHINE" == "b700" ]] || fail "O motor publicado não é ELF AArch64."
 install -m 0755 "$SELECTED/termux-engine-android-arm64" "$MOBY_ROOT/dist/termux-engine"
 printf '%s\n' "$TAG" > "$ROOT/platforms/android-termux/installed-package-release.txt"
