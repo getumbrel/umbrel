@@ -4,7 +4,7 @@ set -Eeuo pipefail
 OWNER="brawlstarsarthurgg415-byte"
 UMBREL_REPO="https://github.com/${OWNER}/umbrel-on-android.git"
 MOBY_REPO="https://github.com/${OWNER}/moby-for-umbrel-on-android.git"
-UMBREL_BRANCH="${UMBREL_BRANCH:-feature/android-termux-machines-safe-updater}"
+UMBREL_BRANCH="${UMBREL_BRANCH:-android-termux}"
 MOBY_BRANCH="${MOBY_BRANCH:-android-termux}"
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
 MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
