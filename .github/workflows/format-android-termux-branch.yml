@@ -25,7 +25,7 @@ jobs:
       - name: Format changed Umbreld files
         run: ./packages/umbreld/node_modules/.bin/prettier --write packages/umbreld/source/modules/apps/app.ts packages/umbreld/source/modules/apps/routes.ts
       - name: Format changed UI files
-        run: ./packages/ui/node_modules/.bin/prettier --write packages/ui/src/modules/app-store/app-page/app-settings-advanced.tsx packages/ui/src/modules/app-store/app-page/app-settings-dialog.tsx
+        run: cd packages/ui && ./node_modules/.bin/prettier --write src/modules/app-store/app-page/app-settings-advanced.tsx src/modules/app-store/app-page/app-settings-dialog.tsx
       - name: Commit formatting
         run: |
           git config user.name "github-actions[bot]"
