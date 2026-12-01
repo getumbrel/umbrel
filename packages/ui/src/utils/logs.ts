@@ -10,11 +10,11 @@ function serializeLogValue(value: any): any {
 	if (Array.isArray(value)) return value.map(serializeLogValue)
 	if (value && typeof value === 'object') {
 		try {
-			return JSON.parse(JSON.stringify(value, (_key, nested) =>
-				nested instanceof Error
-					? {name: nested.name, message: nested.message, stack: nested.stack}
-					: nested,
-			))
+			return JSON.parse(
+				JSON.stringify(value, (_key, nested) =>
+					nested instanceof Error ? {name: nested.name, message: nested.message, stack: nested.stack} : nested,
+				),
+			)
 		} catch {
 			return String(value)
 		}

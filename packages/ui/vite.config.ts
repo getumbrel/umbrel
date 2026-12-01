@@ -17,7 +17,6 @@ const imageToolsPlugin =
 				include: /src\/features\/files\/assets\/file-items-thumbnails\/[^?]+\.svg(\?.*)?$/,
 			})
 
-
 export default defineConfig({
 	plugins: [
 		tailwindcss(),

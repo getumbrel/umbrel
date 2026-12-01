@@ -43,7 +43,12 @@ describe('AppRuntimeComponentsSchema', () => {
 
 	it('rejects an initrd without a kernel', () => {
 		const result = AppRuntimeComponentsSchema.safeParse([
-			{id: 'vm', runtime: 'qemu-vm', entrypoint: 'qemu-system-aarch64', qemu: {diskImage: 'vm.qcow2', firmware: 'firmware.fd', initrd: 'initrd.img'}},
+			{
+				id: 'vm',
+				runtime: 'qemu-vm',
+				entrypoint: 'qemu-system-aarch64',
+				qemu: {diskImage: 'vm.qcow2', firmware: 'firmware.fd', initrd: 'initrd.img'},
+			},
 		])
 		expect(result.success).toBe(false)
 	})
