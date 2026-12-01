@@ -59,6 +59,7 @@ export default class Apps {
 	}
 
 	async #cleanUnusedImages() {
+		if (isAndroidTermux) return
 		// Include persisted IDs as well as instances: a missing config or a partial
 		// install must never silently drop an installed app from the keep set.
 		const installedIds = await this.#umbreld.store.get('apps')
@@ -225,6 +226,9 @@ export default class Apps {
 			this.#umbreld.eventBus.on('files:network-storage:change', onStorageChange),
 		)
 
+		// Docker is not available in Termux. Runtime-component apps are started
+		// individually by their native/proot/QEMU supervisors below.
+		if (!isAndroidTermux) {
 		// Attempt to pre-load local Docker images
 		try {
 			// Loop over iamges in /images
@@ -266,6 +270,7 @@ export default class Apps {
 			this.logger.error(`Failed to start app environment`, error)
 		}
 
+		}
 		try {
 			// Set permissions for tor data directory
 			await $`sudo chown -R 1000:1000 ${this.#umbreld.dataDirectory}/tor`
@@ -1007,7 +1012,7 @@ export default class Apps {
 			// We quickly try to start the app env before installing the app. In most normal cases
 			// this just quickly returns and does nothing since the app env is already running.
 			// However in the case where the app env is down this ensures we start it again.
-			await appEnvironment(this.#umbreld, 'up')
+			if (!isAndroidTermux || !manifest.runtimeComponents?.length) await appEnvironment(this.#umbreld, 'up')
 			await app.install({dependencies, folderAccess})
 		} catch (error) {
 			this.logger.error(`Failed to install app ${appId}`, error)
@@ -1100,7 +1105,8 @@ export default class Apps {
 		// We quickly try to start the app env before starting the app. In most normal cases
 		// this just quickly returns and does nothing since the app env is already running.
 		// However in the case where the app env is down this ensures we start it again.
-		await appEnvironment(this.#umbreld, 'up')
+		const manifest = await app.readManifest()
+		if (!isAndroidTermux || !manifest.runtimeComponents?.length) await appEnvironment(this.#umbreld, 'up')
 		return app.start()
 	}
 
@@ -1115,7 +1121,8 @@ export default class Apps {
 		// We quickly try to start the app env before restarting the app. In most normal cases
 		// this just quickly returns and does nothing since the app env is already running.
 		// However in the case where the app env is down this ensures we start it again.
-		await appEnvironment(this.#umbreld, 'up')
+		const manifest = await app.readManifest()
+		if (!isAndroidTermux || !manifest.runtimeComponents?.length) await appEnvironment(this.#umbreld, 'up')
 		return app.restart()
 	}
 
