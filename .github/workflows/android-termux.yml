@@ -37,6 +37,9 @@ jobs:
       - name: Typecheck Umbreld
         run: npm run typecheck --prefix packages/umbreld
 
+      - name: Test hybrid runtime manifest and planning
+        run: npm run test --prefix packages/umbreld -- source/modules/apps/runtime-components.unit.test.ts
+
       - name: Check shell syntax
         run: |
           bash -n platforms/android-termux/install.sh
