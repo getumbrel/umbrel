@@ -1,5 +1,5 @@
 import {spawn, type ChildProcess} from 'node:child_process'
-import {mkdir, open, realpath} from 'node:fs/promises'
+import {access, mkdir, open, realpath} from 'node:fs/promises'
 import nodePath from 'node:path'
 
 import type {AppRuntimeComponent} from './runtime-components.ts'
@@ -78,6 +78,29 @@ export default class AndroidTermuxRuntimeSupervisor {
 			}
 			command = 'proot'
 			args = ['-0', '-r', rootfs, '-w', '/', '-b', `${appRoot}:/app`, '-b', `${dataRoot}:/app-data`, '--', component.entrypoint, ...component.args]
+		} else if (component.runtime === 'qemu-vm') {
+			const vm = component.qemu
+			if (!vm) throw new Error('[runtime-qemu-config-missing] QEMU VM configuration is required')
+			const diskPath = nodePath.resolve(dataRoot, vm.diskImage)
+			if (diskPath !== dataRoot && !diskPath.startsWith(dataRoot + nodePath.sep)) {
+				throw new Error('[runtime-qemu-disk-invalid] VM disk must stay inside the app data directory')
+			}
+			await mkdir(nodePath.dirname(diskPath), {recursive: true})
+			try { await access(diskPath) } catch {
+				await new Promise<void>((resolve, reject) => {
+					const disk = spawn('qemu-img', ['create', '-f', 'qcow2', diskPath, ${vm.diskSizeGiB}G], {stdio: 'ignore', shell: false})
+					disk.once('error', reject)
+					disk.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`qemu-img exited with code ${code}`)))
+				})
+			}
+			command = 'qemu-system-aarch64'
+			args = ['-machine', vm.machine, '-cpu', 'max', '-smp', String(vm.cpus), '-m', String(vm.memoryMiB), '-drive', `file=${diskPath},if=virtio,format=qcow2`, '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0', '-nographic', '-monitor', 'none']
+			if (vm.firmware) {
+				const firmware = await realpath(nodePath.resolve(appRoot, vm.firmware))
+				if (firmware !== appRoot && !firmware.startsWith(appRoot + nodePath.sep)) throw new Error('[runtime-qemu-firmware-invalid] Firmware escapes the app directory')
+				args.push('-bios', firmware)
+			}
+			args.push(...component.args)
 		} else if (!nodePath.isAbsolute(command) && command.includes('/')) {
 			throw new Error('[runtime-qemu-invalid] QEMU binary must be an absolute path or a command on PATH')
 		}
