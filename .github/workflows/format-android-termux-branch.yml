@@ -5,6 +5,7 @@ on:
       - feature/android-termux-machines-safe-updater
     paths:
       - ".github/workflows/format-android-termux-branch.yml"
+      - "packages/umbreld/source/modules/apps/android-termux-runtime-supervisor.unit.test.ts"
   workflow_dispatch:
 permissions:
   contents: write
