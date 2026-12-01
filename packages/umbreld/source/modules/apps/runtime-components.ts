@@ -29,13 +29,43 @@ export const AppRuntimeComponentsSchema = z.array(AppRuntimeComponentSchema).min
 		}
 		ids.add(component.id)
 	}
+	const byId = new Map(components.map((component) => [component.id, component]))
 	for (const [index, component] of components.entries()) {
 		for (const dependency of component.dependsOn) {
-			if (!components.some((candidate) => candidate.id === dependency)) {
+			if (!byId.has(dependency)) {
 				context.addIssue({code: z.ZodIssueCode.custom, message: `Unknown component dependency: ${dependency}`, path: [index, 'dependsOn']})
 			}
 		}
 	}
+
+	// Reject dependency cycles before a supervisor can deadlock while starting
+	// components. Use a three-colour DFS so shared dependencies remain valid.
+	const visiting = new Set<string>()
+	const visited = new Set<string>()
+	const reported = new Set<string>()
+	const visit = (id: string, trail: string[]) => {
+		if (visiting.has(id)) {
+			const cycleStart = trail.indexOf(id)
+			const cycle = [...trail.slice(cycleStart), id].join(' -> ')
+			if (!reported.has(cycle)) {
+				reported.add(cycle)
+				context.addIssue({
+					code: z.ZodIssueCode.custom,
+					message: `Runtime component dependency cycle: ${cycle}`,
+					path: [components.findIndex((component) => component.id === id), 'dependsOn'],
+				})
+			}
+			return
+		}
+		if (visited.has(id)) return
+		const component = byId.get(id)
+		if (!component) return
+		visiting.add(id)
+		for (const dependency of component.dependsOn) visit(dependency, [...trail, id])
+		visiting.delete(id)
+		visited.add(id)
+	}
+	for (const component of components) visit(component.id, [])
 })
 
 export type AppRuntimeComponent = z.infer<typeof AppRuntimeComponentSchema>
