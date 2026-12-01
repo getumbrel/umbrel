@@ -1,7 +1,12 @@
-import BetterSqlite3 from 'better-sqlite3'
-import {expect, test} from 'vitest'
+import nodePath from 'node:path'
 
+import BetterSqlite3 from 'better-sqlite3'
+import fse from 'fs-extra'
+import {afterAll, expect, test} from 'vitest'
+
+import EmbeddingsStore from '../files/embeddings-store.ts'
 import {fileIndexMigrations, migrateFileIndex} from '../files/file-index/migrations.ts'
+import temporaryDirectory from '../utilities/temporary-directory.ts'
 
 import {
 	migratePhotos,
@@ -9,6 +14,9 @@ import {
 	PHOTOS_SCHEMA_VERSION,
 	UnsupportedPhotosSchemaError,
 } from './migrations.ts'
+
+const temporary = temporaryDirectory()
+afterAll(() => temporary.destroyRoot())
 
 test('creates and idempotently migrates the durable Photos schema', () => {
 	const database = new BetterSqlite3(':memory:')
@@ -46,6 +54,7 @@ test('creates and idempotently migrates the durable Photos schema', () => {
 		{module: PHOTOS_MIGRATION_MODULE, version: 10},
 		{module: PHOTOS_MIGRATION_MODULE, version: 11},
 		{module: PHOTOS_MIGRATION_MODULE, version: 12},
+		{module: PHOTOS_MIGRATION_MODULE, version: 13},
 	])
 	expect(
 		database
@@ -59,6 +68,7 @@ test('creates and idempotently migrates the durable Photos schema', () => {
 		{name: 'photos_content_state_by_account'},
 		{name: 'photos_content_state_by_effective_taken_at'},
 		{name: 'photos_faces'},
+		{name: 'photos_faces_by_clarity'},
 		{name: 'photos_faces_by_person'},
 		{name: 'photos_people'},
 		{name: 'photos_people_by_account'},
@@ -265,6 +275,7 @@ test('migrates v3 by discarding derived Live Photo pairs without touching backup
 		{version: 10},
 		{version: 11},
 		{version: 12},
+		{version: 13},
 	])
 	expect(
 		database
@@ -372,6 +383,7 @@ test('migrates staging v4 by adding managed backup presentation metadata', () =>
 		{version: 10},
 		{version: 11},
 		{version: 12},
+		{version: 13},
 	])
 	database.close()
 })
@@ -475,6 +487,7 @@ test('keeps Photos migration versions independent from other umbrel.db modules',
 		{module: PHOTOS_MIGRATION_MODULE, version: 10},
 		{module: PHOTOS_MIGRATION_MODULE, version: 11},
 		{module: PHOTOS_MIGRATION_MODULE, version: 12},
+		{module: PHOTOS_MIGRATION_MODULE, version: 13},
 	])
 	database.close()
 })
@@ -632,5 +645,140 @@ test('upgrades v10 backup receipts with no cloud identity', () => {
 		])
 	} finally {
 		database.close()
+	}
+})
+
+test('upgrades v12 faces to keep how clear each is, copied from the faces where they can be read', async () => {
+	const directory = await temporary.create()
+	const embeddingsPath = nodePath.join(directory, 'embeddings.db')
+	const embedding = new Float32Array(512)
+	const store = new EmbeddingsStore(embeddingsPath)
+	store.setFaces(Buffer.alloc(32, 1), [
+		{box: {x: 0, y: 0, width: 0.5, height: 0.25}, score: 0.8, embedding},
+		{box: {x: 0, y: 0, width: 0.1, height: 0.1}, score: 0.5, embedding},
+	])
+	store.setFaces(Buffer.alloc(32, 2), [{box: {x: 0, y: 0, width: 0.5, height: 0.5}, score: 0.9, atMs: 2000, embedding}])
+	store.close()
+	const database = new BetterSqlite3(nodePath.join(directory, 'umbrel.db'))
+	try {
+		migratePhotos(database)
+		database.exec(`DELETE FROM schema_migrations WHERE module='photos' AND version>=13;
+			DROP INDEX photos_faces_by_clarity;
+			ALTER TABLE photos_faces DROP COLUMN clarity;
+			ALTER TABLE photos_faces DROP COLUMN at_ms;
+			INSERT INTO photos_people(id,account_id,created_at) VALUES('someone','owner',1),('another','member',1);`)
+		const place = database.prepare('INSERT INTO photos_faces(account_id,content_hash,face,person_id) VALUES(?,?,?,?)')
+		place.run('owner', Buffer.alloc(32, 1), 0, 'someone')
+		place.run('owner', Buffer.alloc(32, 1), 1, null)
+		place.run('owner', Buffer.alloc(32, 2), 0, 'someone')
+		place.run('member', Buffer.alloc(32, 2), 0, 'another')
+		// A content that has gone since, and its faces with it
+		place.run('owner', Buffer.alloc(32, 3), 0, 'someone')
+
+		expect(migratePhotos(database, embeddingsPath)).toBe(PHOTOS_SCHEMA_VERSION)
+		expect(
+			database
+				.prepare(
+					`SELECT account_id, content_hash, face, person_id, clarity, at_ms FROM photos_faces
+					ORDER BY account_id DESC, content_hash, face`,
+				)
+				.all(),
+		).toStrictEqual([
+			{
+				account_id: 'owner',
+				content_hash: Buffer.alloc(32, 1),
+				face: 0,
+				person_id: 'someone',
+				clarity: 0.8 * 0.5 * 0.25,
+				at_ms: null,
+			},
+			{
+				account_id: 'owner',
+				content_hash: Buffer.alloc(32, 1),
+				face: 1,
+				person_id: null,
+				clarity: 0.5 * 0.1 * 0.1,
+				at_ms: null,
+			},
+			{
+				account_id: 'owner',
+				content_hash: Buffer.alloc(32, 2),
+				face: 0,
+				person_id: 'someone',
+				clarity: 0.9 * 0.5 * 0.5,
+				at_ms: 2000,
+			},
+			{
+				account_id: 'owner',
+				content_hash: Buffer.alloc(32, 3),
+				face: 0,
+				person_id: 'someone',
+				clarity: null,
+				at_ms: null,
+			},
+			{
+				account_id: 'member',
+				content_hash: Buffer.alloc(32, 2),
+				face: 0,
+				person_id: 'another',
+				clarity: 0.9 * 0.5 * 0.5,
+				at_ms: 2000,
+			},
+		])
+		// What was read from is let go of, for whoever opens the database next
+		expect(database.prepare("SELECT name FROM pragma_database_list WHERE name = 'embeddings'").all()).toEqual([])
+		// Someone's faces from the clearest, without sorting them
+		const plan = database
+			.prepare(
+				`EXPLAIN QUERY PLAN SELECT content_hash FROM photos_faces
+				WHERE person_id = ? AND clarity IS NOT NULL ORDER BY clarity DESC LIMIT 1`,
+			)
+			.all('someone') as Array<{detail: string}>
+		expect(plan.map(({detail}) => detail)).toStrictEqual([
+			'SEARCH photos_faces USING COVERING INDEX photos_faces_by_clarity (person_id=? AND clarity>?)',
+		])
+	} finally {
+		database.close()
+	}
+})
+
+test('upgrades v12 faces where what the models found is missing, is no database or ends short, leaving them for later', async () => {
+	const directory = await temporary.create()
+	const notADatabase = nodePath.join(directory, 'embeddings.db')
+	await fse.writeFile(notADatabase, 'not a database, whatever it was')
+	// One that ends half-way through its faces
+	const cutShort = nodePath.join(directory, 'short.db')
+	const store = new EmbeddingsStore(cutShort)
+	for (let content = 1; content <= 200; content++) {
+		store.setFaces(Buffer.alloc(32, content), [
+			{box: {x: 0, y: 0, width: 0.5, height: 0.5}, score: 0.9, embedding: new Float32Array(512)},
+		])
+	}
+	store.close()
+	await fse.truncate(cutShort, Math.floor((await fse.stat(cutShort)).size / 2))
+	for (const embeddingsPath of [undefined, nodePath.join(directory, 'missing.db'), notADatabase, cutShort]) {
+		const database = new BetterSqlite3(':memory:')
+		try {
+			migratePhotos(database)
+			database.exec(`DELETE FROM schema_migrations WHERE module='photos' AND version>=13;
+				DROP INDEX photos_faces_by_clarity;
+				ALTER TABLE photos_faces DROP COLUMN clarity;
+				ALTER TABLE photos_faces DROP COLUMN at_ms;
+				INSERT INTO photos_people(id,account_id,created_at) VALUES('someone','owner',1);`)
+			database
+				.prepare("INSERT INTO photos_faces(account_id,content_hash,face,person_id) VALUES('owner',?,0,'someone')")
+				.run(Buffer.alloc(32, 1))
+
+			expect(migratePhotos(database, embeddingsPath)).toBe(PHOTOS_SCHEMA_VERSION)
+			expect(database.prepare('SELECT face, person_id, clarity, at_ms FROM photos_faces').all()).toStrictEqual([
+				{face: 0, person_id: 'someone', clarity: null, at_ms: null},
+			])
+			// Photos opens all the same, on the whole of the new schema
+			expect(database.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'photos_faces_by_clarity'").get()).toBeTruthy()
+			expect(database.prepare("SELECT name FROM pragma_database_list WHERE name = 'embeddings'").all()).toEqual([])
+			expect(migratePhotos(database, embeddingsPath)).toBe(PHOTOS_SCHEMA_VERSION)
+		} finally {
+			database.close()
+		}
 	}
 })

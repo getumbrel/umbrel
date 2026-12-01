@@ -1,15 +1,25 @@
+import {existsSync} from 'node:fs'
+
 import type BetterSqlite3 from 'better-sqlite3'
 
 import {photosReadModelDirtySchema, photosReadModelDurableTriggers} from './read-model-schema.ts'
 
-export const PHOTOS_SCHEMA_VERSION = 12
+export const PHOTOS_SCHEMA_VERSION = 13
 export const PHOTOS_MIGRATION_MODULE = 'photos'
 
 export class UnsupportedPhotosSchemaError extends Error {}
 
-export function migratePhotos(database: BetterSqlite3.Database) {
+// Someone's faces from the clearest (see people.ts)
+const FACES_BY_CLARITY = `CREATE INDEX IF NOT EXISTS photos_faces_by_clarity
+	ON photos_faces(person_id, clarity DESC) WHERE person_id IS NOT NULL`
+
+// What the models found is in a file of its own (see
+// ../files/embeddings-store.ts), which the faces placed before v13 are
+// described from where there is one
+export function migratePhotos(database: BetterSqlite3.Database, embeddingsDatabasePath?: string) {
 	database.pragma('journal_mode = WAL')
 	database.pragma('foreign_keys = ON')
+	// Resolves to the version there was
 	const migrate = database.transaction(() => {
 		database.exec(`
 			CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -32,7 +42,7 @@ export function migratePhotos(database: BetterSqlite3.Database) {
 				`Unsupported Photos schema v${version}; expected at most v${PHOTOS_SCHEMA_VERSION}`,
 			)
 		}
-		if (version === PHOTOS_SCHEMA_VERSION) return
+		if (version === PHOTOS_SCHEMA_VERSION) return version
 		if (version < 1) {
 			database.exec(`
 			CREATE TABLE photos_sources (
@@ -300,7 +310,82 @@ export function migratePhotos(database: BetterSqlite3.Database) {
 				.prepare('INSERT INTO schema_migrations(module, version, applied_at) VALUES (?, 12, ?)')
 				.run(PHOTOS_MIGRATION_MODULE, Date.now())
 		}
+		if (version < 13) {
+			// How clear each face is and, for one in a video, when in it: what
+			// choosing someone's clearest faces and telling who is in a frame
+			// together go by, kept here so neither reads the faces themselves
+			// (see people.ts). Faces already placed are given theirs once this is
+			// done (describePlacedFaces).
+			const faceColumns = new Set(
+				(database.prepare("PRAGMA table_info('photos_faces')").all() as Array<{name: string}>).map(({name}) => name),
+			)
+			if (!faceColumns.has('clarity')) database.exec('ALTER TABLE photos_faces ADD COLUMN clarity REAL')
+			if (!faceColumns.has('at_ms')) database.exec('ALTER TABLE photos_faces ADD COLUMN at_ms INTEGER')
+			database.exec(FACES_BY_CLARITY)
+			database
+				.prepare('INSERT INTO schema_migrations(module, version, applied_at) VALUES (?, 13, ?)')
+				.run(PHOTOS_MIGRATION_MODULE, Date.now())
+		}
+		return version
 	})
-	migrate.immediate()
+	if (migrate.immediate() < 13 && embeddingsDatabasePath) describePlacedFaces(database, embeddingsDatabasePath)
 	return PHOTOS_SCHEMA_VERSION
+}
+
+// Gives the faces placed before v13 what it keeps beside them, from the
+// faces, which are read once through in the order they are kept: every one
+// is 2 KB, and going to each by its content is a seek each where they are on
+// hard drives.
+//
+// Not part of the migration, and nothing here keeps Photos shut. A file of
+// faces that is missing, is not a database, or can't be read part of the way
+// through (which undoes the whole of the transaction it is read in) leaves
+// them to be given theirs as faces are placed, a few contents at a time
+// (PeopleAssigner in people.ts). Until then they are nobody's cover.
+function describePlacedFaces(database: BetterSqlite3.Database, embeddingsDatabasePath: string) {
+	if (!existsSync(embeddingsDatabasePath)) return
+	let attached = false
+	try {
+		const accountIds = database.prepare('SELECT DISTINCT account_id FROM photos_faces').pluck().all() as string[]
+		if (accountIds.length === 0) return
+		database.prepare('ATTACH DATABASE ? AS embeddings').run(embeddingsDatabasePath)
+		attached = true
+		if (!database.prepare("SELECT 1 FROM embeddings.sqlite_master WHERE name = 'faces'").get()) return
+		const read = database.prepare(
+			`SELECT id, hash, face, score * width * height AS clarity, at_ms AS atMs FROM embeddings.faces
+			WHERE id > ? ORDER BY id LIMIT 10000`,
+		)
+		const update = database.prepare(
+			'UPDATE photos_faces SET clarity = ?, at_ms = ? WHERE account_id = ? AND content_hash = ? AND face = ?',
+		)
+		// One write: in one for every 10,000 faces it took three times as long.
+		// And the index made again at the end of it, which is one sort where
+		// keeping it up was a seek for every face.
+		database.transaction(() => {
+			database.exec('DROP INDEX IF EXISTS photos_faces_by_clarity')
+			for (let after = 0; ; ) {
+				const faces = read.all(after) as Array<{
+					id: number
+					hash: Buffer
+					face: number
+					clarity: number
+					atMs: number | null
+				}>
+				if (faces.length === 0) break
+				for (const {hash, face, clarity, atMs} of faces) {
+					for (const accountId of accountIds) update.run(clarity, atMs, accountId, hash, face)
+				}
+				after = faces.at(-1)!.id
+			}
+			database.exec(FACES_BY_CLARITY)
+		})()
+	} catch {
+		// They wait
+	} finally {
+		if (attached) {
+			try {
+				database.exec('DETACH DATABASE embeddings')
+			} catch {}
+		}
+	}
 }

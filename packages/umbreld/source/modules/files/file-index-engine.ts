@@ -699,7 +699,7 @@ export default class FileIndexEngine {
 		try {
 			const migratedAt = performance.now()
 			umbrelDatabase = new BetterSqlite3(this.umbrelDatabasePath, {timeout: 5000})
-			migratePhotos(umbrelDatabase)
+			migratePhotos(umbrelDatabase, this.embeddingsDatabasePath)
 			trace?.(`Photos database migrations completed in ${elapsedMs(migratedAt)}ms`)
 			umbrelDatabase.close()
 			umbrelDatabase = undefined
