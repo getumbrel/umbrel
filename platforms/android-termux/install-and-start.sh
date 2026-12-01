@@ -4,10 +4,11 @@ set -Eeuo pipefail
 OWNER="brawlstarsarthurgg415-byte"
 UMBREL_REPO="https://github.com/${OWNER}/umbrel-on-android.git"
 MOBY_REPO="https://github.com/${OWNER}/moby-for-umbrel-on-android.git"
-BRANCH="android-termux"
+UMBREL_BRANCH="${UMBREL_BRANCH:-feature/android-termux-machines-safe-updater}"
+MOBY_BRANCH="${MOBY_BRANCH:-android-termux}"
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
 MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
-ENGINE_ROOT="${HOME}/.local/share/termux-engine"
+ENGINE_ROOT="${UMBREL_ENGINE_DATA_DIR:-$HOME/.local/share/termux-engine}"
 ENGINE_ADDR="127.0.0.1:2375"
 ENGINE_PID=""
 say(){ printf '\n[Umbrel Mobile] %s\n' "$*"; }
@@ -33,18 +34,18 @@ pkg install -y nodejs-lts git curl jq golang rsync
 
 if [[ ! -d "$ROOT/.git" ]]; then
   say "Baixando Umbrel Android..."
-  git clone --branch "$BRANCH" --single-branch "$UMBREL_REPO" "$ROOT"
+  git clone --branch "$UMBREL_BRANCH" --single-branch "$UMBREL_REPO" "$ROOT"
 else
-  say "Mantendo a versão instalada do Umbrel Android. Nenhuma atualização será baixada automaticamente."
+  say "Mantendo a versão existente do Umbrel Android (branch: $(git -C "$ROOT" branch --show-current)). Nenhuma atualização será baixada automaticamente."
   ROOT_BRANCH="$(git -C "$ROOT" branch --show-current)"
   [[ "$ROOT_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$ROOT_BRANCH" != *".."* ]] || fail "Branch do Umbrel inválida."
 fi
 
 if [[ ! -d "$MOBY_ROOT/.git" ]]; then
   say "Baixando o motor Moby/Termux..."
-  git clone --branch "$BRANCH" --single-branch "$MOBY_REPO" "$MOBY_ROOT"
+  git clone --branch "$MOBY_BRANCH" --single-branch "$MOBY_REPO" "$MOBY_ROOT"
 else
-  say "Mantendo a versão instalada do motor Moby/Termux. Nenhuma atualização será baixada automaticamente."
+  say "Mantendo a versão existente do motor Moby/Termux (branch: $(git -C "$MOBY_ROOT" branch --show-current)). Nenhuma atualização será baixada automaticamente."
   MOBY_BRANCH="$(git -C "$MOBY_ROOT" branch --show-current)"
   [[ "$MOBY_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$MOBY_BRANCH" != *".."* ]] || fail "Branch do motor inválida."
 fi
