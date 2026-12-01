@@ -615,7 +615,20 @@ export default class App {
 	async #startAndroidRuntimeComponents(components: AppRuntimeComponent[]) {
 		const started = new Set<string>()
 		const failed = new Set<string>()
-		for (const component of components) {
+		const byId = new Map(components.map((component) => [component.id, component]))
+		const ordered: AppRuntimeComponent[] = []
+		const visited = new Set<string>()
+		const visit = (component: AppRuntimeComponent) => {
+			if (visited.has(component.id)) return
+			visited.add(component.id)
+			for (const dependency of component.dependsOn) {
+				const required = byId.get(dependency)
+				if (required) visit(required)
+			}
+			ordered.push(component)
+		}
+		for (const component of components) visit(component)
+		for (const component of ordered) {
 			if (component.dependsOn.some((dependency) => !started.has(dependency))) {
 				failed.add(component.id)
 				this.logger.warn(`Skipping runtime component ${component.id}: a dependency is not running`)
