@@ -40,12 +40,35 @@ const WHEEL_LINE_PX = 14
 const WHEEL_IDLE_MS = 200
 
 // The slider's look, which the map's zoom shares
-export const sliderRootClass = tw`relative hidden h-8 w-24 touch-none items-center px-1.5 select-none data-disabled:opacity-50 xl:flex`
+const sliderBaseClass = tw`relative hidden h-8 w-24 touch-none items-center px-1.5 select-none data-disabled:opacity-50`
+export const sliderRootClass = `${sliderBaseClass} ${tw`xl:flex`}`
+// A timeline's own track shows where its bar has the room for it: beside the
+// date, Years / Months / Days whole, Upload and the search field, which is
+// 876px of bar. The window being wide is not the bar being wide: from 1280 to
+// 1340 the sheet is still growing, and a track drawn there took its 96px out
+// of the three pills, the last of which (Days) was left out of sight.
+const timelineSliderClass = `${sliderBaseClass} ${tw`@min-[876px]/bar:flex`}`
 export const sliderTrackClass = tw`relative h-1 grow rounded-full bg-white/15 contrast-more:bg-white/45`
 export const sliderThumbClass = tw`block size-3.5 rounded-full bg-white shadow-[0_1px_4px_rgb(0_0_0/0.45)] outline-hidden transition-transform duration-150 ease-out hover:scale-110 focus-visible:ring-2 focus-visible:ring-white/40 active:scale-110`
 
 // No grid, no live zoom to hear
 const noLiveColumns = () => () => {}
+
+// The size of the listing the slider last had under it: a grid's own, or with
+// no grid yet this session, the box a listing without one says it is drawn in
+// (the Library's years and months: see noteListingWidth). What the idle thumb
+// is placed by, so that it rests where the grid would have it and does not
+// sit at the track's end until a grid arrives to move it.
+const listing = {width: 0, floor: undefined as number | undefined, heard: new Set<() => void>()}
+const hearListing = (listener: () => void) => {
+	listing.heard.add(listener)
+	return () => void listing.heard.delete(listener)
+}
+export function noteListingWidth(width: number) {
+	if (width === listing.width) return
+	listing.width = width
+	for (const listener of [...listing.heard]) listener()
+}
 
 // Grid zoom: −, a slider, +. The buttons step by feel rather than by column —
 // a slice of the track per click (see clickColumns), and holding one repeats
@@ -59,8 +82,8 @@ const noLiveColumns = () => () => {}
 // the grid follows the thumb continuously and settles on the nearest whole
 // count when it is let go. What persists is the tile size that position gives, which
 // carries over to other widths and devices as the nearest stop.
-// The track itself is a wide-screen luxury: below xl the bar's room runs out
-// (and phones pinch), so the pill folds to its − and + alone.
+// The track itself is a wide-screen luxury: where the bar's room runs out
+// (and phones pinch) the pill folds to its − and + alone.
 export function ZoomSlider() {
 	const {t} = useTranslation()
 	const isMobile = useIsMobile()
@@ -78,9 +101,13 @@ export function ZoomSlider() {
 	// keeping the thumb where the last grid left it instead of collapsing to
 	// the track's end (with no grid yet this session, it rests there anyway)
 	const disabled = !grid
-	const lastGeometry = useRef<{width: number; floor: number | undefined}>({width: 0, floor: undefined})
-	if (grid) lastGeometry.current = {width: grid.width, floor: grid.floor}
-	const {width, floor} = grid ? {width: grid.width, floor: grid.floor} : lastGeometry.current
+	useEffect(() => {
+		if (!grid) return
+		listing.floor = grid.floor
+		noteListingWidth(grid.width)
+	}, [grid])
+	const idleWidth = useSyncExternalStore(hearListing, () => listing.width)
+	const {width, floor} = grid ? {width: grid.width, floor: grid.floor} : {width: idleWidth, floor: listing.floor}
 	const track = zoomTrack(width, isMobile, floor)
 	const committed = columnValue(width, tileSize, isMobile, floor)
 	const shown = useRef(committed)
@@ -164,7 +191,7 @@ export function ZoomSlider() {
 				onClick={(event) => event.detail === 0 && click(1)}
 			/>
 			<SliderPrimitive.Root
-				className={sliderRootClass}
+				className={timelineSliderClass}
 				min={0}
 				max={1}
 				// A step under a pixel of the 96px track: the thumb is continuous

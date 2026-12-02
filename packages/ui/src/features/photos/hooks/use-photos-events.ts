@@ -1,6 +1,7 @@
 import {useQueryClient, type InfiniteData, type Query} from '@tanstack/react-query'
 import {useEffect, useRef} from 'react'
 
+import {notifyCoverChange} from '@/features/photos/components/timeline-cards/cover-events'
 import {moveActivity} from '@/features/photos/hooks/move-activity'
 import {isUniformList, ITEMS_LIST_KEY, type ItemFilter, type ItemsPage} from '@/features/photos/hooks/use-items'
 import {MAP_POINTS_KEY} from '@/features/photos/hooks/use-map-points'
@@ -326,10 +327,21 @@ export function usePhotosEvents() {
 				// Changes while the socket was down were never heard, and the lists
 				// are nobody else's to refresh: the same bounded refresh one change
 				// would have brought
-				if (subscribedRef.current) schedule()
+				if (subscribedRef.current) {
+					schedule()
+					// … and the covers of Years and Months, which keep themselves:
+					// every year on screen is read again, the rest when next seen
+					notifyCoverChange({type: 'reconnect'})
+				}
 				subscribedRef.current = true
 			},
-			onData: (change) => schedule((change as {only?: 'people'}).only),
+			onData: (change) => {
+				const {only} = change as {only?: 'people'}
+				schedule(only)
+				// Covers follow the summary's counts, which the refresh above
+				// brings; this is for the ones whose last read failed
+				if (!only) notifyCoverChange({type: 'library'})
+			},
 			onError: (err) => console.error('eventBus.listen(photos:change)', err),
 		},
 	)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import {finishLogout, finishLogoutOnUnauthorized} from './logout.ts'
+import {finishLogout, finishLogoutOnUnauthorized, forgetAccountKeys} from './logout.ts'
 import {parseNativeSessionClient, parseSessionUserAgent} from './session-user-agent.ts'
 import {AUTH_TOKEN_LOCAL_STORAGE_KEY, AUTH_TOKEN_REFRESH_LOCAL_STORAGE_KEY} from './token-renewal.ts'
 
@@ -405,4 +405,21 @@ test('unknown native clients degrade without requiring a UI catalog entry', () =
 	})
 	assert.equal(futureUmbrel.label, 'Umbrel')
 	assert.equal(futureUmbrel.clientIcon, '/assets/umbrel-ios.png')
+})
+
+test('a sign-out forgets what was kept about the account, and keeps its preferences', () => {
+	const kept = new Map([
+		['photos:library-level', 'years'],
+		['photos:covers:v2:mayank', '{}'],
+		['photos:covers:v0:guest', '{}'],
+		['umbrel-text-size', '2'],
+	])
+	forgetAccountKeys({
+		get length() {
+			return kept.size
+		},
+		key: (index) => [...kept.keys()][index] ?? null,
+		removeItem: (key) => void kept.delete(key),
+	})
+	assert.deepEqual([...kept.keys()], ['photos:library-level', 'umbrel-text-size'])
 })

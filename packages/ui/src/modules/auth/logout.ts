@@ -23,7 +23,28 @@ export function finishLogoutOnUnauthorized(
 	return true
 }
 
+// What is kept in the browser about an account, beyond its preferences, and
+// must not outlive its sign-out, by the start of its keys:
+// - photos:covers: what Photos keeps to draw the Library's years at once on a
+//   return visit, which says where the account travelled and when (see
+//   features/photos/components/timeline-cards/cover-store.ts)
+const ACCOUNT_KEY_PREFIXES = ['photos:covers:']
+
+export function forgetAccountKeys(storage: Pick<Storage, 'length' | 'key' | 'removeItem'>) {
+	try {
+		const keys: string[] = []
+		for (let index = 0; index < storage.length; index++) {
+			const key = storage.key(index)
+			if (key && ACCOUNT_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) keys.push(key)
+		}
+		for (const key of keys) storage.removeItem(key)
+	} catch {
+		// Storage is not to be had: there is nothing kept in it either
+	}
+}
+
 export function finishBrowserLogout() {
+	forgetAccountKeys(window.localStorage)
 	finishLogout(window.localStorage, (path) => {
 		window.location.href = path
 	})

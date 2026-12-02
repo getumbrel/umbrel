@@ -10,11 +10,13 @@ import {CountText} from '@/components/ui/count-text'
 import {FilterPills, PillButton} from '@/components/ui/edge-controls'
 import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
 import {DeletedActions} from '@/features/photos/components/actions-bar/deleted-actions'
+import {LevelMenu} from '@/features/photos/components/actions-bar/level-menu'
 import {MapControls} from '@/features/photos/components/actions-bar/map-controls'
 import {MobileActions} from '@/features/photos/components/actions-bar/mobile-actions'
 import {PeopleSelectionActions} from '@/features/photos/components/actions-bar/people-selection-actions'
 import {PickingActions} from '@/features/photos/components/actions-bar/picking-actions'
 import {SelectionActions} from '@/features/photos/components/actions-bar/selection-actions'
+import {titleShadowClass} from '@/features/photos/components/actions-bar/title-shadow'
 import {UploadButton} from '@/features/photos/components/actions-bar/upload-button'
 import {useBarRoute} from '@/features/photos/components/actions-bar/use-bar-route'
 import {useViewEmpty} from '@/features/photos/components/actions-bar/use-view-empty'
@@ -24,6 +26,7 @@ import {useListing} from '@/features/photos/components/listing/use-listing'
 import {MobileSearch, SearchPill, useSearchEngaged} from '@/features/photos/components/search'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
 import {SourceActions} from '@/features/photos/components/sources/source-actions'
+import {useLibraryLevels} from '@/features/photos/components/timeline-cards/use-library-levels'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import type {CollectionSection} from '@/features/photos/constants'
 import {useAlbums} from '@/features/photos/hooks/use-library'
@@ -115,6 +118,15 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 		: albumId
 			? 'md:@min-[668px]/bar:flex'
 			: 'md:@min-[616px]/bar:flex'
+	// The Library's three are its levels, and it has them at every width:
+	// where the pills have no room, as one small pill that opens them (see
+	// LevelMenu). The same measure decides, so the two never both show.
+	const levels = useLibraryLevels()
+	// (As tall as the controls beside it; a little less in a phone's date row,
+	// where it stands alone beside the date)
+	const levelMenuClass = pinchZooms
+		? 'h-9 md:h-11 md:@min-[568px]/bar:hidden phone-side:h-11'
+		: 'md:@min-[616px]/bar:hidden'
 	const reduceMotion = useReducedMotion() ?? false
 	// Which way the drum turns: up as the selection's face comes in, down as it leaves
 	const direction = selection.selecting || searchingHere ? 1 : -1
@@ -136,7 +148,11 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 	// beside the field as the words are typed.
 	const empty = useViewEmpty()
 	const sized = isTimeline && (!empty.bare || search.active)
-	const grouped = sized && !ranked
+	// Dates group a timeline, and the bar says how. Not the Library's while it
+	// is searched: its three words are its levels, which what a search finds
+	// does not have, and they must not turn into something else under the eye
+	// as a query is typed (see TimelineGrid for how those results are grouped).
+	const grouped = sized && !ranked && !(levels.here && !levels.applies)
 	const timelineFace = isTimeline && !selection.coveringFor && !selection.pickingFor && !selection.selecting
 	const createAlbum = () => navigate(linkToDialog('photos-create-album'))
 	const addSource = () => navigate(linkToDialog('photos-add-source'))
@@ -300,6 +316,7 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 										<GroupingPills />
 									</div>
 								)}
+								{grouped && levels.applies && <LevelMenu className={levelMenuClass} />}
 								{sized && !pinchZooms && <ZoomSlider />}
 								{/* While a search is on, the title row is back with its field */}
 								{!searchEngaged && <MobileActions className='hidden shrink-0 phone-side:flex tablet:flex' />}
@@ -388,24 +405,29 @@ function CollapseAside({
 	)
 }
 
-// Years / months / days: what the grid is grouped by, which below the zoom
-// seam is always years however the timeline was last set; picking another
-// there is a zoom, and the grid comes back up to meet it.
+// Years / months / days. In the Library they are its three levels: its years
+// and its months as cards, and its photos as the grid (Days, however far out
+// the grid is zoomed: the mosaic is a size of it). On every other timeline
+// they are what the grid is grouped by, which below the zoom seam is always
+// years however the timeline was last set; picking another there is a zoom,
+// and the grid comes back up to meet it.
 function GroupingPills() {
 	const {t} = useTranslation()
 	const {zoom, setZoom, grid} = usePhotosView()
+	const levels = useLibraryLevels()
 	return (
 		<FilterPills
-			value={grid?.grouping ?? zoom}
+			value={levels.applies ? levels.level : (grid?.grouping ?? zoom)}
 			onValueChange={(picked) => {
+				if (levels.applies) return levels.setLevel(picked)
 				setZoom(picked)
 				grid?.regroup(picked)
 			}}
-			ariaLabel={t('photos-actions.zoom-label')}
+			ariaLabel={levels.applies ? t('photos-actions.level-label') : t('photos-actions.zoom-label')}
 			tabs={[
-				{id: 'years', label: t('photos-actions.zoom.years')},
-				{id: 'months', label: t('photos-actions.zoom.months')},
 				{id: 'days', label: t('photos-actions.zoom.days')},
+				{id: 'months', label: t('photos-actions.zoom.months')},
+				{id: 'years', label: t('photos-actions.zoom.years')},
 			]}
 		/>
 	)
@@ -433,9 +455,6 @@ function TimelineZoom({slider, groupingClassName}: {slider: boolean; groupingCla
 
 // Size and leading come from the clip box the title rolls in
 const titleClass = tw`truncate font-semibold -tracking-2 text-white/90`
-// A soft shadow under the date and the view line: they sit where tiles have
-// all but faded back in, and a bright one would otherwise swallow them
-const titleShadowClass = tw`[text-shadow:0_1px_2px_rgb(0_0_0/0.45),0_0_16px_rgb(0_0_0/0.35)] contrast-more:[text-shadow:0_0_2px_rgb(0_0_0),0_1px_3px_rgb(0_0_0/0.9),0_0_16px_rgb(0_0_0/0.8)]`
 const mapTitleShadowClass = tw`[text-shadow:0_1px_2px_rgb(0_0_0/0.8),0_0_10px_rgb(0_0_0/0.7),0_0_24px_rgb(0_0_0/0.5)]`
 const riseClass = tw`motion-safe:animate-in motion-safe:duration-200 motion-safe:fade-in motion-safe:slide-in-from-bottom-1`
 const countClass = 'min-w-0 truncate text-17 font-semibold -tracking-2 text-white/75'

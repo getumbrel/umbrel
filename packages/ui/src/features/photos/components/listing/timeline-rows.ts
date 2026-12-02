@@ -214,6 +214,22 @@ function groupTitle(takenAt: number, zoom: Zoom, language: string): string {
 	return capitalizeDate(title, language)
 }
 
+// What the Library's own grid is grouped by: its headers follow the zoom. At
+// the sizes people browse at they are months, which is how Photos has always
+// opened; zoomed in to a few large tiles a row there is room to read a day at
+// a time, and they are days: four a row or fewer (two on a phone), and always
+// fewer than the grid opens with at this width, so that at any width Photos
+// opens as it always has. A narrow window that opens three across is in
+// months until it is zoomed in to two. (Zoomed out past the seam the grid is
+// a mosaic, grouped by year whatever this says: see TimelineGrid.) Other
+// timelines are grouped by whatever their bar's Years / Months / Days is set to.
+const DAYS_FROM_COLUMNS = {desktop: 4, mobile: 2}
+export function headerGrouping(columns: number, width: number, isMobile: boolean): Zoom {
+	const opensWith = Math.round(columnValue(width, defaultTileSize(isMobile), isMobile))
+	const days = Math.min(isMobile ? DAYS_FROM_COLUMNS.mobile : DAYS_FROM_COLUMNS.desktop, opensWith - 1)
+	return columns <= days ? 'days' : 'months'
+}
+
 // One date group: a run of the (newest-first) list, and the title its header
 // carries. Nothing geometric — a section is the same section at every zoom.
 export type Section = {key: string; title: string; start: number; count: number}

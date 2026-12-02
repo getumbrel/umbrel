@@ -35,6 +35,11 @@ export class ThumbnailQueue {
 	// a request started now would be for a photograph gone before it arrived
 	// (see `resume`).
 	visible: () => {start: number; end: number} | null = () => ({start: 0, end: Infinity})
+	// Until when (performance.now()) the grid is itself arriving on screen (the
+	// Library's Days, come to from its cards: see LevelStage). A photograph
+	// that loads before then is shown at once, as part of that arrival, and
+	// not faded up from its colour as one arriving on a grid at rest is.
+	arriveBy = 0
 
 	#capacity: number
 	#stallMs: number

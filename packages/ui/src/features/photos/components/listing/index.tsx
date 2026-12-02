@@ -19,6 +19,8 @@ import {
 } from '@/features/photos/components/listing/use-listing'
 import {understoodChips} from '@/features/photos/components/search/plan'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
+import {LevelStage} from '@/features/photos/components/timeline-cards/level-stage'
+import {useLibraryLevels} from '@/features/photos/components/timeline-cards/use-library-levels'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {isCollectionSection, isFilterSection, sectionPath} from '@/features/photos/constants'
 import {listKey} from '@/features/photos/hooks/use-items'
@@ -84,6 +86,26 @@ function Timeline() {
 	const settled = useRef(described)
 	if (!pending) settled.current = described
 	const grid = pending ? settled.current : described
+	// The Library itself is three levels of one timeline: its years and its
+	// months as cards, and this grid as its days (see LevelStage). The list is
+	// held here whichever is up, so the count, the lightbox and a grid come
+	// back to all find it as it was.
+	const levels = useLibraryLevels()
+	const gridProps = {
+		items,
+		total: grid.total,
+		filter: grid.filter,
+		hasMore,
+		before,
+		loadMore,
+		inDeleted: filter.deleted === true,
+		ranked,
+		headersFollowZoom: levels.here,
+		footer:
+			indexingState?.phase === 'degraded' ? (
+				<DegradedFooter completed={indexingState.completed} total={indexingState.total} />
+			) : undefined,
+	}
 
 	return (
 		// Edge to edge below lg, like iOS Photos' grid (see ListingSurface)
@@ -98,24 +120,23 @@ function Timeline() {
 					</div>
 				) : screen === 'empty' ? (
 					<Empty understood={understood} frame={frame} />
-				) : (
-					<TimelineGrid
-						key={grid.listKey}
-						items={items}
-						total={grid.total}
-						filter={grid.filter}
-						hasMore={hasMore}
-						before={before}
-						loadMore={loadMore}
+				) : levels.applies && !ranked ? (
+					<LevelStage
 						frame={frame}
-						inDeleted={filter.deleted === true}
-						ranked={ranked}
-						footer={
-							indexingState?.phase === 'degraded' ? (
-								<DegradedFooter completed={indexingState.completed} total={indexingState.total} />
-							) : undefined
-						}
+						filter={grid.filter}
+						grid={({key, arriveAt, arriveBy, onReady}) => (
+							<TimelineGrid
+								key={`${grid.listKey}:${key}`}
+								{...gridProps}
+								frame={frame}
+								arriveAt={arriveAt}
+								arriveBy={arriveBy}
+								onReady={onReady}
+							/>
+						)}
 					/>
+				) : (
+					<TimelineGrid key={grid.listKey} {...gridProps} frame={frame} />
 				)
 			}
 		</ListingSurface>

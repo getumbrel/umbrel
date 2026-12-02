@@ -16,6 +16,7 @@ import {
 	gridLayout,
 	groupItems,
 	HEADER_HEIGHT,
+	headerGrouping,
 	headersIn,
 	itemAt,
 	itemsInRect,
@@ -584,5 +585,36 @@ describe('ranked', () => {
 		const empty = groupItems({items: [], zoom: 'months', hasMore: false, language: 'en-US', ranked: 'Best matches'})
 		expect(empty.sections).toEqual([])
 		expect(layoutAt(empty, 4, 100, 4).total).toBe(0)
+	})
+})
+
+describe('headerGrouping', () => {
+	// The widths Photos' grid really has: a wide window, a 1280 one, a 1024
+	// one, a phone and a tablet upright
+	it('groups the Library by month at the sizes people browse at', () => {
+		for (const columns of [5, 6, 13, 20]) expect(headerGrouping(columns, 1036, false)).toBe('months')
+		for (const columns of [3, 4, 6]) expect(headerGrouping(columns, 390, true)).toBe('months')
+	})
+	it('groups it by day once it is zoomed in to a few large tiles a row', () => {
+		for (const columns of [2, 3, 4]) expect(headerGrouping(columns, 1036, false)).toBe('days')
+		expect(headerGrouping(2, 390, true)).toBe('days')
+	})
+	it('opens in months at every width, however few tiles a row that is', () => {
+		for (const [width, isMobile] of [
+			[1036, false],
+			[876, false],
+			[796, false],
+			[640, false],
+			[390, true],
+			[360, true],
+			[770, true],
+			[794, true],
+		] as const) {
+			const opensWith = Math.round(columnValue(width, TILE_SIZE[isMobile ? 'mobile' : 'desktop'].initial, isMobile))
+			expect(headerGrouping(opensWith, width, isMobile)).toBe('months')
+		}
+		// A 1024 window opens three across: months there, days only at two
+		expect(headerGrouping(3, 640, false)).toBe('months')
+		expect(headerGrouping(2, 640, false)).toBe('days')
 	})
 })

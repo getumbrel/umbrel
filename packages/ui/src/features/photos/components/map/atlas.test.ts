@@ -4,7 +4,7 @@ import {act, createElement} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach, describe, expect, test, vi} from 'vitest'
 
-import {fetchOfflineMapData, locationName, OFFLINE_MAP_DATA_URL, type OfflineMapData} from './atlas'
+import {fetchOfflineMapData, locate, locationName, OFFLINE_MAP_DATA_URL, type OfflineMapData} from './atlas'
 
 const atlas: OfflineMapData = {
 	version: 1,
@@ -80,6 +80,14 @@ describe('the atlas, as a component has it', () => {
 describe('offline place context', () => {
 	test('names a nearby place and country without a geocoder request', () => {
 		expect(locationName(atlas, 13.7563, 100.5018, 'en')).toBe('Bangkok, Thailand')
+	})
+
+	test('says where a point is in parts: its country, and the nearest town and its region when one is in reach', () => {
+		expect(locate(atlas, 13.25, 100.25)).toEqual({iso2: 'TH', country: 'Thailand', town: 'Nearby', region: 'Central'})
+		// Inside the country, 400 km from any town it knows
+		expect(locate(atlas, 17.5, 100.5)).toEqual({iso2: 'TH', country: 'Thailand', town: undefined, region: undefined})
+		// On the far side of the world: nowhere
+		expect(locate(atlas, 13, -80)).toEqual({iso2: '', country: '', town: undefined, region: undefined})
 	})
 
 	test('places nothing in a country on the far side of the world', () => {

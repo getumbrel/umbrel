@@ -1610,6 +1610,13 @@ body:has(.umbrel-photos-map) .umbrel-photos-actions .settings-edge-material {
 		.umbrel-photos-scroller {
 			scroll-timeline: --umbrel-photos-scroll block;
 		}
+		/* A listing being made behind the one on screen (the Library's next
+		   level: see LevelStage) keeps out of it. Two scrollers under the one
+		   name is a timeline with no source, and the bar would drop to its rest
+		   for as long as there were two. */
+		[data-photos-offstage] .umbrel-photos-scroller {
+			scroll-timeline: none;
+		}
 		.umbrel-photos-actions {
 			transform: translateY(var(--umbrel-photos-drop, 0px));
 			animation: umbrel-photos-bar-pin cubic-bezier(0.3, 0.6, 0.6, 1) both;
@@ -1661,6 +1668,37 @@ body:has(.umbrel-photos-map) .umbrel-photos-actions .settings-edge-material {
 	);
 	mask-image: var(--umbrel-photos-fade);
 	mask-repeat: no-repeat;
+}
+/* Years and Months. The words on a card (its year, its month, what it holds)
+   are white on a photograph, and scroll up under the bar's own title, which
+   is white on what the mask above leaves of that photograph. A tile behind
+   the title is a faint colour; words behind words are a muddle. So a card's
+   words are gone by the time they are behind the bar's: they dissolve as they
+   go under it, tied to the scroll, and are whole again the same way coming
+   back. All of a card's words at once, as one block: a card that still said
+   how much it held and no longer what it was would say nothing. And only as
+   they go under: they are whole until their top reaches the line where what
+   scrolls is whole (--umbrel-photos-fade-to, a little below the bar), and
+   gone 32px on. A fade that began before that greyed a year out while it
+   stood in clear view. Where the browser cannot tie it to the scroll the
+   words go under the bar as the photograph does.
+
+   (The card's own clip is `overflow: clip`, not `hidden`, for this: a box
+   with hidden overflow would be taken for the scroller the words are in. And
+   the range is asked after along with the timeline: a browser that had view
+   timelines but not a range measured from the exit would fade the words all
+   the way up the screen.) */
+@supports (animation-timeline: view()) and (animation-range: exit 0px exit 32px) and (overflow: clip) {
+	.umbrel-photos-card-words {
+		animation: umbrel-photos-card-words linear both;
+		animation-timeline: view(block var(--umbrel-photos-fade-to, 0px) 0px);
+		animation-range: exit 0px exit 32px;
+	}
+}
+@keyframes umbrel-photos-card-words {
+	to {
+		opacity: 0;
+	}
 }
 /* A scroller whose scrollbar is hidden for the time rail (FadedScroller's
    hideScrollbar), where the browser draws it: scrollbar-width is set inline,

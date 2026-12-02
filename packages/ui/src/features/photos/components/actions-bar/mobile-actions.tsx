@@ -11,6 +11,7 @@ import {UploadButton} from '@/features/photos/components/actions-bar/upload-butt
 import {useBarRoute} from '@/features/photos/components/actions-bar/use-bar-route'
 import {useViewEmpty} from '@/features/photos/components/actions-bar/use-view-empty'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
+import {useLibraryLevels} from '@/features/photos/components/timeline-cards/use-library-levels'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {useAlbums} from '@/features/photos/hooks/use-library'
 import {usePeople} from '@/features/photos/hooks/use-people'
@@ -50,6 +51,8 @@ export function MobileActions({className}: {className?: string}) {
 	// its own Upload and Add items, and there is nothing to select (see useViewEmpty)
 	const noAlbums = useAlbums({enabled: collection === 'albums'}).data?.length === 0
 	const empty = useViewEmpty()
+	// … and nothing to select on the Library's cards: a year or a month is opened, not picked
+	const {cards} = useLibraryLevels()
 
 	return (
 		<AnimatePresence initial={false}>
@@ -62,6 +65,15 @@ export function MobileActions({className}: {className?: string}) {
 					exit={reduceMotion ? undefined : {opacity: 0, y: -4}}
 					transition={{duration: 0.2, ease: [0.215, 0.61, 0.355, 1]}}
 				>
+					{/* Where this row is the bar's own (a phone on its side, a tablet),
+					    the Library's level control stands just before it, and Select
+					    going as the cards come up would slide that control out from
+					    under the finger that had just chosen a level. The room Select
+					    leaves is kept, at the row's start, so the control stays put and
+					    only Upload moves along. */}
+					{cards && hasGrid && isTouchDevice && !empty.bare && (
+						<span aria-hidden className='hidden h-11 w-11 shrink-0 phone-side:block tablet:block' />
+					)}
 					{albumId && !empty.emptyScreen && (
 						<PillButton icon={Plus} aria-label={t('photos-album.add')} onClick={() => selection.pickFor(albumId)} />
 					)}
@@ -83,7 +95,7 @@ export function MobileActions({className}: {className?: string}) {
 					    window a mouse also brings the zoom steps to this row, and has
 					    no room to spare for a button it doesn't need. People are
 					    selected from here under a pointer too. */}
-					{((hasGrid && isTouchDevice && !empty.bare) || (collection === 'people' && hasPeople)) && (
+					{((hasGrid && isTouchDevice && !empty.bare && !cards) || (collection === 'people' && hasPeople)) && (
 						<PillButton icon={SelectGlyph} aria-label={t('photos-selection.select')} onClick={selection.start} />
 					)}
 					{collection === 'albums' && !noAlbums && (

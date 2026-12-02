@@ -78,7 +78,11 @@ export function SegmentedControl<T extends string>({
 						<motion.span
 							layoutId={id}
 							className={cn(
-								'absolute inset-0 z-10 rounded-full',
+								// (Not in the pointer's way: it belongs to the tab that is pressed,
+								// and on its way there from the last one it passes over the others.
+								// A press on one of those would land on it, and go to a tab that
+								// takes none.)
+								'pointer-events-none absolute inset-0 z-10 rounded-full',
 								variant === 'default' &&
 									'bg-white/10 contrast-more:bg-white/30 contrast-more:ring-1 contrast-more:ring-white contrast-more:ring-inset',
 								variant === 'primary' && 'bg-brand',

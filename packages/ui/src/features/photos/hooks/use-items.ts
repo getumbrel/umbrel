@@ -12,6 +12,7 @@ import {useEffect, useMemo} from 'react'
 import {useParams} from 'react-router-dom'
 
 import {monthKeyOf, yearOf} from '@/features/photos/components/listing/time-rail/rail-scale'
+import {notifyCoverChange} from '@/features/photos/components/timeline-cards/cover-events'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {inBatches, inBatchesIsolating} from '@/features/photos/hooks/batches'
 import {moveActivity} from '@/features/photos/hooks/move-activity'
@@ -414,7 +415,10 @@ export function useItemActions() {
 		mutationFn: ({ids, favorite}: {ids: string[]; favorite: boolean}) =>
 			inBatches(ids, (batch) => server.setFavorite.mutate({ids: batch, favorite})),
 		onMutate: ({ids, favorite}) => {
-			const changed = known(ids).filter((item) => item.isFavorite !== favorite).length
+			const items = known(ids)
+			const changed = items.filter((item) => item.isFavorite !== favorite).length
+			// A favourite is how a month's or a year's cover is chosen: its card takes it at once
+			notifyCoverChange({type: 'favorite', ids, favorite, items})
 			count((summary) => ({
 				...summary,
 				counts: {...summary.counts, favorites: Math.max(0, summary.counts.favorites + (favorite ? changed : -changed))},
@@ -444,6 +448,8 @@ export function useItemActions() {
 			moveActivity.begin()
 			const items = known(ids)
 			count((summary) => summaryAfterMove(summary, items, ids.length, to))
+			// … and no card of Years or Months keeps a deleted photo as its cover
+			notifyCoverChange({type: to === 'trash' ? 'removed' : 'restored', ids, items})
 			if (albumId && to === 'trash') {
 				utils.photos.albums.list.setData(undefined, (albums) =>
 					albums?.map((album) =>
