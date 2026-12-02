@@ -245,10 +245,20 @@ function getAudioContext(): AudioContext | null {
 }
 
 // Browsers only let audio start in (or after) a user gesture, and Safari
-// refuses resume() outside a gesture call stack entirely. Resume the shared
-// context on the first interaction so later notification sounds can play
-// immediately.
-if (typeof window !== 'undefined') {
+// refuses resume() outside a gesture call stack entirely. There the shared
+// context is resumed on the first interaction, so later notification sounds can
+// play immediately.
+//
+// Starting an AudioContext opens the audio device, which can hold the main
+// thread for half a second or more. Inside the first click of a session that
+// freezes whatever the click started (the first window opened after sign-in),
+// and on idle soon after it lands in that window's first render instead. Only
+// WebKit needs the context started inside a gesture. Chromium and Firefox
+// remember that the page has had one, so there the context is only made when a
+// sound is actually due (see playNotificationSound)
+const isWebKit = typeof navigator !== 'undefined' && navigator.vendor === 'Apple Computer, Inc.'
+
+if (typeof window !== 'undefined' && isWebKit) {
 	const prime = () => {
 		const context = getAudioContext()
 		if (context && context.state !== 'running') {
@@ -263,14 +273,55 @@ if (typeof window !== 'undefined') {
 	window.addEventListener('keydown', prime, {once: true})
 }
 
+// Browsers without navigator.userActivation (Firefox before 120, ESR 115
+// included) still allow audio after any earlier gesture, but can't say whether
+// there has been one, so the page notes the first one itself. Only a flag: the
+// context still starts when a sound is due, not inside the gesture
+let gestureSeen = false
+if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && !('userActivation' in navigator)) {
+	const note = () => {
+		gestureSeen = true
+	}
+	window.addEventListener('pointerdown', note, {once: true, capture: true})
+	window.addEventListener('keydown', note, {once: true, capture: true})
+}
+
+/** Whether the page has had a gesture, so a browser other than WebKit lets audio start now */
+function hasBeenActive() {
+	const activation = (navigator as Navigator & {userActivation?: {hasBeenActive: boolean}}).userActivation
+	return activation ? activation.hasBeenActive : gestureSeen
+}
+
+// How long a context that is being started may take before its sound is dropped
+// rather than played late
+const RESUME_GRACE_MS = 1000
+
 export function playNotificationSound(): void {
 	const now = Date.now()
 	if (now - lastPlayedAt < THROTTLE_MS) return
 
 	// Only chime when audio is already unlocked. Waiting on resume() here would
 	// queue the sound and let the browser fire it at the user's next click
-	// (e.g. while dismissing the toast), which reads as a bug. The gesture
-	// listeners above unlock audio for every later toast.
+	// (e.g. while dismissing the toast), which reads as a bug. In WebKit the
+	// gesture listeners above unlock audio for every later toast; elsewhere the
+	// first toast after a gesture starts it here.
+	if (!isWebKit && !sharedContext && hasBeenActive()) {
+		// First sound of the session outside WebKit: start the context now. It is
+		// allowed without a gesture once the page has had one, so resume() settles
+		// on its own instead of waiting for the next click
+		const context = getAudioContext()
+		if (!context) return
+		lastPlayedAt = now
+		const startedAt = Date.now()
+		void context
+			.resume()
+			.then(() => {
+				if (context.state === 'running' && Date.now() - startedAt < RESUME_GRACE_MS) renderRecipe(context, arrival)
+			})
+			.catch(() => {})
+		return
+	}
+
 	const context = getAudioContext()
 	if (!context || context.state !== 'running') return
 

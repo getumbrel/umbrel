@@ -1,5 +1,6 @@
 import {useEffect} from 'react'
 
+import {clearBootWallpaper} from '@/modules/auth/boot-wallpaper'
 import {AUTH_TOKEN_LOCAL_STORAGE_KEY, clearAuthToken} from '@/modules/auth/token-renewal'
 import {trpcReact} from '@/trpc/trpc'
 
@@ -24,6 +25,8 @@ export function AuthBootstrap() {
 		// Clear the stale token and hard-navigate to login page so guards and split-link
 		// recompute state without a token.
 		clearAuthToken(localStorage)
+		// The account this token belonged to mustn't paint behind the login page
+		clearBootWallpaper(localStorage)
 		window.location.replace('/login')
 	}, [isLoggedInQ.isSuccess, isLoggedInQ.data])
 

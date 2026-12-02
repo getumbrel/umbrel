@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
 
+import {useSlotLive} from '@/modules/window-manager/slot-queries'
 import {trpcReact} from '@/trpc/trpc'
 
 import {refinesQuery} from './refine'
@@ -111,10 +112,12 @@ export function useSearch({
 export function useSearchStatus(enabled = true): SearchStatus | undefined {
 	const utils = trpcReact.useUtils()
 	const status = trpcReact.search.status.useQuery(undefined, {enabled, retry: false})
+	// Held while this is in a window rendered ahead and not yet shown
+	const live = useSlotLive()
 	trpcReact.eventBus.listen.useSubscription(
 		{event: 'search:indexing-progress'},
 		{
-			enabled,
+			enabled: enabled && live,
 			onData: (data) => utils.search.status.setData(undefined, data as SearchStatus),
 			// The query above still answers; progress just stops ticking
 			onError: () => {},

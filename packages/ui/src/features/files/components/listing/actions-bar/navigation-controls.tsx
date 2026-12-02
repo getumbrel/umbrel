@@ -12,6 +12,7 @@ import {useNavigate as useFilesNavigate} from '@/features/files/hooks/use-naviga
 import {useIsFilesEmbedded} from '@/features/files/providers/files-capabilities-context'
 import {setLastFilesPath} from '@/features/files/utils/last-files-path'
 import {cn} from '@/lib/utils'
+import {useIsFrontWindow} from '@/modules/window-manager/slot-context'
 import {trpcReact} from '@/trpc/trpc'
 import {focusRingClass, touchTargetClass} from '@/utils/element-classes'
 
@@ -28,6 +29,7 @@ export function NavigationControls() {
 	const isEmbedded = useIsFilesEmbedded()
 	const isTouchDevice = useIsTouchDevice()
 	const userId = trpcReact.user.get.useQuery().data?.userId
+	const isFrontWindow = useIsFrontWindow()
 	// The folder above this one, when there is one to go up to
 	const segments = usePathSegments()
 	const parentPath = segments.length > 1 ? segments[segments.length - 2].path : undefined
@@ -47,8 +49,10 @@ export function NavigationControls() {
 			const newPath = isSearchPage ? `${location.pathname}${location.search}` : location.pathname
 
 			// Save the latest path to session storage so the Dock and Cmdk
-			// can restore the last visited path when Files is reopened
-			setLastFilesPath(userId, newPath)
+			// can restore the last visited path when Files is reopened. Only from
+			// the Files in front: one rendered ahead or on its way out isn't where
+			// the person is
+			if (isFrontWindow) setLastFilesPath(userId, newPath)
 
 			setNavigation((current) => {
 				const lastPath = current.paths[current.currentPathIndex]
@@ -88,7 +92,7 @@ export function NavigationControls() {
 				}
 			})
 		}
-	}, [isEmbedded, location.pathname, location.search, uiPath, userId])
+	}, [isEmbedded, location.pathname, location.search, uiPath, userId, isFrontWindow])
 
 	// Navigation handlers
 	const handleBack = () => {

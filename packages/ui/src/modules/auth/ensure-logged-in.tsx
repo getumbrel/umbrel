@@ -1,7 +1,8 @@
 import {useTranslation} from 'react-i18next'
 
 import {Button} from '@/components/ui/button'
-import {Cover, LoadingCover} from '@/components/ui/cover'
+import {Cover} from '@/components/ui/cover'
+import {GateLoading} from '@/modules/auth/gate-loading'
 import {trpcReact} from '@/trpc/trpc'
 
 import {RedirectHome, RedirectLogin} from './redirects'
@@ -40,7 +41,7 @@ function EnsureLoggedInState({
 	// ---
 
 	if (isLoggedInQ.isLoading) {
-		return <LoadingCover label={t('auth.checking-backend-for-user')} />
+		return <GateLoading label={t('auth.checking-backend-for-user')} />
 	}
 
 	// Block an unknown login state, but keep the page when a background check fails: the last

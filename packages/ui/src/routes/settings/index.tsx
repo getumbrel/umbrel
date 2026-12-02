@@ -18,57 +18,95 @@ import AdvancedSettingsDrawerOrDialog from '@/routes/settings/advanced'
 import {SoftwareUpdateConfirmDialog} from '@/routes/settings/software-update-confirm'
 import {trpcReact} from '@/trpc/trpc'
 import {withDialog} from '@/utils/dialog'
+import {lazyWithPreload} from '@/utils/lazy-with-preload'
 import {IS_ANDROID} from '@/utils/misc'
 
-// import {SettingsContent} from './_components/settings-content'
-const SettingsContent = React.lazy(() =>
+// Preloadable so a window warmed ahead renders without a Suspense fallback
+export const SettingsContent = lazyWithPreload(() =>
 	import('./_components/settings-content').then((m) => ({default: m.SettingsContent})),
 )
-const SettingsContentMobile = React.lazy(() =>
+export const SettingsContentMobile = lazyWithPreload(() =>
 	import('./_components/settings-content-mobile').then((m) => ({default: m.SettingsContentMobile})),
 )
 
-const AccessibilityDrawerOrDialog = React.lazy(() => import('@/routes/settings/accessibility'))
-const FileSharingDrawerOrDialog = React.lazy(() => import('@/routes/settings/file-sharing'))
-const SearchDrawerOrDialog = React.lazy(() => import('@/routes/settings/search'))
-const AppSettingsListDrawerOrDialog = React.lazy(() => import('@/routes/settings/app-settings'))
-const McpDialog = React.lazy(() => import('@/routes/settings/mcp'))
-const ChangeNameDialog = React.lazy(() => import('@/routes/settings/change-name'))
-const ChangePasswordDialog = React.lazy(() => import('@/routes/settings/change-password'))
-const UsersDialog = React.lazy(() => import('@/routes/settings/users'))
-const SessionsDialog = React.lazy(() => import('@/routes/settings/sessions'))
-const RestartDialog = React.lazy(() => import('@/routes/settings/restart'))
-const ShutdownDialog = React.lazy(() => import('@/routes/settings/shutdown'))
-const DeviceInfoDialog = React.lazy(() => import('@/routes/settings/device-info'))
-const BackupsRestoreDialog = React.lazy(() => import('@/features/backups/index'))
+const AccessibilityDrawerOrDialog = lazyWithPreload(() => import('@/routes/settings/accessibility'))
+const FileSharingDrawerOrDialog = lazyWithPreload(() => import('@/routes/settings/file-sharing'))
+const SearchDrawerOrDialog = lazyWithPreload(() => import('@/routes/settings/search'))
+const AppSettingsListDrawerOrDialog = lazyWithPreload(() => import('@/routes/settings/app-settings'))
+const McpDialog = lazyWithPreload(() => import('@/routes/settings/mcp'))
+const ChangeNameDialog = lazyWithPreload(() => import('@/routes/settings/change-name'))
+const ChangePasswordDialog = lazyWithPreload(() => import('@/routes/settings/change-password'))
+const UsersDialog = lazyWithPreload(() => import('@/routes/settings/users'))
+const SessionsDialog = lazyWithPreload(() => import('@/routes/settings/sessions'))
+const RestartDialog = lazyWithPreload(() => import('@/routes/settings/restart'))
+const ShutdownDialog = lazyWithPreload(() => import('@/routes/settings/shutdown'))
+const DeviceInfoDialog = lazyWithPreload(() => import('@/routes/settings/device-info'))
+const BackupsRestoreDialog = lazyWithPreload(() => import('@/features/backups/index'))
 
 // drawers
-const StartMigrationDrawerOrDialog = React.lazy(() =>
+const StartMigrationDrawerOrDialog = lazyWithPreload(() =>
 	import('@/routes/settings/mobile/start-migration-drawer-or-dialog').then((m) => ({
 		default: m.StartMigrationDrawerOrDialog,
 	})),
 )
-const Wifi = React.lazy(() => import('@/routes/settings/wifi'))
-const WifiUnsupported = React.lazy(() => import('@/routes/settings/wifi-unsupported'))
-const AccountDrawerOrDialog = React.lazy(() =>
+const Wifi = lazyWithPreload(() => import('@/routes/settings/wifi'))
+const WifiUnsupported = lazyWithPreload(() => import('@/routes/settings/wifi-unsupported'))
+const AccountDrawerOrDialog = lazyWithPreload(() =>
 	import('@/routes/settings/mobile/account').then((m) => ({default: m.AccountDrawerOrDialog})),
 )
-const WallpaperDrawerOrDialog = React.lazy(() =>
+const WallpaperDrawerOrDialog = lazyWithPreload(() =>
 	import('@/routes/settings/mobile/wallpaper').then((m) => ({default: m.WallpaperDrawerOrDialog})),
 )
-const LanguageDrawerOrDialog = React.lazy(() =>
+const LanguageDrawerOrDialog = lazyWithPreload(() =>
 	import('@/routes/settings/mobile/language').then((m) => ({default: m.LanguageDrawerOrDialog})),
 )
-const DeviceInfoDrawer = React.lazy(() =>
+const DeviceInfoDrawer = lazyWithPreload(() =>
 	import('@/routes/settings/mobile/device-info').then((m) => ({default: m.DeviceInfoDrawer})),
 )
-const BackupsDrawerOrDialog = React.lazy(() =>
+const BackupsDrawerOrDialog = lazyWithPreload(() =>
 	import('@/routes/settings/mobile/backups').then((m) => ({default: m.BackupsDrawerOrDialog})),
 )
-const SoftwareUpdateDrawerOrDialog = React.lazy(() =>
+const SoftwareUpdateDrawerOrDialog = lazyWithPreload(() =>
 	import('@/routes/settings/mobile/software-update').then((m) => ({default: m.SoftwareUpdateDrawerOrDialog})),
 )
-const StorageManagerDialog = React.lazy(() => import('@/features/storage/index'))
+const StorageManagerDialog = lazyWithPreload(() => import('@/features/storage/index'))
+
+// Every dialog the settings routes can open, warmed on idle with the rest of
+// Settings so a dialog's first open renders at once instead of a beat later
+const settingsDialogs = [
+	AccessibilityDrawerOrDialog,
+	FileSharingDrawerOrDialog,
+	SearchDrawerOrDialog,
+	AppSettingsListDrawerOrDialog,
+	McpDialog,
+	ChangeNameDialog,
+	ChangePasswordDialog,
+	UsersDialog,
+	SessionsDialog,
+	RestartDialog,
+	ShutdownDialog,
+	DeviceInfoDialog,
+	BackupsRestoreDialog,
+	StartMigrationDrawerOrDialog,
+	Wifi,
+	WifiUnsupported,
+	AccountDrawerOrDialog,
+	WallpaperDrawerOrDialog,
+	LanguageDrawerOrDialog,
+	DeviceInfoDrawer,
+	BackupsDrawerOrDialog,
+	SoftwareUpdateDrawerOrDialog,
+	StorageManagerDialog,
+]
+
+/**
+ * Loads the code for Settings' dialogs and drawers; repeat calls are free.
+ * One at a time: each chunk is evaluated as it lands, and a queue of small
+ * tasks leaves room for anything the person does meanwhile.
+ */
+export async function preloadSettingsDialogs() {
+	for (const dialog of settingsDialogs) await dialog.preload().catch(() => {})
+}
 
 const routeToDialogDesktop = {
 	restart: RestartDialog,

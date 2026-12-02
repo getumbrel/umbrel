@@ -1,14 +1,15 @@
 import {ChevronRight} from 'lucide-react'
-import {lazy, Suspense, useEffect, useMemo, useState} from 'react'
+import {Suspense, useEffect, useMemo, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 
 import {ItemThumbnail} from '@/features/photos/components/listing/item-thumbnail'
 import {locationName, useAtlas} from '@/features/photos/components/map/atlas'
 import {trpcReact} from '@/trpc/trpc'
+import {lazyWithPreload} from '@/utils/lazy-with-preload'
 import {formatNumberI18n} from '@/utils/number'
 
 // MapLibre stays out of the viewer until there is a map to draw with it
-const LocationMap = lazy(() =>
+const LocationMap = lazyWithPreload(() =>
 	import('@/features/photos/components/map/location-map').then((m) => ({default: m.LocationMap})),
 )
 

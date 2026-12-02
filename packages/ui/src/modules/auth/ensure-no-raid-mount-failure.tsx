@@ -1,8 +1,8 @@
 import {useTranslation} from 'react-i18next'
 
-import {LoadingCover} from '@/components/ui/cover'
 import {StoragePage, StorageReadError} from '@/features/storage/components/storage-page'
 import {OnboardingPage} from '@/layouts/bare/onboarding-page'
+import {GateLoading} from '@/modules/auth/gate-loading'
 import {trpcReact} from '@/trpc/trpc'
 
 import {RedirectRaidError} from './redirects'
@@ -20,7 +20,7 @@ export function EnsureNoRaidMountFailure({children}: {children?: React.ReactNode
 
 	// Still loading - show spinner
 	if (mountFailureQ.isLoading) {
-		return <LoadingCover />
+		return <GateLoading />
 	}
 
 	// Block an unknown mount state, but preserve the page when a background check fails.

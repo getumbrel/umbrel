@@ -1,14 +1,15 @@
-import React from 'react'
 import {RouteObject} from 'react-router-dom'
 
 import {ErrorBoundaryCardFallback} from '@/components/ui/error-boundary-card-fallback'
+import {lazyWithPreload} from '@/utils/lazy-with-preload'
 
-const AppStoreLayout = React.lazy(() => import('@/features/app-store'))
-const Discover = React.lazy(() => import('@/features/app-store/components/discover'))
-const Category = React.lazy(() => import('@/features/app-store/components/category'))
-const AppPage = React.lazy(() => import('@/features/app-store/components/app-page'))
+// Preloadable so a window warmed ahead renders without a Suspense fallback
+export const AppStoreLayout = lazyWithPreload(() => import('@/features/app-store'))
+export const Discover = lazyWithPreload(() => import('@/features/app-store/components/discover'))
+export const Category = lazyWithPreload(() => import('@/features/app-store/components/category'))
+export const AppPage = lazyWithPreload(() => import('@/features/app-store/components/app-page'))
 
-// Mounted inside SheetLayout. The app page is a sibling of the store shell so
+// Rendered in the App Store window (modules/window-manager). The app page is a sibling of the store shell so
 // it renders without the store header/search chrome, like a pushed detail view.
 export const appStoreRoutes: RouteObject[] = [
 	{

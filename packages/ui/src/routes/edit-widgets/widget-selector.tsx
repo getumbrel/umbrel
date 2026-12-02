@@ -20,6 +20,8 @@ import {ExampleWidget, Widget} from '@/modules/widgets'
 import {BackdropBlurVariantContext} from '@/modules/widgets/shared/backdrop-blur-context'
 import {MAX_WIDGETS} from '@/modules/widgets/shared/constants'
 
+import {trayPresentation} from './tray-presentation'
+
 const carouselSpring = {type: 'spring', stiffness: 400, damping: 40} as const
 
 // Set on the document by Home's pager (usePager)
@@ -46,13 +48,6 @@ function useWidgetsPerPage() {
 }
 
 export function WidgetSelector({open, onOpenChange}: {open: boolean; onOpenChange: (open: boolean) => void}) {
-	// Delay until after `usePager` has injected CSS vars
-	const [isReady, setIsReady] = useState(false)
-	useEffect(() => {
-		const id = setTimeout(() => setIsReady(true), 300)
-		return () => clearTimeout(id)
-	}, [])
-
 	const {availableWidgets, toggleSelected, selected, selectedTooMany} = useWidgets()
 
 	// Selected widgets page like the homescreen's widget row instead of
@@ -102,13 +97,13 @@ export function WidgetSelector({open, onOpenChange}: {open: boolean; onOpenChang
 		setPage((current) => Math.min(current, pageCount - 1))
 	}, [pageCount])
 
-	if (!isReady) return null
-
+	// Sized from the CSS variables Home's pager publishes (`--widget-h` and the
+	// rest), which CSS follows as they arrive: nothing here waits for them
 	const selectedH = selected.length == 0 ? 'var(--sheet-top)' : `calc(var(--widget-h) + 8vh)`
 
 	return (
 		<>
-			{open && (
+			{
 				// `pointer-events-none` because we want clicking outside the sheet to close the sheet, not interact with the widget.
 				// `overflow-x-clip` (at the screen edge, so shadows still flow freely over the visible strip): the carousel's
 				// off-page widgets extend past the viewport, and without the clip that overflow widens a transformed ancestor —
@@ -117,21 +112,12 @@ export function WidgetSelector({open, onOpenChange}: {open: boolean; onOpenChang
 					{/* <div className='absoulte top-0 grid h-[var(--widget-h)] w-full place-items-center whitespace-nowrap'>
 						No widgets selected
 					</div> */}
-					<motion.div
-						initial={{
-							opacity: 0,
-							y: 40,
-						}}
-						animate={{
-							opacity: 1,
-							y: 0,
-						}}
-						transition={{
-							duration: 0.2,
-							ease: 'easeOut',
-						}}
+					{/* Comes and goes with the tray, on the same spring (see tray-presentation.ts) */}
+					<div
+						ref={trayPresentation.registerAccessory}
 						className={cn('flex flex-col items-center justify-center gap-5', selectedTooMany && 'animate-shake')}
 						style={{height: selectedH}}
+						inert={!open}
 					>
 						{/* Same paged carousel as the homescreen's widget row: swipeable,
 						   with arrows on lg+ and pills below. Transform-driven with no
@@ -209,9 +195,9 @@ export function WidgetSelector({open, onOpenChange}: {open: boolean; onOpenChang
 								<PaginatorPills total={pageCount} current={page} onCurrentChange={toPage} />
 							</div>
 						)}
-					</motion.div>
+					</div>
 				</div>
-			)}
+			}
 			<WidgetSheet open={open} onOpenChange={onOpenChange} selectedCssHeight={selectedH}>
 				<div className='flex flex-col items-start gap-5 md:gap-8'>
 					{availableWidgets.map(({appId, icon, name, widgets}) => {
@@ -259,20 +245,23 @@ function WidgetSheet({
 		<BackdropBlurVariantContext value='default'>
 			<Sheet open={open} onOpenChange={onOpenChange} modal={false}>
 				<SheetContent
-					className='mx-auto max-w-[1040px] transition-[height]'
+					ref={trayPresentation.registerSurface}
+					// Mounted through its exit: the tray presentation moves it, not Radix.
+					// Out of reach as it goes, like the window surface
+					forceMount
+					inert={!open}
+					side='bottom-zoom'
+					// The height follows the selected row in one step: animating it would lay
+					// out the whole tray every frame
+					className='mx-auto max-w-[1040px]'
 					onInteractOutside={(e) => e.preventDefault()}
 					style={{
 						height: `calc(100dvh - ${selectedCssHeight})`,
 					}}
-					backdrop={<div className='fixed inset-0 z-30' onClick={() => onOpenChange(false)} />}
+					backdrop={open && <div className='fixed inset-0 z-30' onClick={() => onOpenChange(false)} />}
 				>
 					<ScrollArea className='umbrel-window-surface-top h-full' viewportRef={setScroller}>
-						<div
-							className={cn(
-								'flex h-full flex-col items-start gap-5 px-4 pt-6 opacity-0 md:gap-8 md:px-[80px] md:pt-12 low:gap-4 low:pt-4',
-								'animate-in opacity-100 duration-100 fade-in',
-							)}
-						>
+						<div className='flex h-full flex-col items-start gap-5 px-4 pt-6 md:gap-8 md:px-[80px] md:pt-12 low:gap-4 low:pt-4'>
 							<SheetHeader>
 								<SheetTitle>{t('widgets.edit.select-up-to-3-widgets')}</SheetTitle>
 							</SheetHeader>

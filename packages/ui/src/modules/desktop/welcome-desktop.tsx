@@ -29,6 +29,7 @@ import {
 import {ONBOARDING_COMPLETE_NOTIFICATION, useClearNotification} from '@/hooks/use-notifications'
 import {useWidgets} from '@/hooks/use-widgets'
 import {cn} from '@/lib/utils'
+import {registerHome} from '@/modules/window-manager/presentation'
 import {systemAppsKeyed} from '@/providers/apps'
 import {useAvailableApps} from '@/providers/available-apps'
 import {trpcReact, type RegistryApp} from '@/trpc/trpc'
@@ -37,7 +38,7 @@ import {isMac, isWindows} from '@/utils/misc'
 import {tw, useBreakpoint} from '@/utils/tw'
 
 import {AppGrid} from './app-grid/app-grid'
-import {desktopVariants, desktopWidgetNode, useDesktopVariant} from './desktop-content'
+import {desktopWidgetNode, HomeRouteCover, useHomeCovered, useHomeRouteCovered} from './desktop-content'
 import {DockSpacer} from './dock'
 import {Header} from './header'
 
@@ -63,22 +64,14 @@ export function WelcomeDesktop() {
 	// desktop is immediate) happens once it's gone, not before.
 	const clearNotification = useClearNotification()
 	const [dismissed, setDismissed] = useState(false)
-	// Fades away under sheets and the widget editor like the real desktop; the
-	// living illustrations pause while nothing can see them
-	const variant = useDesktopVariant()
-	const hidden = variant !== 'default'
-
 	if (!name || widgets.isLoading) return null
 
 	return (
-		<motion.div
-			className='relative z-10 flex min-h-[100dvh] w-full flex-col items-center pt-(--safe-top)'
-			// Out of reach while hidden, as the home screen is
-			inert={hidden}
-			variants={desktopVariants}
-			animate={variant}
-			initial={{opacity: 0}}
-			transition={{duration: 0.3, ease: 'easeOut'}}
+		<div
+			ref={registerHome}
+			// Fades away under windows like the real desktop, moved by the
+			// presentation driver, which also puts it out of reach once covered
+			className='umbrel-home-enter relative z-10 flex min-h-[100dvh] w-full flex-col items-center pt-(--safe-top)'
 		>
 			<div className='pt-6 md:pt-8' />
 			<Header userName={name} />
@@ -93,7 +86,6 @@ export function WelcomeDesktop() {
 				<WelcomeBento
 					isMember={isMember}
 					canShareFiles={!isMember || userQ.data?.sambaEnabled === true}
-					paused={hidden}
 					onDismissed={() => {
 						setDismissed(true)
 						clearNotification(ONBOARDING_COMPLETE_NOTIFICATION)
@@ -101,7 +93,8 @@ export function WelcomeDesktop() {
 				/>
 			)}
 			<DockSpacer />
-		</motion.div>
+			<HomeRouteCover />
+		</div>
 	)
 }
 
@@ -176,18 +169,21 @@ const TIP_SNAP = {duration: 0} as const
 function WelcomeBento({
 	isMember,
 	canShareFiles,
-	paused,
 	onDismissed,
 }: {
 	isMember: boolean
 	/** File sharing is available to the owner and members with SMB access */
 	canShareFiles: boolean
-	/** Nothing can see the illustrations, so they hold still */
-	paused: boolean
 	/** The bento has seen itself out; time to clear the notification behind it */
 	onDismissed: () => void
 }) {
 	const {t} = useTranslation()
+	// Under a window (or Machines) nothing can see the illustrations, so they hold still. Read
+	// here rather than in the welcome desktop, so a window opening re-renders
+	// only the bento, after the frame that starts the motion
+	const windowCovered = useHomeCovered()
+	const routeCovered = useHomeRouteCovered()
+	const paused = windowCovered || routeCovered
 	const {appsKeyed} = useAvailableApps()
 	const deckCards = useDeckCards(appsKeyed)
 	const tailscaleIcon = appsKeyed?.['tailscale']?.icon

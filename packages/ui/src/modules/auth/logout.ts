@@ -1,9 +1,11 @@
+import {clearBootWallpaper} from './boot-wallpaper.ts'
 import {AUTH_TOKEN_LOCAL_STORAGE_KEY, clearAuthToken} from './token-renewal.ts'
 
 type AuthTokenStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 export function finishLogout(storage: AuthTokenStorage, redirect: (path: string) => void) {
 	clearAuthToken(storage)
+	clearBootWallpaper(storage)
 	redirect('/login')
 }
 

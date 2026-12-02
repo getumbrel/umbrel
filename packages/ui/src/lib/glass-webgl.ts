@@ -173,6 +173,33 @@ function untransformedRect(canvas: HTMLCanvasElement): Rect {
  * box instead, ignoring the host's own transform (a hover scale or tilt): the
  * resting view rides along with the card rather than being redrawn every frame.
  */
+// While a window covers Home, the lenses on Home (its widgets') have nothing new
+// to show: Home is hidden or moving as one piece with what's behind it. Their
+// frame loop reads layout, which in the frame a window starts or ends forces a
+// style recalc of a document the motion has just changed. So the window's
+// presentation driver pauses the lenses inside Home for as long as Home is
+// anything but at rest and in front; each keeps its last drawing, and redraws
+// on resuming if anything moved meanwhile. Lenses elsewhere (the widget
+// editor's, the dock's) carry on, and a lens always draws its first frame.
+let pausedRoot: Element | null = null
+
+// How long a lens keeps redrawing after something that may move it
+const INPUT_WAKE_MS = 700
+const LAYOUT_WAKE_MS = 400
+const RESUME_WAKE_MS = 600
+const ATTACH_WAKE_MS = 1500
+const VIDEO_FRAME_WAKE_MS = 100
+// The slow check for anything else that moved it
+const HEARTBEAT_MS = 1000
+const pausedListeners = new Set<() => void>()
+
+/** Pause the lenses inside `root` (Home), or resume them with `null` */
+export function setLensesPaused(root: Element | null) {
+	if (root === pausedRoot) return
+	pausedRoot = root
+	for (const resume of pausedListeners) resume()
+}
+
 export function attachBackdropLens(
 	canvas: HTMLCanvasElement,
 	getSource: () => LensSource | null,
@@ -216,6 +243,7 @@ export function attachBackdropLens(
 	let videoFrameDirty = true
 	function onVideoFrame() {
 		videoFrameDirty = true
+		wake(VIDEO_FRAME_WAKE_MS)
 		if (watchedVideo) videoFrameCallback = watchedVideo.requestVideoFrameCallback(onVideoFrame)
 	}
 	function watchVideo(video: HTMLVideoElement | null) {
@@ -274,8 +302,22 @@ export function attachBackdropLens(
 	// border-radius: inherit resolves through computed style; % clamps below.
 	const radiusRaw = getComputedStyle(canvas).borderRadius
 
+	const isPaused = () => pausedRoot !== null && pausedRoot.contains(canvas)
+
 	function frame() {
-		raf = requestAnimationFrame(frame)
+		// Paused: no frame loop at all until resumed (see setLensesPaused), once
+		// it has something to show
+		if (drawn && isPaused()) {
+			raf = 0
+			return
+		}
+		// This frame always runs (whatever woke the loop gets one look); the next
+		// only while something may still be moving. Asleep, there is no frame and no
+		// layout read. A video source without frame callbacks has no way to say it
+		// moved, so it keeps the loop going.
+		const videoWithoutCallbacks = getSource() instanceof HTMLVideoElement && !watchedVideo
+		const keepGoing = performance.now() <= awakeUntil || !drawn || videoWithoutCallbacks
+		raf = keepGoing ? requestAnimationFrame(frame) : 0
 		if (gl!.isContextLost()) return
 		const source = getSource()
 		if (!source || !sourceReady(source)) return
@@ -358,6 +400,41 @@ export function attachBackdropLens(
 	function start() {
 		if (!raf) raf = requestAnimationFrame(frame)
 	}
+	// The loop runs while something may be moving the lens or what it shows, and
+	// sleeps otherwise. Every frame it runs reads layout to aim the lens, so an
+	// idle Home kept three of them reading layout 60 times a second for nothing.
+	// What can move it: the pointer (hover tilt and scale, the dock's
+	// magnification, paging the widget row), scrolling, a resize, the lens's own
+	// size, the source loading or presenting a video frame, Home coming back from
+	// under a window. A slow heartbeat catches anything else (Home reflowing as
+	// apps load) within a second.
+	let awakeUntil = 0
+	function wake(ms: number) {
+		awakeUntil = Math.max(awakeUntil, performance.now() + ms)
+		if (visible && (!drawn || !isPaused())) start()
+	}
+	const wakeOnInput = () => wake(INPUT_WAKE_MS)
+	const wakeOnLayout = () => wake(LAYOUT_WAKE_MS)
+	const heartbeat = setInterval(() => wake(0), HEARTBEAT_MS)
+	const resizeObserver = new ResizeObserver(wakeOnLayout)
+	resizeObserver.observe(canvas)
+	const inputEvents = ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'touchmove'] as const
+	for (const type of inputEvents) document.addEventListener(type, wakeOnInput, {capture: true, passive: true})
+	window.addEventListener('resize', wakeOnLayout, {passive: true})
+	window.addEventListener('scroll', wakeOnLayout, {capture: true, passive: true})
+	let loadTarget: EventTarget | null = null
+	function watchLoad() {
+		const source = getSource()
+		if (source === loadTarget) return
+		loadTarget?.removeEventListener('load', wakeOnLayout)
+		loadTarget = source
+		source?.addEventListener('load', wakeOnLayout)
+	}
+	watchLoad()
+	const resume = () => {
+		wake(RESUME_WAKE_MS)
+	}
+	pausedListeners.add(resume)
 	function stop() {
 		if (raf) cancelAnimationFrame(raf)
 		raf = 0
@@ -366,8 +443,10 @@ export function attachBackdropLens(
 	let visible = false
 	const io = new IntersectionObserver((entries) => {
 		visible = Boolean(entries[0]?.isIntersecting)
-		if (visible) start()
-		else stop()
+		if (visible) {
+			watchLoad()
+			wake(ATTACH_WAKE_MS)
+		} else stop()
 	})
 	io.observe(canvas)
 
@@ -391,6 +470,13 @@ export function attachBackdropLens(
 
 	return () => {
 		stop()
+		pausedListeners.delete(resume)
+		clearInterval(heartbeat)
+		resizeObserver.disconnect()
+		for (const type of inputEvents) document.removeEventListener(type, wakeOnInput, {capture: true})
+		window.removeEventListener('resize', wakeOnLayout)
+		window.removeEventListener('scroll', wakeOnLayout, {capture: true})
+		loadTarget?.removeEventListener('load', wakeOnLayout)
 		watchVideo(null)
 		io.disconnect()
 		canvas.removeEventListener('webglcontextlost', handleContextLost)
@@ -400,5 +486,11 @@ export function attachBackdropLens(
 		gl.deleteProgram(program)
 		gl.deleteShader(vs)
 		gl.deleteShader(fs)
+		// A canvas leaving the page gives its context back now rather than at
+		// garbage collection: browsers cap live contexts, and each holds GPU
+		// memory. One that stays (the lens re-attached with new settings) keeps it.
+		queueMicrotask(() => {
+			if (!canvas.isConnected) gl.getExtension('WEBGL_lose_context')?.loseContext()
+		})
 	}
 }

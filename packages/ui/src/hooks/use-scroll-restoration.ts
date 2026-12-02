@@ -1,5 +1,5 @@
 import {useEffect} from 'react'
-import {NavigationType, useLocation, useNavigation, useNavigationType} from 'react-router-dom'
+import {NavigationType, useLocation, useNavigation, useNavigationType, type Location} from 'react-router-dom'
 import {usePrevious} from 'react-use'
 
 import {trpcReact} from '@/trpc/trpc'
@@ -25,8 +25,16 @@ export type ScrollRestorationHandler = (
 export function useScrollRestoration(
 	container: React.RefObject<HTMLElement | null>,
 	handler: ScrollRestorationHandler,
+	options: {
+		/** The location the container shows, when it isn't the window's (a window kept alive at its last place) */
+		location?: Location
+		/** Only these positions are cleared when the context first mounts, so contexts living side by side keep each other's */
+		scope?: string
+	} = {},
 ) {
-	const location = useLocation()
+	const routerLocation = useLocation()
+	const location = options.location ?? routerLocation
+	const scope = options.scope
 	const thisPathname = location.pathname
 	const prevPathname = usePrevious(thisPathname)
 	// Scroll positions are per-user state: scope the key by account id so
@@ -45,7 +53,7 @@ export function useScrollRestoration(
 		if (state === 'idle') {
 			if (!prevPathname) {
 				// Clear cache when first entering a scroll restoration context
-				clearScrollPositions()
+				clearScrollPositions(scope)
 			} else if (thisPathname !== prevPathname) {
 				// Restore or reset cached scroll position where applicable
 				const action = handler(thisPathname, prevPathname, navigationType)
@@ -72,7 +80,7 @@ export function useScrollRestoration(
 		return () => {
 			scrollElement?.removeEventListener('scroll' /*end*/, handleScrollEnd)
 		}
-	}, [cacheKey, state, container, thisPathname, prevPathname, navigationType])
+	}, [cacheKey, state, container, thisPathname, prevPathname, navigationType, scope])
 }
 
 function getScrollPosition(key: string) {
@@ -88,11 +96,12 @@ function setScrollPosition(key: string, pos: number) {
 	}
 }
 
-function clearScrollPositions() {
+function clearScrollPositions(scope?: string) {
 	let index = 0
 	while (index < window.sessionStorage.length) {
 		const key = window.sessionStorage.key(index)
-		if (key?.startsWith('scroll-position-')) {
+		const pathname = key?.slice(key.indexOf(':') + 1)
+		if (key?.startsWith('scroll-position-') && (!scope || pathname?.startsWith(scope))) {
 			window.sessionStorage.removeItem(key)
 		} else {
 			index++

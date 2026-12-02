@@ -11,15 +11,19 @@ import {sampleWindowSurfaceEdgeColor} from './window-surface-color'
 
 const Sheet = SheetPrimitive.Root
 
+const materialUnderlay: React.CSSProperties = {
+	background: 'var(--boot-wallpaper, none) center / cover no-repeat hsl(var(--wallpaper-theme-color, 0 0% 0%))',
+}
+
 const SheetTrigger = SheetPrimitive.Trigger
 
 const SheetPortal = (props: SheetPrimitive.DialogPortalProps) => <SheetPrimitive.Portal {...props} />
 SheetPortal.displayName = SheetPrimitive.Portal.displayName
 
-// The bottom-zoom side animates via the bespoke umbrel-sheet-zoom rules in
-// index.css rather than these tw-animate utilities: tw-animate's shared
-// enter/exit keyframes also animate `filter`, which is costly on a layer this
-// large (see the rules for details)
+// The bottom-zoom side is moved by the window manager's presentation driver
+// (modules/window-manager/presentation.ts), not by CSS: it stays mounted, and
+// the driver writes its transform and opacity on the compositor, interruptible
+// from wherever it is
 const slideSheetAnimation =
 	'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-100 data-[state=open]:duration-100 data-[state=closed]:fade-out data-[state=closed]:ease-in fill-mode-both'
 
@@ -72,6 +76,13 @@ interface SheetContentProps
 	backdrop?: React.ReactNode
 	closeButton?: React.ReactNode
 	ref?: React.Ref<React.ComponentRef<typeof SheetPrimitive.Content>>
+	/**
+	 * A plain element instead of Radix's dialog content, for a surface that stays
+	 * mounted while closed (the window manager's): a closed Radix content is still
+	 * a dismissable layer, and would swallow every Escape pressed on Home. The
+	 * caller then owns the open state (`data-window`), focus and dismissal.
+	 */
+	plain?: boolean
 }
 
 function SheetContent({
@@ -81,6 +92,7 @@ function SheetContent({
 	backdrop,
 	closeButton = <DialogCloseButton surface='sheet' />,
 	ref,
+	plain = false,
 	...props
 }: SheetContentProps) {
 	const {wallpaper} = useWallpaper()
@@ -92,13 +104,14 @@ function SheetContent({
 		<>
 			{backdrop}
 			{/* <SheetOverlay /> */}
-			<SheetPrimitive.Content
+			<SurfaceElement
 				ref={ref}
+				plain={plain}
 				className={cn(
 					sheetVariants({side}),
-					// will-change alone keeps the layer promoted; a static transform here
-					// would force the zoom keyframes through matrix interpolation
-					'umbrel-window-shadow umbrel-window-surface-top will-change-[transform]',
+					// The driver promotes the layer only while it moves; at rest a window is
+					// either fully up or hidden outright, and needs no layer of its own
+					'umbrel-window-shadow umbrel-window-surface-top',
 					className,
 				)}
 				{...props}
@@ -109,9 +122,15 @@ function SheetContent({
 				    itself: Safari does not reliably clip a composited child by an ancestor's
 				    radius while that ancestor animates, and the transform keeps this layer
 				    composited so the clip applies to the child */}
-				<div className='umbrel-window-surface-top absolute inset-0 transform-gpu overflow-hidden bg-black contrast-more:hidden'>
-					{/* Fade in the wallpaper to avoid a flash when the sheet opens. The
-					    tint layer above stays constant so the fade happens under it. */}
+				{/* Under the material until it has decoded: the wallpaper painted at load
+				    (public/assets/boot-wallpaper.js) and its colour, not black. A window
+				    open straight away on a load (a deep link) showed black there */}
+				<div
+					className='umbrel-window-surface-top absolute inset-0 transform-gpu overflow-hidden contrast-more:hidden'
+					style={materialUnderlay}
+				>
+					{/* The window's material: mounted once with the window and decoded
+					    ahead, so it is there, whole, from the first frame of an open */}
 					{/* An empty src resolves to the current document, so fall back to the
 					    plain black underneath until a wallpaper is actually resolved */}
 					{wallpaper.url && (
@@ -122,7 +141,8 @@ function SheetContent({
 								src={wallpaper.url}
 								alt=''
 								aria-hidden='true'
-								className='umbrel-window-wallpaper absolute inset-0 size-full object-cover object-center opacity-0'
+								decoding='async'
+								className='umbrel-window-wallpaper absolute inset-0 size-full object-cover object-center'
 							/>
 						</picture>
 					)}
@@ -131,7 +151,7 @@ function SheetContent({
 				{children}
 				{/* Window edge and inner shine */}
 				<div className='umbrel-window-chrome umbrel-window-surface-top pointer-events-none absolute inset-0 z-50' />
-			</SheetPrimitive.Content>
+			</SurfaceElement>
 			{/* The floor, on a phone, where the sheet spans the window. It follows the
 			    sheet rather than sitting in it: Safari only reads layers fixed to the
 			    window, and inside the sheet's transform it would be fixed to the sheet.
@@ -146,6 +166,41 @@ function SheetContent({
 			)}
 		</>
 		// </SheetPortal>
+	)
+}
+
+/** The sheet's own element: Radix's dialog content, or a plain dialog-role div (see `plain`) */
+function SurfaceElement({
+	plain,
+	ref,
+	// Radix's own props: a plain element has no use for them, and React would warn about them on a div
+	forceMount,
+	onEscapeKeyDown,
+	onOpenAutoFocus,
+	onCloseAutoFocus,
+	onInteractOutside,
+	onPointerDownOutside,
+	onFocusOutside,
+	asChild,
+	...props
+}: React.ComponentPropsWithoutRef<typeof SheetPrimitive.Content> & {
+	plain: boolean
+	ref?: React.Ref<React.ComponentRef<typeof SheetPrimitive.Content>>
+}) {
+	if (plain) return <div ref={ref} role='dialog' aria-modal='false' {...props} />
+	return (
+		<SheetPrimitive.Content
+			ref={ref}
+			forceMount={forceMount}
+			onEscapeKeyDown={onEscapeKeyDown}
+			onOpenAutoFocus={onOpenAutoFocus}
+			onCloseAutoFocus={onCloseAutoFocus}
+			onInteractOutside={onInteractOutside}
+			onPointerDownOutside={onPointerDownOutside}
+			onFocusOutside={onFocusOutside}
+			asChild={asChild}
+			{...props}
+		/>
 	)
 }
 

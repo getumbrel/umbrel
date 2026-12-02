@@ -5,6 +5,7 @@ import {toast} from '@/components/ui/toast'
 import {useHomePath} from '@/features/files/hooks/use-home-path'
 import type {Share} from '@/features/files/types'
 import {getFilesErrorMessage} from '@/features/files/utils/error-messages'
+import {useSlotLive} from '@/modules/window-manager/slot-queries'
 import {trpcReact} from '@/trpc/trpc'
 import type {RouterError} from '@/trpc/trpc'
 
@@ -49,12 +50,14 @@ export function useShares() {
 	})
 	const canManageShares = user?.role === 'owner' || user?.sambaEnabled === true
 	const homePath = useHomePath()
+	// Held while this is in a window rendered ahead and not yet shown
+	const live = useSlotLive()
 
 	// Invalidate shares when external storage changes (e.g., drive ejected/mounted)
 	trpcReact.eventBus.listen.useSubscription(
 		{event: 'files:external-storage:change'},
 		{
-			enabled: user?.role === 'owner',
+			enabled: user?.role === 'owner' && live,
 			onData() {
 				utils.files.shares.invalidate()
 			},

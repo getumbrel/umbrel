@@ -1,11 +1,12 @@
 import {compute} from 'compute-scroll-into-view'
-import {motion, useReducedMotion} from 'motion/react'
-import {useEffect, useId, useRef} from 'react'
+import {useReducedMotion} from 'motion/react'
+import {useEffect, useRef} from 'react'
 import {useTranslation} from 'react-i18next'
 import {NavLink, useParams} from 'react-router-dom'
 
 import {FadeScroller} from '@/components/fade-scroller'
 import {DarkTooltip} from '@/components/ui/dark-tooltip'
+import {SlidingIndicator, useSlidingIndicator} from '@/components/ui/segmented-control'
 import {categoryIcon, categoryPath, DISCOVER_PATH} from '@/features/app-store/constants'
 import {getCategoryLabel, getNavCategories} from '@/features/app-store/data/catalog'
 import {useStorefront} from '@/features/app-store/hooks/use-storefront'
@@ -42,9 +43,10 @@ function CategoryRailPills({
 	discoverUnavailable: boolean
 }) {
 	const {t} = useTranslation()
-	const layoutId = useId()
 	const reduceMotion = Boolean(useReducedMotion())
-	const scrollerRef = useRef<HTMLDivElement>(null)
+	// One active surface sliding between the pills (see useSlidingIndicator)
+	const indicator = useSlidingIndicator(activeId, navIds.join())
+	const scrollerRef = indicator.containerRef
 	const activeRef = useRef<HTMLAnchorElement>(null)
 
 	// Keep the active pill in view. `scrollIntoView` would also scroll
@@ -66,8 +68,14 @@ function CategoryRailPills({
 		<FadeScroller
 			ref={scrollerRef}
 			direction='x'
-			className='umbrel-hide-scrollbar -mx-2.5 flex shrink-0 gap-1 overflow-x-auto px-2.5 py-1 md:mx-0 md:px-0'
+			className='umbrel-hide-scrollbar relative -mx-2.5 flex shrink-0 gap-1 overflow-x-auto px-2.5 py-1 md:mx-0 md:px-0'
 		>
+			<SlidingIndicator
+				box={indicator.box}
+				moving={indicator.moving && !reduceMotion}
+				className='settings-edge-material rounded-full bg-white/10'
+				transition={{type: 'spring', bounce: 0.2, duration: 0.4}}
+			/>
 			{navIds.map((navId) => {
 				const icon = categoryIcon(navId)
 				const iconImg = icon && (
@@ -96,7 +104,10 @@ function CategoryRailPills({
 						key={navId}
 						to={navId === 'discover' ? DISCOVER_PATH : categoryPath(navId)}
 						end
-						ref={isActive ? activeRef : undefined}
+						ref={(element) => {
+							indicator.itemRef(navId)(element)
+							if (isActive) activeRef.current = element
+						}}
 						aria-current={isActive ? 'page' : undefined}
 						className={cn(
 							pillClass,
@@ -108,13 +119,6 @@ function CategoryRailPills({
 							'focus-visible:ring-2 focus-visible:ring-white/25',
 						)}
 					>
-						{isActive && (
-							<motion.span
-								layoutId={reduceMotion ? undefined : layoutId}
-								className='settings-edge-material absolute inset-0 rounded-full bg-white/10'
-								transition={{type: 'spring', bounce: 0.2, duration: 0.4}}
-							/>
-						)}
 						{iconImg}
 						<span className='relative z-10 pt-[1px]'>{getCategoryLabel(navId)}</span>
 					</NavLink>
@@ -138,9 +142,9 @@ export function StorePills({
 	onSelect: (id: string) => void
 	className?: string
 }) {
-	const layoutId = useId()
 	const reduceMotion = Boolean(useReducedMotion())
-	const scrollerRef = useRef<HTMLDivElement>(null)
+	const indicator = useSlidingIndicator(activeId, items.map(({id, label}) => `${id}:${label}`).join())
+	const scrollerRef = indicator.containerRef
 	const activeRef = useRef<HTMLButtonElement>(null)
 
 	useEffect(() => {
@@ -161,17 +165,26 @@ export function StorePills({
 			ref={scrollerRef}
 			direction='x'
 			className={cn(
-				'umbrel-hide-scrollbar -mx-2.5 flex shrink-0 gap-1 overflow-x-auto px-2.5 py-1 md:mx-0 md:px-0',
+				'umbrel-hide-scrollbar relative -mx-2.5 flex shrink-0 gap-1 overflow-x-auto px-2.5 py-1 md:mx-0 md:px-0',
 				className,
 			)}
 		>
+			<SlidingIndicator
+				box={indicator.box}
+				moving={indicator.moving && !reduceMotion}
+				className='settings-edge-material rounded-full bg-white/10'
+				transition={{type: 'spring', bounce: 0.2, duration: 0.4}}
+			/>
 			{items.map(({id, label}) => {
 				const isActive = id === activeId
 				return (
 					<button
 						key={id}
 						type='button'
-						ref={isActive ? activeRef : undefined}
+						ref={(element) => {
+							indicator.itemRef(id)(element)
+							if (isActive) activeRef.current = element
+						}}
 						aria-pressed={isActive}
 						onClick={() => onSelect(id)}
 						className={cn(
@@ -183,13 +196,6 @@ export function StorePills({
 							'focus-visible:ring-2 focus-visible:ring-white/25',
 						)}
 					>
-						{isActive && (
-							<motion.span
-								layoutId={reduceMotion ? undefined : layoutId}
-								className='settings-edge-material absolute inset-0 rounded-full bg-white/10'
-								transition={{type: 'spring', bounce: 0.2, duration: 0.4}}
-							/>
-						)}
 						<span className='relative z-10 pt-[1px]'>{label}</span>
 					</button>
 				)

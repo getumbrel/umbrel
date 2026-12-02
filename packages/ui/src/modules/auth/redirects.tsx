@@ -3,6 +3,7 @@ import {useTranslation} from 'react-i18next'
 import {useLocation, useNavigate} from 'react-router-dom'
 
 import {BareCoverMessage} from '@/components/ui/cover-message'
+import {isAppPath} from '@/modules/auth/app-path'
 import {resolveRedirectUrl} from '@/modules/auth/redirect-url'
 import {IS_DEV, sleep} from '@/utils/misc'
 
@@ -79,12 +80,28 @@ export function RedirectHome() {
 
 	const path = pageToPath('home')
 	const shouldRedirect = location.pathname !== path
+	const fromLogin = location.pathname.startsWith('/login')
 
 	useEffect(() => {
-		if (shouldRedirect) {
-			sleep(SLEEP_TIME).then(() => navigate(path))
+		if (!shouldRedirect) return
+		// From the login page, go where the login was asked for: signing in
+		// without a reload navigates there itself, and this must agree with it
+		// rather than send the page back Home. Read from the login page's own
+		// location: by the time this runs a soft login may already have moved the
+		// window's URL on. Only the app's own pages: anything else goes Home, as
+		// it always did, rather than to the app's 404.
+		const target = fromLogin ? redirect.getRedirectUrl(location.search) : undefined
+		const to = target && isAppPath(target.pathname) ? target.pathname + target.search + target.hash : path
+		// Cancelled when the page goes: a soft login has navigated already, and a
+		// second navigation landing later would undo what happened meanwhile
+		let cancelled = false
+		sleep(SLEEP_TIME).then(() => {
+			if (!cancelled) navigate(to, {replace: fromLogin})
+		})
+		return () => {
+			cancelled = true
 		}
-	}, [shouldRedirect, navigate, path])
+	}, [shouldRedirect, fromLogin, location.search, navigate, path])
 
 	if (!shouldRedirect) return null
 	if (SLEEP_TIME === 0) return null
@@ -118,8 +135,8 @@ export const redirect = {
 		if (target === '/' || target.startsWith('/login')) return ''
 		return `?redirect=${encodeURIComponent(target)}`
 	},
-	getRedirectUrl() {
-		const target = new URLSearchParams(window.location.search).get('redirect') || '/'
+	getRedirectUrl(search = window.location.search) {
+		const target = new URLSearchParams(search).get('redirect') || '/'
 		return resolveRedirectUrl(target, window.location.origin)
 	},
 }

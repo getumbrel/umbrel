@@ -21,6 +21,7 @@ import {
 import {isKeyForFocusedControl} from '@/features/files/utils/is-key-for-focused-control'
 import {useLargerText} from '@/hooks/use-accessibility'
 import {useIsMobile} from '@/hooks/use-is-mobile'
+import {useWindowActiveCheck} from '@/modules/window-manager/use-window-active'
 import {useLinkToDialog} from '@/utils/dialog'
 import {isBeneathModal} from '@/utils/is-beneath-modal'
 
@@ -97,6 +98,9 @@ export function useFilesKeyboardShortcuts({
 	viewRef.current = view
 	const hiddenRenamedPathsRef = useRef(hiddenRenamedPaths)
 	hiddenRenamedPathsRef.current = hiddenRenamedPaths
+	// Files stays alive while another window is in front and while it leaves
+	const activeRef = useRef<() => boolean>(() => true)
+	activeRef.current = useWindowActiveCheck()
 
 	// Where a Shift+Arrow range began (the anchor) and where its moving end is
 	// now (the cursor), as paths. Not indexes, and not reset when the items
@@ -153,6 +157,7 @@ export function useFilesKeyboardShortcuts({
 		setViewerStepper(stepper)
 
 		const handleKeyDown = (e: KeyboardEvent) => {
+			if (!activeRef.current()) return
 			// The listener is on the window so it hears keys pressed in a dialog
 			// opened over the listing too, where Cmd+C is for the text selected
 			// in it and Cmd+Backspace must not trash the files underneath

@@ -5,14 +5,16 @@ import {JSONTree} from 'react-json-tree'
 import {usePreviousDistinct} from 'react-use'
 
 import {ConnectionLostScreen} from '@/components/ui/connection-lost-screen'
-import {Cover, LoadingCover} from '@/components/ui/cover'
+import {Cover} from '@/components/ui/cover'
 import {DebugOnlyBare} from '@/components/ui/debug-only'
 import {toast} from '@/components/ui/toast'
 import {useDocumentHidden} from '@/hooks/use-document-hidden'
 import {usePrefixedLocalStorage} from '@/hooks/use-prefixed-local-storage'
+import {GateLoading} from '@/modules/auth/gate-loading'
 import {MigratingCover, useMigrate} from '@/providers/global-system-state/migrate'
 import {RestartingCover, useRestart} from '@/providers/global-system-state/restart'
 import {ShuttingDownCover, useShutdown} from '@/providers/global-system-state/shutdown'
+import {releaseBootWallpaperUnlessClaimed} from '@/providers/wallpaper'
 import {RouterError, RouterOutput, trpcReact} from '@/trpc/trpc'
 import {MS_PER_SECOND} from '@/utils/date-time'
 import {assertUnreachable} from '@/utils/misc'
@@ -51,6 +53,10 @@ export function GlobalSystemStateProvider({children}: {children: ReactNode}) {
 	const [routerError, setRouterError] = useState<RouterError | null>(null)
 	// The local-storage mirror updates one render later, so guard against scheduling the reload twice.
 	const reloadScheduled = useRef(false)
+	// The planned reload after a restart or an update is about to run: the page
+	// shows nothing new until it has (the wallpaper painted at load stays), so
+	// Home doesn't come up for half a second only to come up again after it
+	const [reloadPending, setReloadPending] = useState(false)
 	// Separate flag for suppressing errors without triggering reload-on-running (e.g., RAID setup)
 	const [errorsSuppressedOnly, setErrorsSuppressedOnly] = useState(false)
 
@@ -210,6 +216,7 @@ export function GlobalSystemStateProvider({children}: {children: ReactNode}) {
 			// explicitly here and delay for a moment to be sure that local storage
 			// has been updated.
 			setShouldReloadOnRunning(false)
+			setReloadPending(true)
 			setTimeout(() => {
 				queryClient.cancelQueries()
 				location.href = '/'
@@ -257,6 +264,14 @@ export function GlobalSystemStateProvider({children}: {children: ReactNode}) {
 		if (restoreErrorQ.data) setRestoreFailure(true)
 	}, [restoreErrorQ.data])
 
+	// Once the device has answered, the app's routes render. A page outside the
+	// app's shared wallpaper never takes over the boot wallpaper painted at load,
+	// so it goes then (see releaseBootWallpaperUnlessClaimed)
+	const statusKnown = status !== undefined
+	useEffect(() => {
+		if (statusKnown) return releaseBootWallpaperUnlessClaimed()
+	}, [statusKnown])
+
 	// When we come back online, continue showing the previous state until the page reloads,
 	// plus, when the action failed, we should show the failure cover until the user interacts with it.
 	// When an external flow owns the restart UX (suppressErrors), render no cover at all — the flow
@@ -299,11 +314,13 @@ export function GlobalSystemStateProvider({children}: {children: ReactNode}) {
 		return <ConnectionLostScreen error={systemStatusQ.error} onReconnect={() => void systemStatusQ.refetch()} />
 	}
 
-	// Until the device has answered once there is nothing to show
+	// Until the device has answered once there is nothing to show. The answer
+	// usually takes tens of milliseconds, so the wallpaper painted at load stays
+	// up meanwhile rather than a black cover flashing over it (see GateLoading)
 	if (status === undefined) {
 		return (
 			<>
-				<LoadingCover />
+				<GateLoading />
 				{debugInfo}
 			</>
 		)
@@ -312,6 +329,10 @@ export function GlobalSystemStateProvider({children}: {children: ReactNode}) {
 	switch (statusToShow) {
 		case undefined:
 		case 'running': {
+			// Only where the page itself would show: a cover still up stays up
+			if (reloadPending || (status === 'running' && !systemStatusQ.isError && shouldReloadOnRunning)) {
+				return <GateLoading />
+			}
 			return (
 				<GlobalSystemStateContext
 					value={{

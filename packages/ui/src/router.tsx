@@ -8,17 +8,13 @@ import {createBrowserRouter, Outlet} from 'react-router-dom'
 
 import {CmdkMenu, CmdkProvider} from '@/components/cmdk'
 import {ErrorBoundaryCardFallback} from '@/components/ui/error-boundary-card-fallback'
-import {appStoreRoutes} from '@/features/app-store/routes'
-import {filesRoutes} from '@/features/files/routes'
 import {machinesConsoleRoutes, machinesRoutes} from '@/features/machines/routes'
-import {photosRoutes} from '@/features/photos/routes'
 import {DesktopContextMenu} from '@/modules/desktop/desktop-context-menu'
 
 import {ErrorBoundaryPageFallback} from './components/ui/error-boundary-page-fallback'
 import {BareLayout} from './layouts/bare/bare'
 import {OnboardingLayout} from './layouts/bare/onboarding'
 import {Desktop} from './layouts/desktop'
-import {SheetLayout} from './layouts/sheet'
 import {EnsureLoggedIn, EnsureLoggedOut} from './modules/auth/ensure-logged-in'
 import {EnsureNoRaidMountFailure} from './modules/auth/ensure-no-raid-mount-failure'
 import {EnsureProDevice} from './modules/auth/ensure-pro-device'
@@ -27,19 +23,19 @@ import {Dock, DockBottomPositioner} from './modules/desktop/dock'
 import {NavigationShortcuts} from './modules/desktop/navigation-shortcuts'
 import {FloatingIslandContainer} from './modules/floating-island/container'
 import {GlobalDialogs} from './modules/global-dialogs'
+import {EditWidgetsPage} from './modules/prefetch/lazy-routes'
+import {startWindowRouterSync} from './modules/window-manager/router-sync'
+import {WindowHost} from './modules/window-manager/window-host'
+import {claimedRoutes} from './modules/window-manager/window-routes'
 import {AppsProvider, AppStatePolling} from './providers/apps'
 import {AvailableAppsProvider} from './providers/available-apps'
 import {CloudActivityProvider} from './providers/cloud'
 import {GlobalFilesProvider} from './providers/global-files'
-import {Wallpaper} from './providers/wallpaper'
+import {AppWallpaper} from './providers/wallpaper'
 import {NotFound} from './routes/not-found'
 import {Notifications} from './routes/notifications'
-import {Settings} from './routes/settings'
 import {storageLabRoutes} from './routes/storage-lab/routes'
 
-const CommunityAppStoreHome = React.lazy(() => import('./routes/community-app-store'))
-const CommunityAppPage = React.lazy(() => import('./routes/community-app-store/app-page'))
-const EditWidgetsPage = React.lazy(() => import('./routes/edit-widgets'))
 const Login = React.lazy(() => import('./routes/login'))
 const OnboardingStart = React.lazy(() => import('./routes/onboarding'))
 const CreateAccount = React.lazy(() => import('./routes/onboarding/create-account'))
@@ -56,113 +52,94 @@ const ConfirmStaticIp = React.lazy(() => import('./routes/confirm-static-ip'))
 
 // NOTE: consider extracting certain providers into react-router loaders
 export const router = createBrowserRouter([
-	// desktop
+	// One wallpaper for login and Home, so signing in un-blurs the same image
+	// rather than swapping it for another
 	{
-		path: '/',
 		element: (
-			<EnsureNoRaidMountFailure>
-				<EnsureLoggedIn>
-					{/* These providers open authenticated file-operation and cloud-activity subscriptions, so they must not mount on login/onboarding routes. */}
-					<GlobalFilesProvider>
-						<CloudActivityProvider>
-							<Wallpaper />
-							{/* Get any notifications from umbreld and render them as alert dialogs */}
-							<Notifications />
-							<AvailableAppsProvider>
-								<AppsProvider>
-									<AppStatePolling />
-									<CmdkProvider>
-										<DesktopContextMenu>
-											<Desktop />
-										</DesktopContextMenu>
-										<CmdkMenu />
-										{/* Alt/Option+letter dock shortcuts; inside CmdkProvider so they stand down while the palette is open */}
-										<NavigationShortcuts />
-									</CmdkProvider>
-									<Suspense>
-										<Outlet />
-									</Suspense>
-									<GlobalDialogs />
-									<FloatingIslandContainer />
-									<DockBottomPositioner>
-										<Dock />
-									</DockBottomPositioner>
-								</AppsProvider>
-							</AvailableAppsProvider>
-						</CloudActivityProvider>
-					</GlobalFilesProvider>
-				</EnsureLoggedIn>
-			</EnsureNoRaidMountFailure>
+			<AppWallpaper>
+				<Outlet />
+			</AppWallpaper>
 		),
 		ErrorBoundary: ErrorBoundaryPageFallback,
 		children: [
+			// desktop
 			{
-				path: 'edit-widgets',
-				Component: EditWidgetsPage,
-				ErrorBoundary: ErrorBoundaryCardFallback,
-			},
-			...machinesRoutes,
-			{
-				Component: SheetLayout,
-				children: [
-					...filesRoutes,
-					...photosRoutes,
-					// The root desktop tree already mounts AvailableAppsProvider, so
-					// app-store routes consume it without nesting another provider
-					...appStoreRoutes,
-					{
-						path: 'community-app-store/:appStoreId',
-						children: [
-							{
-								index: true,
-								Component: CommunityAppStoreHome,
-								ErrorBoundary: ErrorBoundaryCardFallback,
-							},
-							{
-								path: ':appId',
-								Component: CommunityAppPage,
-								ErrorBoundary: ErrorBoundaryCardFallback,
-							},
-						],
-					},
-					{
-						path: 'settings/*',
-						Component: Settings,
-						ErrorBoundary: ErrorBoundaryCardFallback,
-						children: [
-							{
-								path: ':settingsDialog',
-								Component: Settings,
-							},
-						],
-					},
-				],
-			},
-		],
-	},
-
-	// bare: layout with user's own wallpaper (blurred) and no card
-	// Used for returning users (login) and system actions (factory reset)
-	{
-		path: '/',
-		Component: BareLayout,
-		ErrorBoundary: ErrorBoundaryPageFallback,
-		children: [
-			{
-				path: 'login',
+				path: '/',
 				element: (
 					<EnsureNoRaidMountFailure>
-						<EnsureUserExists>
-							<EnsureLoggedOut>
-								<Login />
-							</EnsureLoggedOut>
-						</EnsureUserExists>
+						<EnsureLoggedIn>
+							{/* These providers open authenticated file-operation and cloud-activity subscriptions, so they must not mount on login/onboarding routes. */}
+							<GlobalFilesProvider>
+								<CloudActivityProvider>
+									{/* Get any notifications from umbreld and render them as alert dialogs */}
+									<Notifications />
+									<AvailableAppsProvider>
+										<AppsProvider>
+											<AppStatePolling />
+											<CmdkProvider>
+												<DesktopContextMenu>
+													<Desktop />
+												</DesktopContextMenu>
+												<CmdkMenu />
+												{/* Alt/Option+letter dock shortcuts; inside CmdkProvider so they stand down while the palette is open */}
+												<NavigationShortcuts />
+											</CmdkProvider>
+											{/* Files, Photos, the App Store and Settings: one sheet, mounted
+									    for the session, that follows the URL (modules/window-manager) */}
+											<WindowHost />
+											<Suspense>
+												<Outlet />
+											</Suspense>
+											<GlobalDialogs />
+											<FloatingIslandContainer />
+											<DockBottomPositioner>
+												<Dock />
+											</DockBottomPositioner>
+										</AppsProvider>
+									</AvailableAppsProvider>
+								</CloudActivityProvider>
+							</GlobalFilesProvider>
+						</EnsureLoggedIn>
 					</EnsureNoRaidMountFailure>
 				),
+				ErrorBoundary: ErrorBoundaryPageFallback,
+				children: [
+					{
+						path: 'edit-widgets',
+						Component: EditWidgetsPage,
+						ErrorBoundary: ErrorBoundaryCardFallback,
+					},
+					...machinesRoutes,
+					// The sheet windows render in WindowHost, at their own locations: the router
+					// only learns which paths they have pages for, so anything else is not found
+					...claimedRoutes(),
+				],
 			},
+
+			// bare: layout with user's own wallpaper (blurred) and no card
+			// Used for returning users (login) and system actions (factory reset)
 			{
-				path: 'factory-reset/*',
-				element: <FactoryReset />,
+				path: '/',
+				Component: BareLayout,
+				ErrorBoundary: ErrorBoundaryPageFallback,
+				children: [
+					{
+						path: 'login',
+						element: (
+							<EnsureNoRaidMountFailure>
+								<EnsureUserExists>
+									<EnsureLoggedOut>
+										<Login />
+									</EnsureLoggedOut>
+								</EnsureUserExists>
+							</EnsureNoRaidMountFailure>
+						),
+					},
+					{
+						path: 'factory-reset/*',
+						element: <FactoryReset />,
+					},
+				],
 			},
 		],
 	},
@@ -307,3 +284,5 @@ export const router = createBrowserRouter([
 		Component: NotFound,
 	},
 ])
+
+startWindowRouterSync(router)

@@ -8,7 +8,9 @@ import {Popover, PopoverAnchor, PopoverClose, PopoverContent} from '@/components
 import {contextMenuClasses} from '@/components/ui/shared/menu'
 import {useQueryParams} from '@/hooks/use-query-params'
 import {cn} from '@/lib/utils'
+import {prefetchSection} from '@/modules/prefetch'
 import {WallpaperPicker} from '@/routes/settings/_components/wallpaper-picker'
+import {trpcReact} from '@/trpc/trpc'
 import {t} from '@/utils/i18n'
 
 import {ShortcutPopover} from './shortcut-dialog'
@@ -22,6 +24,7 @@ export function DesktopContextMenu({children}: {children: React.ReactNode}) {
 	const shortcutAnchorRef = useRef<HTMLDivElement>(null)
 	const {params, addLinkSearchParams, remove} = useQueryParams()
 	const isShowingDialog = params.get('dialog') !== null
+	const utils = trpcReact.useUtils()
 
 	// Open the shortcut popover when triggered via URL (e.g., from Cmd+K)
 	useEffect(() => {
@@ -37,7 +40,14 @@ export function DesktopContextMenu({children}: {children: React.ReactNode}) {
 
 	return (
 		<>
-			<ContextMenu modal={false}>
+			<ContextMenu
+				modal={false}
+				// The menu opening is the first sign of a trip to the widget editor:
+				// warm its code and data so it's whole when it comes up
+				onOpenChange={(open) => {
+					if (open) void prefetchSection('edit-widgets', utils)
+				}}
+			>
 				<ContextMenuTrigger disabled={isShowingDialog}>{children}</ContextMenuTrigger>
 				<ContextMenuContent ref={contentRef}>
 					<ContextMenuItem

@@ -410,19 +410,22 @@ function MapStage({frame: listingFrame}: {frame: Frame}) {
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key !== 'Escape' || lightboxOpen) return
 			// Not the Escape that closes a menu or dialog over the map (by what
-			// the key was pressed in: the sheet's own layer prevents every Escape)
+			// the key was pressed in)
 			const layer = (event.target as Element).closest?.('[role="dialog"], [role="alertdialog"], [role="menu"]')
 			if (layer && !layer.contains(containerRef.current)) return
 			setScope(undefined)
+			// Taken: the window's own Escape (which closes it) stands down for it
+			event.preventDefault()
 		}
 		// The map hears clicks on markers too (they live in its event surface)
 		const onClick = (event: {originalEvent: MouseEvent}) => {
 			if (!(event.originalEvent.target as Element | null)?.closest('[data-cover]')) setScope(undefined)
 		}
-		window.addEventListener('keydown', onKey)
+		// Heard on the way down, ahead of the window's Escape on the way back up
+		window.addEventListener('keydown', onKey, {capture: true})
 		map?.on('click', onClick)
 		return () => {
-			window.removeEventListener('keydown', onKey)
+			window.removeEventListener('keydown', onKey, {capture: true})
 			map?.off('click', onClick)
 		}
 	}, [scope, map, lightboxOpen])

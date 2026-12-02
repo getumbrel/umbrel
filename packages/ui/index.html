@@ -15,12 +15,26 @@
 		<link rel="manifest" href="/site.webmanifest" />
 
 		<title>Umbrel</title>
+		<script src="/assets/boot-wallpaper.js?v=2"></script>
 	</head>
 	<body style="background: hsl(var(--wallpaper-theme-color, 0 0% 0%)); color: white" class="h-full min-h-full">
 		<noscript>
 			<h1>umbrelOS</h1>
 			<p>You need to enable JavaScript to run this app.</p>
 		</noscript>
+		<!-- The last wallpaper, blurred, until the app draws its own (see boot-wallpaper.js) -->
+		<div
+			id="boot-wallpaper"
+			aria-hidden="true"
+			style="
+				position: fixed;
+				inset: 0;
+				pointer-events: none;
+				background: var(--boot-wallpaper, none) center / cover no-repeat;
+				filter: blur(12px);
+				transform: scale(1.25);
+			"
+		></div>
 		<div id="root" class="h-full min-h-full"></div>
 		<script type="module" src="/src/dashboard.tsx"></script>
 	</body>

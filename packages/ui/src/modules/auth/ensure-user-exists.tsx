@@ -1,8 +1,8 @@
 import {useEffect} from 'react'
 import {useTranslation} from 'react-i18next'
 
-import {LoadingCover} from '@/components/ui/cover'
 import {toast} from '@/components/ui/toast'
+import {GateLoading} from '@/modules/auth/gate-loading'
 import {trpcReact} from '@/trpc/trpc'
 
 import {RedirectLogin, RedirectOnboarding} from './redirects'
@@ -49,7 +49,7 @@ function EnsureUser({
 	const wantsUserExists = exists
 
 	if (userExistsQ.isLoading) {
-		return <LoadingCover />
+		return <GateLoading />
 	}
 
 	if (userExists === wantsUserExists) {

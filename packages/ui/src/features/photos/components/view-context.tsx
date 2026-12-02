@@ -71,6 +71,12 @@ export function pageSizeFor(tile: number) {
 	return tile >= 96 ? 200 : tile >= 40 ? 500 : 1000
 }
 
+// The page size a session will open Photos with, read the way the provider
+// below reads it, so a list warmed before Photos mounts has the same identity
+export function initialPageSize(isMobile: boolean) {
+	return pageSizeFor(readStoredTileSize() ?? defaultTileSize(isMobile))
+}
+
 // One narrowing the search field has turned into structure: a stretch of the
 // calendar, a source, an album, a person, a place, the photo/video split, or
 // a subKind (Live Photos, Panoramas, Screenshots, 360°). Free text stays text:

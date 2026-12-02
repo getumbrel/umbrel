@@ -96,6 +96,7 @@ import {useIsMobile} from '@/hooks/use-is-mobile'
 import {marqueeBoxClass, useMarquee} from '@/hooks/use-marquee'
 import {useSwipeSelect} from '@/hooks/use-swipe-select'
 import {useDockClearance} from '@/modules/desktop/dock'
+import {useWindowActiveCheck} from '@/modules/window-manager/use-window-active'
 import {formatNumberI18n} from '@/utils/number'
 
 const NONE: ReadonlySet<string> = new Set()
@@ -1485,8 +1486,11 @@ export function TimelineGrid({
 	// then (PhotosSelection.selectingAll). A ranked search's results are
 	// Search's pages, not the timeline's, and are paged by their own list.
 	const loadAll = ranked?.loadAll ?? seek.loadAll
+	const isWindowActive = useWindowActiveCheck()
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
+			// Only while Photos is the window in front (not while it leaves)
+			if (!isWindowActive()) return
 			const target = event.target as Element
 			if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
 			// Only while the grid is the top layer: a lightbox, dialog or menu
@@ -1516,6 +1520,7 @@ export function TimelineGrid({
 		hasMore,
 		before,
 		loadAll,
+		isWindowActive,
 	])
 
 	const formattedCount = formatNumberI18n({n: items.length, showDecimals: false, locale: i18n.language})

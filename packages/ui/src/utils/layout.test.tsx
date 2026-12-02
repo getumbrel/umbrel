@@ -516,10 +516,12 @@ test.each([
 	['focusout', () => window],
 	['orientationchange', () => window],
 ] as const)('a change nothing told of is caught up with at the next %s', async (type, target) => {
-	const {page, send} = await open(1180, 820)
+	const {page, send, step} = await open(1180, 820)
 	browser.flip(390, 844)
 	browser.settle()
 	await send(type, target())
+	// A focusout is heard at the next frame (it can share a task with a page change)
+	if (type === 'focusout') await step(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
 	expect(page.drawn).toEqual([original(390, 844)])
 	expect(page.mounted).toEqual(['phone'])
 	expect(page.alone.phone).toEqual([true])

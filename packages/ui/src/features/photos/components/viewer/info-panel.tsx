@@ -1,5 +1,5 @@
 import {Camera, MessageSquareText, ScanFace, X} from 'lucide-react'
-import {lazy, Suspense, useCallback, useMemo, useRef} from 'react'
+import {Suspense, useCallback, useMemo, useRef} from 'react'
 import {useTranslation} from 'react-i18next'
 import {useNavigate} from 'react-router-dom'
 
@@ -28,12 +28,13 @@ import type {SearchSnippetText} from '@/features/search/types'
 import {cn} from '@/lib/utils'
 import {trpcReact} from '@/trpc/trpc'
 import {capitalizeDate} from '@/utils/date-time'
+import {lazyWithPreload} from '@/utils/lazy-with-preload'
 import {formatNumberI18n} from '@/utils/number'
 import {tw} from '@/utils/tw'
 
 // The folder drawn the way Files' path bar draws it (icons and carets), as
 // the cloud dialogs do; Files' icon set is loaded only when a panel opens
-const FolderBreadcrumbs = lazy(() =>
+const FolderBreadcrumbs = lazyWithPreload(() =>
 	import('@/features/photos/components/viewer/folder-breadcrumb-scroller').then((m) => ({
 		default: m.FolderBreadcrumbScroller,
 	})),

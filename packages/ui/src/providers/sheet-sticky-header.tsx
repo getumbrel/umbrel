@@ -1,11 +1,10 @@
 // NOTE: in the future, may want to use this for dialogs, but for now only works for sheets
 
 import {Portal} from '@radix-ui/react-portal'
-import {ComponentPropsWithoutRef, createContext, useContext, useLayoutEffect, useState} from 'react'
+import {ComponentPropsWithoutRef, createContext, useContext, useEffect, useLayoutEffect, useState} from 'react'
 
 import {cn} from '@/lib/utils'
 
-export const SHEET_HEADER_ID = 'sheet-header-root-id'
 export const SHEET_STICKY_HEADER_HEIGHT = 64
 
 type ContextT = {
@@ -18,6 +17,10 @@ type ContextT = {
 	// State-backed rather than a RefObject so consumers rebind when Radix mounts
 	// or replaces the actual viewport element.
 	scrollElement: HTMLDivElement | null
+	// Each window keeps its own content alive (see modules/window-manager), so
+	// each has its own header target rather than one found by id
+	headerTarget: HTMLDivElement | null
+	setHeaderTarget: (element: HTMLDivElement | null) => void
 }
 
 const StickyContext = createContext<ContextT | null>(null)
@@ -25,13 +28,21 @@ const StickyContext = createContext<ContextT | null>(null)
 export function SheetStickyHeaderProvider({
 	children,
 	scrollElement,
+	onShowStickyHeaderChange,
 }: {
 	children: React.ReactNode
 	scrollElement: HTMLDivElement | null
+	/** The window's single close button steps aside while a sticky header brings its own */
+	onShowStickyHeaderChange?: (show: boolean) => void
 }) {
 	const [showStickyHeader, setShowStickyHeader] = useState(false)
 	const [showStickyHeaderSurface, setShowStickyHeaderSurface] = useState(false)
 	const [fadeStickyHeaderSurface, setFadeStickyHeaderSurface] = useState(false)
+	const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null)
+
+	useEffect(() => {
+		onShowStickyHeaderChange?.(showStickyHeader)
+	}, [onShowStickyHeaderChange, showStickyHeader])
 
 	return (
 		<StickyContext
@@ -43,6 +54,8 @@ export function SheetStickyHeaderProvider({
 				fadeStickyHeaderSurface,
 				setFadeStickyHeaderSurface,
 				scrollElement,
+				headerTarget,
+				setHeaderTarget,
 			}}
 		>
 			{children}
@@ -74,7 +87,8 @@ export function SheetStickyHeader({
 	/** Fade the surface in after it becomes visible; exits remain immediate. */
 	fadeSurface?: boolean
 }) {
-	const {setShowStickyHeader, setShowStickyHeaderSurface, setFadeStickyHeaderSurface} = useSheetStickyHeader()
+	const {setShowStickyHeader, setShowStickyHeaderSurface, setFadeStickyHeaderSurface, headerTarget} =
+		useSheetStickyHeader()
 
 	useLayoutEffect(() => {
 		setShowStickyHeader(visible)
@@ -91,8 +105,11 @@ export function SheetStickyHeader({
 		return () => setFadeStickyHeaderSurface(false)
 	}, [fadeSurface, setFadeStickyHeaderSurface])
 
+	// Radix portals into the body when it has no container, so wait for the target
+	if (!headerTarget) return null
+
 	return (
-		<Portal container={document.getElementById(SHEET_HEADER_ID)} className='block h-full'>
+		<Portal container={headerTarget} className='block h-full'>
 			<div
 				aria-hidden={!visible}
 				inert={!visible}
@@ -109,7 +126,8 @@ export function SheetStickyHeader({
 }
 
 export function SheetStickyHeaderTarget() {
-	const {showStickyHeader, showStickyHeaderSurface, fadeStickyHeaderSurface, scrollElement} = useSheetStickyHeader()
+	const {showStickyHeader, showStickyHeaderSurface, fadeStickyHeaderSurface, scrollElement, setHeaderTarget} =
+		useSheetStickyHeader()
 	const scrollToTop = () => {
 		const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 		scrollElement?.scrollTo({top: 0, behavior: reduceMotion ? 'auto' : 'smooth'})
@@ -117,7 +135,7 @@ export function SheetStickyHeaderTarget() {
 
 	return (
 		<div
-			id={SHEET_HEADER_ID}
+			ref={setHeaderTarget}
 			data-state={showStickyHeader ? 'visible' : 'hidden'}
 			data-surface-state={showStickyHeaderSurface ? 'visible' : 'hidden'}
 			aria-hidden={!showStickyHeader}

@@ -1,5 +1,5 @@
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react'
-import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {ErrorBoundary} from 'react-error-boundary'
 import {useTranslation} from 'react-i18next'
 import {HiMenuAlt2} from 'react-icons/hi'
@@ -21,6 +21,7 @@ import {useIsMobile, useIsPhone} from '@/hooks/use-is-mobile'
 import {cn} from '@/lib/utils'
 import {HttpUrlAuthorizerProvider} from '@/modules/auth/http-url-authorizer'
 import {trpcReact} from '@/trpc/trpc'
+import {lazyWithPreload} from '@/utils/lazy-with-preload'
 
 // The sheet's title row. On phones it is also the search's stage: while a
 // search is on, the field and its Cancel take the row (the way the desktop
@@ -120,22 +121,22 @@ function Title() {
 	)
 }
 
-const SourceDetailsDialog = lazy(() =>
+const SourceDetailsDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/sources/source-details-dialog').then((m) => ({default: m.SourceDetailsDialog})),
 )
-const ItemViewer = lazy(() =>
+const ItemViewer = lazyWithPreload(() =>
 	import('@/features/photos/components/viewer/item-viewer').then((m) => ({default: m.ItemViewer})),
 )
-const AddSourceDialog = lazy(() =>
+const AddSourceDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/sources/add-source-dialog').then((m) => ({default: m.AddSourceDialog})),
 )
-const CreateAlbumDialog = lazy(() =>
+const CreateAlbumDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/albums/create-album-dialog').then((m) => ({default: m.CreateAlbumDialog})),
 )
-const MergeDialog = lazy(() =>
+const MergeDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/people/merge-dialog').then((m) => ({default: m.MergeDialog})),
 )
-const RenameAlbumDialog = lazy(() =>
+const RenameAlbumDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/albums/rename-album-dialog').then((m) => ({default: m.RenameAlbumDialog})),
 )
 

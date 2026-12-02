@@ -1,6 +1,7 @@
 import {useEffect, useRef} from 'react'
 
 import {batchActivity} from '@/features/files/utils/batch-activity'
+import {useSlotLive} from '@/modules/window-manager/slot-queries'
 import {trpcReact} from '@/trpc/trpc'
 
 // Above this many distinct changed directories per flush window it's cheaper
@@ -37,9 +38,12 @@ export function useWatcherRefetch() {
 		}
 	}, [])
 
+	// Held while this is in a window rendered ahead and not yet shown
+	const live = useSlotLive()
 	trpcReact.eventBus.listen.useSubscription(
 		{event: 'files:watcher:change'},
 		{
+			enabled: live,
 			onData(data) {
 				// The server converts the event's path to a virtual path and, for
 				// members, only streams paths their account may see
