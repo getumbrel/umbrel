@@ -312,6 +312,24 @@ NODE
 		expect(backupsRoot.files.map((file) => file.name)).not.toContain(directoryName)
 	})
 
+	test('refuses to unmount anything but a plain backup directory name', async () => {
+		// Unmounting removes the directory recursively, so a name that resolves
+		// outside the mount directories would delete whatever it lands on
+		for (const directoryName of ['', '.', '..', '../..', '../home', 'nested/directory', '/']) {
+			await expect(umbreld.client.backups.unmountBackup.mutate({directoryName})).rejects.toThrow(
+				'[invalid-directory-name]',
+			)
+		}
+
+		// The data directory and the user's files are untouched
+		await expect(umbreld.client.files.list.query({path: '/Home'})).resolves.toEqual(
+			expect.objectContaining({
+				files: expect.arrayContaining([expect.objectContaining({name: 'multi-backup-test.txt'})]),
+			}),
+		)
+		await expect(umbreld.client.files.list.query({path: '/Backups'})).resolves.toBeDefined()
+	})
+
 	test('lists backups across repositories in chronological order', async () => {
 		await setTimeout(1000)
 		await expect(umbreld.client.backups.backup.mutate({repositoryId: secondRepositoryId})).resolves.toBe(true)

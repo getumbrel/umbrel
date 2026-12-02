@@ -146,6 +146,28 @@ describe('External storage on USB boot disks', () => {
 		expect(usbExternalMounts).toEqual([])
 	})
 
+	test('refuses to format disks that are not external storage', async () => {
+		const usbBootDisk = await getUsbBootDisk()
+		const raidDisk = (await umbreld.vm.ssh('lsblk --nodeps --noheadings --output NAME'))
+			.split('\n')
+			.map((name) => name.trim())
+			.find((name) => name.startsWith('nvme'))
+		expect(raidDisk).toBeDefined()
+
+		// Neither the boot disk, the RAID disk nor a path that escapes /dev is
+		// an external device, so none of them can be formatted
+		for (const deviceId of [usbBootDisk.name, raidDisk!, `../dev/${usbBootDisk.name}`, '']) {
+			await expect(
+				umbreld.client.files.formatExternalDevice.mutate({deviceId, filesystem: 'ext4', label: 'Drive'}),
+			).rejects.toThrow('[invalid-device-id]')
+		}
+
+		// The boot disk still has its partition table and the RAID is healthy
+		expect((await getUsbBootDisk()).children).toEqual(usbBootDisk.children)
+		const status = await umbreld.client.hardware.raid.getStatus.query()
+		expect(status.status).toBe('ONLINE')
+	})
+
 	test('preserves RAID boot config when the reset data partition is mounted', async () => {
 		const mainDataPartition = (
 			await umbreld.vm.sshAsRoot(`

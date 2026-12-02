@@ -1065,6 +1065,12 @@ export default class Backups {
 	// Unmount a backup
 	// We use the directory name here because we may not have the full backup object if we're cleaning up
 	async unmountBackup(directoryName: string) {
+		// The directories below are removed recursively, so only accept a plain
+		// directory name that can't resolve to anything outside of them
+		if (directoryName === '' || directoryName === '.' || directoryName === '..' || directoryName.includes('/')) {
+			throw new Error(`[invalid-directory-name] '${directoryName}'`)
+		}
+
 		this.logger.log(`Unmounting backup ${directoryName}`)
 
 		// Unmount virtual filesystem mounts

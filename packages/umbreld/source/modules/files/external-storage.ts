@@ -472,17 +472,19 @@ export default class ExternalStorage {
 			this.logger.log(`Formatting device ${deviceId} as ${filesystem} with label ${label}`)
 
 			const externalBasePath = this.#umbreld.files.getBaseDirectory('/External')
+			// Only ever format an external device, never the system disk, a drive
+			// passed through to a machine or anything else the id could point at
 			const blockDevice = (await this.#getExternalDevices()).find((device) => device.id === deviceId)
-			if (blockDevice) {
-				releaseClouds = await this.#umbreld.files.cloud.blockExternalStorage(
-					blockDevice.partitions.map((partition) => ({
-						filesystemUuid: partition.filesystemUuid || undefined,
-						mountPaths: partition.mountpoints
-							.filter((mountpoint) => mountpoint.startsWith(externalBasePath))
-							.map((mountpoint) => this.#umbreld.files.systemToVirtualPath(mountpoint)),
-					})),
-				)
-			}
+			if (!blockDevice) throw new Error('[invalid-device-id]')
+
+			releaseClouds = await this.#umbreld.files.cloud.blockExternalStorage(
+				blockDevice.partitions.map((partition) => ({
+					filesystemUuid: partition.filesystemUuid || undefined,
+					mountPaths: partition.mountpoints
+						.filter((mountpoint) => mountpoint.startsWith(externalBasePath))
+						.map((mountpoint) => this.#umbreld.files.systemToVirtualPath(mountpoint)),
+				})),
+			)
 
 			// If the device is currently mounted, unmount it
 			const mountedExternalDevices = await this.getMountedExternalDevices()
