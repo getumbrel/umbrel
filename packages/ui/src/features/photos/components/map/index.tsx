@@ -15,6 +15,7 @@ import {Attribution} from '@/features/photos/components/map/attribution'
 import {MARKER_SIZE, padBounds, type Clustering, type MercatorBox} from '@/features/photos/components/map/cluster'
 import {attachMapGestures, holdWithinWorld} from '@/features/photos/components/map/gestures'
 import {
+	boundsOfShown,
 	fadeNamesAtHorizon,
 	globeness,
 	globeZoom,
@@ -381,7 +382,7 @@ function MapStage({frame: listingFrame}: {frame: Frame}) {
 		const publish = () => {
 			clearTimeout(timer)
 			timer = setTimeout(() => {
-				const bounds = scope?.bounds ?? visibleBounds(map)
+				const bounds = scope?.bounds ?? areaInView(map, points)
 				published = {bounds, count: countWithin(points, bounds), place: name(bounds), spot: scope !== undefined}
 				setMapArea(published)
 				// Just after the markers have settled: the biggest of them names it
@@ -737,14 +738,49 @@ function visibleBox(map: MapLibreMap): MercatorBox {
 	}
 }
 
-// The part of the map not under the list or the bar, in degrees, rounded so
-// tiny settles don't make new list queries
-function visibleBounds(map: MapLibreMap): MapBounds {
+// The part of the map not under the list or the bar
+function stage(map: MapLibreMap) {
 	const {top = 0, right = 0, bottom = 0, left = 0} = map.getPadding()
 	const {width, height} = viewSize(map)
-	const bounds = boundsWithin(map, {left, top, right: width - right, bottom: height - bottom})
+	return {left, top, right: width - right, bottom: height - bottom}
+}
+
+// … in degrees, rounded so tiny settles don't make new list queries
+function visibleBounds(map: MapLibreMap): MapBounds {
+	const bounds = boundsWithin(map, stage(map))
 	const round = (value: number) => Math.round(value * 1e4) / 1e4
 	return {west: round(bounds.west), south: round(bounds.south), east: round(bounds.east), north: round(bounds.north)}
+}
+
+// The stretch of the world the list and the count are of: what the stage
+// shows, and, once the globe's edge is on it, only as much of that as the
+// photos in sight are in (see boundsOfShown): what it shows by its edges
+// alone would reach round the back of the globe.
+function areaInView(map: MapLibreMap, points: MapPoints): MapBounds {
+	const box = stage(map)
+	if (globeness(map.getZoom()) === 0 || !edgePlaces(map, box).includes(undefined)) return visibleBounds(map)
+	return boundsOfShown(mapCamera(map), box, points)
+}
+
+// Where the corners and the middles of the sides of a stretch of the screen
+// are on the globe, or undefined for one that is over the sky
+function edgePlaces(map: MapLibreMap, box: {left: number; top: number; right: number; bottom: number}) {
+	const [middle, half] = [(box.left + box.right) / 2, (box.top + box.bottom) / 2]
+	return [
+		[box.left, box.top],
+		[middle, box.top],
+		[box.right, box.top],
+		[box.left, half],
+		[box.right, half],
+		[box.left, box.bottom],
+		[middle, box.bottom],
+		[box.right, box.bottom],
+	].map(([x, y]) => {
+		// A point of the screen off the globe is given its nearest place on it
+		const place = map.unproject([x!, y!])
+		const back = map.project(place)
+		return Math.hypot(back.x - x!, back.y - y!) < 2 ? place : undefined
+	})
 }
 
 // What a stretch of the screen shows of the world, in degrees — west greater
@@ -766,22 +802,7 @@ function boundsWithin(map: MapLibreMap, box: {left: number; top: number; right: 
 	}
 	const camera = mapCamera(map)
 	const {center} = camera
-	const [middle, half] = [(box.left + box.right) / 2, (box.top + box.bottom) / 2]
-	const edges = [
-		[box.left, box.top],
-		[middle, box.top],
-		[box.right, box.top],
-		[box.left, half],
-		[box.right, half],
-		[box.left, box.bottom],
-		[middle, box.bottom],
-		[box.right, box.bottom],
-	].map(([x, y]) => {
-		// A point of the screen off the globe is given its nearest place on it
-		const place = map.unproject([x!, y!])
-		const back = map.project(place)
-		return Math.hypot(back.x - x!, back.y - y!) < 2 ? place : undefined
-	})
+	const edges = edgePlaces(map, box)
 	const within = (place: {x: number; y: number; shown: number}) =>
 		place.shown > 0 && place.x > box.left && place.x < box.right && place.y > box.top && place.y < box.bottom
 	let [south, north, turn] = [0, 0, 0]

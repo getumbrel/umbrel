@@ -1,10 +1,12 @@
 import {useCallback, useEffect, useMemo, useRef} from 'react'
 import {useLocation, useParams} from 'react-router-dom'
 
+import {isWholeLibrary} from '@/features/photos/components/listing/route-filter'
 import {planSearch, type SearchChip, type SearchPlan} from '@/features/photos/components/search/plan'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {sectionPath} from '@/features/photos/constants'
 import {useItems, type Item, type ItemFilter} from '@/features/photos/hooks/use-items'
+import {useLibraryStatus} from '@/features/photos/hooks/use-library'
 import {useSmartSearch} from '@/features/photos/hooks/use-search'
 import {refinesQuery} from '@/features/search/refine'
 import {hasHighlight} from '@/features/search/snippet'
@@ -237,6 +239,45 @@ export function useListing({enabled = true, owner = false}: {enabled?: boolean; 
 		moments: NO_MOMENTS,
 		snippets: NO_SNIPPETS,
 	}
+}
+
+// What a timeline page shows in place of its grid, when it is not the grid:
+// the first index being built, a spinner, or the empty screen. One answer for
+// the listing, which draws it, and for the actions bar above it, which steps
+// back while there is nothing under it to group, size or select.
+export type ListingScreen = 'indexing' | 'loading' | 'empty' | 'grid'
+
+type LibraryPhase = NonNullable<ReturnType<typeof useLibraryStatus>['data']>['phase']
+
+// The grid shows whatever is ready and fills in as enrichment progresses;
+// the Library sidebar row carries the progress ring meanwhile
+export const isLibraryQueryable = (phase: LibraryPhase | undefined) =>
+	phase === 'ready' || phase === 'degraded' || phase === 'enriching'
+
+export function listingScreen({
+	phase,
+	statusLoading,
+	listing,
+}: {
+	phase: LibraryPhase | undefined
+	statusLoading: boolean
+	listing: Pick<Listing, 'filter' | 'items' | 'isLoading'>
+}): ListingScreen {
+	if (phase === 'indexing') return 'indexing'
+	// A bare library that is empty mid-enrichment is still filling — keep the
+	// spinner up rather than flashing the empty-library invitation. Filtered
+	// views keep their own empty screens: a section may genuinely have nothing.
+	// By value (see isWholeLibrary): the filter always carries its keys.
+	const stillFilling = phase === 'enriching' && isWholeLibrary(listing.filter)
+	if (statusLoading || listing.isLoading || (listing.items.length === 0 && stillFilling)) return 'loading'
+	return listing.items.length === 0 ? 'empty' : 'grid'
+}
+
+// … for anything but the listing itself, which has its own (owning) listing to ask
+export function useListingScreen({enabled = true}: {enabled?: boolean} = {}): ListingScreen {
+	const {data: status, isLoading: statusLoading} = useLibraryStatus()
+	const listing = useListing({enabled: enabled && isLibraryQueryable(status?.phase)})
+	return listingScreen({phase: status?.phase, statusLoading, listing})
 }
 
 function noop() {}

@@ -17,6 +17,7 @@ import {PickingActions} from '@/features/photos/components/actions-bar/picking-a
 import {SelectionActions} from '@/features/photos/components/actions-bar/selection-actions'
 import {UploadButton} from '@/features/photos/components/actions-bar/upload-button'
 import {useBarRoute} from '@/features/photos/components/actions-bar/use-bar-route'
+import {useViewEmpty} from '@/features/photos/components/actions-bar/use-view-empty'
 import {ViewLine} from '@/features/photos/components/actions-bar/view-line'
 import {ZoomSlider} from '@/features/photos/components/actions-bar/zoom-slider'
 import {useListing} from '@/features/photos/components/listing/use-listing'
@@ -81,7 +82,7 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 	const {t} = useTranslation()
 	const navigate = useNavigate()
 	const linkToDialog = useLinkToDialog()
-	const {section, mapArea, mapControls} = usePhotosView()
+	const {section, mapArea, mapControls, search} = usePhotosView()
 	const searchEngaged = useSearchEngaged()
 	const isMobile = useIsMobile()
 	// A tablet's search has this row: the field and its Cancel stand where the
@@ -127,6 +128,15 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 	const {collection, isSources, isMap, inDeleted, isTimeline} = useBarRoute()
 	// Nobody to select on an empty People page
 	const hasPeople = usePeople({enabled: collection === 'people'}).people.length > 0
+	// … and no second "Create album" over the one the empty Albums page offers
+	const noAlbums = useAlbums({enabled: collection === 'albums'}).data?.length === 0
+	// A view with nothing in it has nothing to group, size or add to from up
+	// here: the bar names it and keeps its search (see useViewEmpty). While a
+	// search is on the zoom stays whatever it finds, or it would come and go
+	// beside the field as the words are typed.
+	const empty = useViewEmpty()
+	const sized = isTimeline && (!empty.bare || search.active)
+	const grouped = sized && !ranked
 	const timelineFace = isTimeline && !selection.coveringFor && !selection.pickingFor && !selection.selecting
 	const createAlbum = () => navigate(linkToDialog('photos-create-album'))
 	const addSource = () => navigate(linkToDialog('photos-add-source'))
@@ -220,12 +230,14 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 							) : (
 								<motion.div key='page' className='min-w-0' {...faceProps(titleRoll)}>
 									{/* On the map, the place in view stands where the date would */}
-									<SectionTitle section={isMap ? (mapArea?.place ?? t('photos-sidebar.map')) : section} />
+									<SectionTitle
+										section={isMap ? (mapArea?.place ?? t('photos-sidebar.map')) : (empty.title ?? section)}
+									/>
 								</motion.div>
 							)}
 						</AnimatePresence>
 					</div>
-					<ViewLine />
+					<ViewLine nameless={empty.title !== undefined} />
 				</div>
 			)}
 
@@ -258,12 +270,12 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 				<AnimatePresence mode='popLayout' initial={false} custom={direction}>
 					{selection.coveringFor ? (
 						<motion.div key='covering' className='flex items-center gap-2' {...faceProps(pillsRoll)}>
-							{isTimeline && <TimelineZoom slider={!pinchZooms} groupingClassName={groupingRoomClass} />}
+							{sized && <TimelineZoom slider={!pinchZooms} groupingClassName={groupingRoomClass} />}
 							<PillButton onClick={() => selection.done()}>{t('cancel')}</PillButton>
 						</motion.div>
 					) : selection.pickingFor ? (
 						<motion.div key='picking' className='flex min-w-0 items-center gap-2' {...faceProps(pillsRoll)}>
-							{isTimeline && <TimelineZoom slider={!pinchZooms} groupingClassName={groupingRoomClass} />}
+							{sized && <TimelineZoom slider={!pinchZooms} groupingClassName={groupingRoomClass} />}
 							<PickingActions albumId={selection.pickingFor} />
 						</motion.div>
 					) : selection.selecting ? (
@@ -283,12 +295,12 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 							    row is this one and a phone on its side has none, so the
 							    controls come here */}
 							<div className='flex min-w-0 items-center gap-2 lg:hidden'>
-								{isTimeline && !ranked && (
+								{grouped && (
 									<div className={cn('hidden min-w-0', groupingRoomClass)}>
 										<GroupingPills />
 									</div>
 								)}
-								{isTimeline && !pinchZooms && <ZoomSlider />}
+								{sized && !pinchZooms && <ZoomSlider />}
 								{/* While a search is on, the title row is back with its field */}
 								{!searchEngaged && <MobileActions className='hidden shrink-0 phone-side:flex tablet:flex' />}
 							</div>
@@ -298,14 +310,14 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 								    its tiles go together — and everything returns when the
 								    search is cleared */}
 								<CollapseAside hidden={searchEngaged}>
-									{isTimeline && !ranked && <GroupingPills />}
+									{grouped && <GroupingPills />}
 									{inDeleted && <DeletedActions />}
 									{collection === 'people' && hasPeople && (
 										<PillButton icon={CircleCheck} onClick={selection.start}>
 											{t('photos-selection.select')}
 										</PillButton>
 									)}
-									{collection === 'albums' && (
+									{collection === 'albums' && !noAlbums && (
 										<PillButton icon={Plus} onClick={createAlbum}>
 											{t('photos-actions.create-album')}
 										</PillButton>
@@ -318,15 +330,20 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 								</CollapseAside>
 								{isTimeline && (
 									<>
-										{!pinchZooms && <ZoomSlider />}
+										{sized && !pinchZooms && <ZoomSlider />}
 										<CollapseAside hidden={searchEngaged} className='shrink-0'>
-											{albumId && (
+											{/* The empty screen has its own Add items and Upload */}
+											{albumId && !empty.emptyScreen && (
 												<PillButton icon={Plus} onClick={() => selection.pickFor(albumId)}>
 													{t('photos-album.add')}
 												</PillButton>
 											)}
 											{/* A person's page is made by recognition, not by uploading into it */}
-											{sourceId ? <SourceActions sourceId={sourceId} /> : personId ? null : <UploadButton />}
+											{sourceId ? (
+												<SourceActions sourceId={sourceId} />
+											) : personId || empty.emptyScreen ? null : (
+												<UploadButton />
+											)}
 										</CollapseAside>
 									</>
 								)}

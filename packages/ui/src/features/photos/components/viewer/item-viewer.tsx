@@ -603,6 +603,19 @@ export function ItemViewer() {
 		})
 	}
 
+	// The heart pops for the picture the user just favorited, not for every
+	// favorite stepped onto: armed by the press, for that picture alone, and
+	// let go when it is unfavorited or another picture takes the stage. Armed
+	// before the list's item says it is a favorite (the optimistic write lands
+	// a tick after the press), so the fill is not what disarms it.
+	const [favoritePop, setFavoritePop] = useState<string>()
+	if (favoritePop && favoritePop !== item?.id) setFavoritePop(undefined)
+	const toggleFavorite = () => {
+		if (!item) return
+		setFavoritePop(item.isFavorite ? undefined : item.id)
+		setFavorite({ids: [item.id], favorite: !item.isFavorite}).catch(mutationFailed)
+	}
+
 	// From the list's item rather than the fetched detail, so a step shows the
 	// new date in the same frame as the new picture — at the wall clock the
 	// photo was taken by, when its file carried the offset
@@ -645,9 +658,15 @@ export function ItemViewer() {
 					<LightboxButton
 						icon={Heart}
 						label={item?.isFavorite ? t('photos-item.unfavorite') : t('photos-item.favorite')}
-						className={cn(item?.isFavorite && 'text-white [&>svg]:fill-current')}
+						className={cn(
+							'[&>svg]:fill-current [&>svg]:transition-[fill-opacity] [&>svg]:duration-200 motion-reduce:[&>svg]:transition-none',
+							item?.isFavorite ? 'text-white [&>svg]:[fill-opacity:1]' : '[&>svg]:[fill-opacity:0]',
+							item?.isFavorite &&
+								favoritePop === item.id &&
+								'motion-safe:[&>svg]:animate-[umbrel-photos-pop_300ms_ease-out]',
+						)}
 						disabled={!item}
-						onClick={() => item && setFavorite({ids: [item.id], favorite: !item.isFavorite}).catch(mutationFailed)}
+						onClick={toggleFavorite}
 					/>
 					<DropdownMenu>
 						{/* Tooltip and menu triggers compose onto one real button via asChild */}

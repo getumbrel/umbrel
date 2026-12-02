@@ -9,8 +9,10 @@ import {DeletedActions} from '@/features/photos/components/actions-bar/deleted-a
 import {MapControls} from '@/features/photos/components/actions-bar/map-controls'
 import {UploadButton} from '@/features/photos/components/actions-bar/upload-button'
 import {useBarRoute} from '@/features/photos/components/actions-bar/use-bar-route'
+import {useViewEmpty} from '@/features/photos/components/actions-bar/use-view-empty'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
 import {usePhotosView} from '@/features/photos/components/view-context'
+import {useAlbums} from '@/features/photos/hooks/use-library'
 import {usePeople} from '@/features/photos/hooks/use-people'
 import {cn} from '@/lib/utils'
 import {useLinkToDialog} from '@/utils/dialog'
@@ -43,6 +45,11 @@ export function MobileActions({className}: {className?: string}) {
 	const {albumId, sourceId, personId} = useParams()
 	// Nobody to select on an empty People page
 	const hasPeople = usePeople({enabled: collection === 'people'}).people.length > 0
+	// … no second "Create album" over the one the empty Albums page offers,
+	// and over a view with nothing in it only the search: the empty screen has
+	// its own Upload and Add items, and there is nothing to select (see useViewEmpty)
+	const noAlbums = useAlbums({enabled: collection === 'albums'}).data?.length === 0
+	const empty = useViewEmpty()
 
 	return (
 		<AnimatePresence initial={false}>
@@ -55,7 +62,7 @@ export function MobileActions({className}: {className?: string}) {
 					exit={reduceMotion ? undefined : {opacity: 0, y: -4}}
 					transition={{duration: 0.2, ease: [0.215, 0.61, 0.355, 1]}}
 				>
-					{albumId && (
+					{albumId && !empty.emptyScreen && (
 						<PillButton icon={Plus} aria-label={t('photos-album.add')} onClick={() => selection.pickFor(albumId)} />
 					)}
 					{sourceId && (
@@ -65,7 +72,7 @@ export function MobileActions({className}: {className?: string}) {
 							onClick={() => navigate(linkToDialog('photos-source', {id: sourceId}))}
 						/>
 					)}
-					{isTimeline && !sourceId && !personId && <UploadButton iconOnly />}
+					{isTimeline && !sourceId && !personId && !empty.emptyScreen && <UploadButton iconOnly />}
 					{/* The map's zoom, its way back to everything and its list, beside the search */}
 					{isMap && mapControls && <MapControls controls={mapControls} compact />}
 					{inDeleted && <DeletedActions iconOnly />}
@@ -76,10 +83,10 @@ export function MobileActions({className}: {className?: string}) {
 					    window a mouse also brings the zoom steps to this row, and has
 					    no room to spare for a button it doesn't need. People are
 					    selected from here under a pointer too. */}
-					{((hasGrid && isTouchDevice) || (collection === 'people' && hasPeople)) && (
+					{((hasGrid && isTouchDevice && !empty.bare) || (collection === 'people' && hasPeople)) && (
 						<PillButton icon={SelectGlyph} aria-label={t('photos-selection.select')} onClick={selection.start} />
 					)}
-					{collection === 'albums' && (
+					{collection === 'albums' && !noAlbums && (
 						<PillButton
 							icon={Plus}
 							aria-label={t('photos-actions.create-album')}

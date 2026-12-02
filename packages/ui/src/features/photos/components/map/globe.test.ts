@@ -2,6 +2,7 @@ import type {Map as MapLibreMap} from 'maplibre-gl'
 import {describe, expect, it} from 'vitest'
 
 import {
+	boundsOfShown,
 	focalLength,
 	globeness,
 	globeZoom,
@@ -11,7 +12,7 @@ import {
 	viewSize,
 } from '@/features/photos/components/map/globe'
 import {FLAT_ZOOM, GLOBE_ZOOM} from '@/features/photos/components/map/map-style'
-import {mercatorX, mercatorY} from '@/features/photos/components/map/points'
+import {mercatorX, mercatorY, within} from '@/features/photos/components/map/points'
 
 // A map 1200 by 800 looking at a place, with its centre drawn where padding puts it
 const WIDTH = 1200
@@ -106,5 +107,69 @@ describe('the globe', () => {
 		expect(viewSize(map)).toMatchObject({width: WIDTH, height: 500})
 		expect(mapCamera(map).focal).toBeCloseTo(focalLength(500), 6)
 		expect(asked).toBe(2)
+	})
+
+	describe('the stretch of the world the photos in sight are in', () => {
+		const SCREEN = {left: 0, top: 0, right: WIDTH, bottom: HEIGHT}
+		const LONDON = [51.5, -0.1] as const
+		const NEW_YORK = [40.7, -74] as const
+		const TOKYO = [35.7, 139.7] as const
+		const SYDNEY = [-33.9, 151.2] as const
+		const ANCHORAGE = [61.2, -149.9] as const
+		const places = (...at: Array<readonly [number, number]>) => ({
+			count: at.length,
+			lat: at.map(([lat]) => lat),
+			lng: at.map(([, lng]) => lng),
+		})
+		// The whole globe in view, turned to Europe, with the north pole on this side of it
+		const overEurope = () => mapCamera(mapAt(10, 45, 1.5))
+
+		it('holds the photos on this side of the globe and none round the back of it', () => {
+			const camera = overEurope()
+			expect(locate(camera, 0, 90).shown).toBe(1)
+			const bounds = boundsOfShown(camera, SCREEN, places(LONDON, NEW_YORK, TOKYO, SYDNEY))
+			expect(within(bounds, ...LONDON)).toBe(true)
+			expect(within(bounds, ...NEW_YORK)).toBe(true)
+			expect(within(bounds, ...TOKYO)).toBe(false)
+			expect(within(bounds, ...SYDNEY)).toBe(false)
+			expect(bounds).toEqual({west: -74, south: 40.7, east: -0.1, north: 51.5})
+		})
+
+		it('reaches over the pole to a photo that shows there, the way round that the camera sees', () => {
+			const camera = overEurope()
+			expect(locate(camera, ANCHORAGE[1], ANCHORAGE[0]).shown).toBeGreaterThan(0.5)
+			const bounds = boundsOfShown(camera, SCREEN, places(LONDON, ANCHORAGE, TOKYO))
+			expect(within(bounds, ...LONDON)).toBe(true)
+			expect(within(bounds, ...ANCHORAGE)).toBe(true)
+			// West from Europe across the Atlantic and Canada (Edmonton), not
+			// east across Siberia (Novosibirsk), at the same latitudes
+			expect(within(bounds, 53.5, -113.5)).toBe(true)
+			expect(within(bounds, 55, 82.9)).toBe(false)
+			expect(within(bounds, ...TOKYO)).toBe(false)
+		})
+
+		it('is the spot under the middle of the view when no photo is in sight, which holds none', () => {
+			const bounds = boundsOfShown(overEurope(), SCREEN, places(TOKYO, SYDNEY))
+			expect(bounds).toEqual({west: 10, south: 45, east: 10, north: 45})
+			expect(within(bounds, ...TOKYO)).toBe(false)
+			expect(within(bounds, ...SYDNEY)).toBe(false)
+		})
+
+		it('leaves out a photo that is on the map but under the list or the bar', () => {
+			const camera = overEurope()
+			const london = locate(camera, LONDON[1], LONDON[0])
+			const besideTheList = {...SCREEN, left: london.x + 1}
+			const bounds = boundsOfShown(camera, besideTheList, places(LONDON, [48.2, 16.4]))
+			expect(within(bounds, ...LONDON)).toBe(false)
+			expect(within(bounds, 48.2, 16.4)).toBe(true)
+		})
+
+		it('crosses the antimeridian where the photos in sight do', () => {
+			const bounds = boundsOfShown(mapCamera(mapAt(180, -10, 1.5)), SCREEN, places([-17.7, 178], [-13.8, -172], LONDON))
+			expect(bounds.west).toBeGreaterThan(bounds.east)
+			expect(within(bounds, -17.7, 178)).toBe(true)
+			expect(within(bounds, -13.8, -172)).toBe(true)
+			expect(within(bounds, ...LONDON)).toBe(false)
+		})
 	})
 })

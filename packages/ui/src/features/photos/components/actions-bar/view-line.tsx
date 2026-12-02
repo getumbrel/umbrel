@@ -38,11 +38,13 @@ import {formatNumberI18n} from '@/utils/number'
 // stays whole.
 // (A per-source status here — importing, needs attention — returns with the
 // post-v1 source types and their states.)
-export function ViewLine() {
+//
+// Over a view with nothing in it the bar's title is the view's name (see
+// ActionsBar), and the line under it is the count alone (`nameless`).
+export function ViewLine({nameless = false}: {nameless?: boolean}) {
 	const {t, i18n} = useTranslation()
-	const {section, sourceId, albumId, personId} = useParams()
 	const navigate = useNavigate()
-	const {search, mapArea} = usePhotosView()
+	const {search} = usePhotosView()
 	// The map counts its own area — it holds every point — so on it nothing is
 	// asked of the server here
 	const {isMap} = useBarRoute()
@@ -55,7 +57,8 @@ export function ViewLine() {
 	if (!listing.pending) said.current = {total: listing.total, understood: listing.understood}
 	const refining = listing.pending && listing.mode === 'ranked'
 	const {total: listed, understood} = refining ? said.current : listing
-	const total = isMap ? mapArea?.count : listed
+	const {name, count, size, person, mapCount} = useViewSummary()
+	const total = isMap ? mapCount : listed
 	const read = useMemo(() => understoodChips(understood?.chips ?? []), [understood])
 	const chips = useMemo(() => read.map(({chip}) => chip), [read])
 	// Taking a chip off is disagreeing with that reading: the words it was
@@ -66,44 +69,9 @@ export function ViewLine() {
 			...search.tokens,
 			...read.flatMap((other) => (other.chip === chip ? [] : [other.token])),
 		])
-	const person = usePerson(personId)
 	// A search that found nothing says this where it says so (see Listing)
 	const found = useSearchNote(search.appliedText !== '')
 	const note = total !== undefined && total > 0 ? found : undefined
-	const {data: summary} = useLibrarySummary()
-	// Only fetched on an album page; other routes leave it idle
-	const {data: albums} = useAlbums({enabled: albumId !== undefined})
-	const {source} = usePhotoSource(sourceId)
-
-	let name: string | undefined
-	let count: number | undefined
-	// The library's total bytes, shown beside the whole-library count only —
-	// the summary doesn't split sizes any finer
-	let size: string | undefined
-	if (isMap) {
-		// "In view / 248 items" (the bar's title names the place), or the one
-		// spot the list is narrowed to: "This spot / 70 items"
-		name = t(mapArea?.spot ? 'photos-map.this-spot' : 'photos-map.in-view')
-		count = total
-	} else if (personId) {
-		// Named by the editable name below, once the person is known
-		name = person ? '' : undefined
-		count = person?.count
-	} else if (albumId) {
-		const album = albums?.find((a) => a.id === albumId)
-		name = album?.name
-		count = album?.count
-	} else if (sourceId) {
-		name = source?.name
-		count = summary?.bySource[sourceId]
-	} else if (isFilterSection(section) && section !== 'all') {
-		name = sectionLabel(section, t)
-		count = summary && sectionCount(section, summary)
-	} else {
-		name = t('photos-actions.view-library')
-		count = summary?.counts.items
-		if (summary && summary.sizeBytes > 0) size = formatFilesystemSize(summary.sizeBytes)
-	}
 	if (name === undefined) return null
 	const formattedCount =
 		count === undefined ? '' : formatNumberI18n({n: count, showDecimals: false, locale: i18n.language})
@@ -140,13 +108,13 @@ export function ViewLine() {
 						/>
 					</span>
 				) : (
-					<span className='truncate'>{name}</span>
+					!nameless && <span className='truncate'>{name}</span>
 				)}
 				{search.active ? (
 					<>
 						{total !== undefined && (
 							<>
-								<Slash />
+								{!nameless && <Slash />}
 								<span
 									className={cn('shrink-0 transition-opacity duration-200', refining && 'opacity-50')}
 									aria-busy={refining}
@@ -165,7 +133,7 @@ export function ViewLine() {
 				) : (
 					count !== undefined && (
 						<>
-							<Slash />
+							{!nameless && <Slash />}
 							<span className='shrink-0'>
 								<CountText text={t('photos-actions.item-count', {count, formattedCount})} number={formattedCount} />
 							</span>
@@ -227,6 +195,52 @@ export function ViewLine() {
 			)}
 		</div>
 	)
+}
+
+// The view's name and how much it holds, from what the sidebar already
+// knows (the library's summary, the albums, the people): there before the
+// view's own list has been read
+export function useViewSummary() {
+	const {t} = useTranslation()
+	const {section, sourceId, albumId, personId} = useParams()
+	const {mapArea} = usePhotosView()
+	const {isMap} = useBarRoute()
+	const person = usePerson(personId)
+	const {data: summary} = useLibrarySummary()
+	// Only fetched on an album page; other routes leave it idle
+	const {data: albums} = useAlbums({enabled: albumId !== undefined})
+	const {source} = usePhotoSource(sourceId)
+
+	let name: string | undefined
+	let count: number | undefined
+	// The library's total bytes, shown beside the whole-library count only —
+	// the summary doesn't split sizes any finer
+	let size: string | undefined
+	if (isMap) {
+		// "In view / 248 items" (the bar's title names the place), or the one
+		// spot the list is narrowed to: "This spot / 70 items"
+		name = t(mapArea?.spot ? 'photos-map.this-spot' : 'photos-map.in-view')
+		count = mapArea?.count
+	} else if (personId) {
+		// Named by the editable name in the line, once the person is known
+		name = person ? '' : undefined
+		count = person?.count
+	} else if (albumId) {
+		const album = albums?.find((a) => a.id === albumId)
+		name = album?.name
+		count = album?.count
+	} else if (sourceId) {
+		name = source?.name
+		count = summary?.bySource[sourceId]
+	} else if (isFilterSection(section) && section !== 'all') {
+		name = sectionLabel(section, t)
+		count = summary && sectionCount(section, summary)
+	} else {
+		name = t('photos-actions.view-library')
+		count = summary?.counts.items
+		if (summary && summary.sizeBytes > 0) size = formatFilesystemSize(summary.sizeBytes)
+	}
+	return {name, count, size, person, mapCount: mapArea?.count}
 }
 
 function Slash() {

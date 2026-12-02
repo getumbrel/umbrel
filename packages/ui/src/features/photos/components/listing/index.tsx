@@ -11,7 +11,12 @@ import {CollectionsListing} from '@/features/photos/components/collections'
 import {EmptyScreen, GhostGrid} from '@/features/photos/components/listing/empty-screen'
 import {ListingSurface, type Frame} from '@/features/photos/components/listing/surface'
 import {TimelineGrid} from '@/features/photos/components/listing/timeline-grid'
-import {useListing, type Listing} from '@/features/photos/components/listing/use-listing'
+import {
+	isLibraryQueryable,
+	listingScreen,
+	useListing,
+	type Listing,
+} from '@/features/photos/components/listing/use-listing'
 import {understoodChips} from '@/features/photos/components/search/plan'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
 import {usePhotosView} from '@/features/photos/components/view-context'
@@ -26,8 +31,6 @@ import {SearchChips} from '@/features/search/search-chips'
 import {trpcReact} from '@/trpc/trpc'
 import {useLinkToDialog} from '@/utils/dialog'
 
-import {isWholeLibrary} from './route-filter'
-
 export function PhotosListing() {
 	const {section} = useParams()
 	if (isCollectionSection(section)) return <CollectionsListing kind={section} />
@@ -37,10 +40,7 @@ export function PhotosListing() {
 function Timeline() {
 	const {t} = useTranslation()
 	const {data: indexingState, isLoading: isLoadingState} = useLibraryStatus()
-	// The grid shows whatever is ready and fills in as enrichment progresses;
-	// the Library sidebar row carries the progress ring meanwhile
-	const libraryQueryable =
-		indexingState?.phase === 'ready' || indexingState?.phase === 'degraded' || indexingState?.phase === 'enriching'
+	const libraryQueryable = isLibraryQueryable(indexingState?.phase)
 	// Whatever answers the view — the timeline's pages, or a search's ranked
 	// results — with the last answer held up while a search is refining: the
 	// grid narrows in steps rather than blinking through a spinner on every
@@ -68,11 +68,12 @@ function Timeline() {
 		() => (mode === 'ranked' ? {title: t('photos-search.best-matches'), moments, answer, loadAll} : undefined),
 		[mode, moments, answer, loadAll, t],
 	)
-	// A bare library that is empty mid-enrichment is still filling — keep the
-	// spinner up rather than flashing the empty-library invitation. Filtered
-	// views keep their own empty screens: a section may genuinely have nothing.
-	// By value (see isWholeLibrary): the filter always carries its keys.
-	const stillFilling = indexingState?.phase === 'enriching' && isWholeLibrary(filter)
+	// Which of its screens the page is on (see listingScreen)
+	const screen = listingScreen({
+		phase: indexingState?.phase,
+		statusLoading: isLoadingState,
+		listing: {filter, items, isLoading},
+	})
 	// A new filter is a new list: remount so scroll position and row cache start
 	// clean. A ranked search being refined is one list re-ranking: tiles that
 	// stay keep their pixels and move to their new places. While a ranked
@@ -88,14 +89,14 @@ function Timeline() {
 		// Edge to edge below lg, like iOS Photos' grid (see ListingSurface)
 		<ListingSurface bleed>
 			{(frame) =>
-				indexingState?.phase === 'indexing' ? (
+				screen === 'indexing' ? (
 					<Indexing frame={frame} />
-				) : isLoadingState || isLoading || (items.length === 0 && stillFilling) ? (
+				) : screen === 'loading' ? (
 					<div className='relative isolate flex h-full items-center justify-center' style={{paddingTop: frame.inset}}>
 						<GhostGrid />
 						<TbLoader className='size-6 animate-spin opacity-50 shadow-xs' />
 					</div>
-				) : items.length === 0 ? (
+				) : screen === 'empty' ? (
 					<Empty understood={understood} frame={frame} />
 				) : (
 					<TimelineGrid
