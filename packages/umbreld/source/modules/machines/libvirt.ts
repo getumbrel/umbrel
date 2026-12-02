@@ -514,6 +514,13 @@ export default class Libvirt {
 	}
 
 	async reconcileNetwork(definitions: MachineDefinition[]) {
+		if (TERMUX_QEMU) {
+			// Termux guests attach QEMU user-mode networking directly in
+			// #startTermuxQemu. There is no libvirtd, virsh network, TAP device,
+			// or host bridge on unrooted Android, so do not enter the Linux
+			// libvirt network reconciliation path here.
+			return
+		}
 		await this.#networkQueue.add(async () => {
 			await this.#reconcileNetworkUnlocked(definitions)
 			await this.#reconcileFirewallUnlocked(definitions)
