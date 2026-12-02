@@ -23,7 +23,7 @@ CI verde comprova apenas os testes executados no runner Linux; não comprova com
 - Termux atualizado, executado nativamente (não dentro do Ubuntu/PRoot).
 - ARM64 / `aarch64`.
 - Espaço livre para o pacote, dependências Node e dados persistentes.
-- Conexão de internet durante a instalação inicial. O Node.js e o motor ARM64 são fornecidos pelo instalador/pacote CI; Git e Go não são necessários no telefone.
+- Conexão de internet durante a instalação inicial. O Node.js e o motor ARM64 são fornecidos pelo instalador/pacote CI. O instalador também inclui Git porque a verificação de atualização do Umbrel consulta o commit local.
 
 ## Instalação
 
