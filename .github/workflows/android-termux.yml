@@ -41,6 +41,9 @@ jobs:
       - name: Test hybrid runtime manifest and planning
         run: npm run test --prefix packages/umbreld -- source/modules/apps/runtime-components.unit.test.ts source/modules/apps/android-termux-runtime-supervisor.unit.test.ts
 
+      - name: Test Termux machine network bypass
+        run: npm run test --prefix packages/umbreld -- source/modules/machines/libvirt.unit.test.ts
+
       - name: Install QEMU ARM64 smoke-test dependencies
         run: |
           sudo apt-get update
