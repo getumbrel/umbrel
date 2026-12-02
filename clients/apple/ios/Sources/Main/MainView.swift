@@ -17,6 +17,7 @@ struct MainView: View {
 	let device: SavedDevice
 	var onBack: () -> Void
 	var onReconnect: () async -> Void
+	var onRemove: () async -> Void
 	@Binding private var connectionSnapshot: DeviceConnectionSnapshot
 	@State private var model: MainModel?
 	@State private var browser: Browser?
@@ -28,11 +29,13 @@ struct MainView: View {
 		device: SavedDevice,
 		connectionSnapshot: Binding<DeviceConnectionSnapshot>,
 		onBack: @escaping () -> Void,
-		onReconnect: @escaping () async -> Void
+		onReconnect: @escaping () async -> Void,
+		onRemove: @escaping () async -> Void
 	) {
 		self.device = device
 		self.onBack = onBack
 		self.onReconnect = onReconnect
+		self.onRemove = onRemove
 		_connectionSnapshot = connectionSnapshot
 	}
 
@@ -188,6 +191,7 @@ struct MainView: View {
 				onBack()
 			}
 			model.onReconnect = onReconnect
+			model.onRemove = onRemove
 			model.openLibrary = { selection = .library }
 			model.openApps = { selection = .apps }
 			model.reconcilePhotoLibraryAccess()

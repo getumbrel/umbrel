@@ -13,6 +13,8 @@ struct RootView: View {
 	@AppStorage("selectedDeviceId") private var selectedDeviceId = ""
 	@State private var addingDevice = false
 	@State private var signInDevice: SavedDevice?
+	// Removing waits on logging out on the Umbrel, which takes a while when it can't be reached
+	@State private var removingDeviceId: String?
 	@State private var connectionSnapshots: [String: DeviceConnectionSnapshot] = [:]
 	@State private var savedDeviceDiscovery = SavedDeviceDiscoveryMonitor()
 	@State private var configStorageIssue: Config.StorageIssue?
@@ -57,7 +59,8 @@ struct RootView: View {
 						selectedDeviceId = ""
 						reloadSavedDevices()
 					},
-					onReconnect: { await reconnect(device) }
+					onReconnect: { await reconnect(device) },
+					onRemove: { await remove(device) }
 				)
 			} else {
 				AllDevicesView(
@@ -71,7 +74,9 @@ struct RootView: View {
 							signInDevice = device
 						}
 					},
-					onAdd: { addingDevice = true }
+					onAdd: { addingDevice = true },
+					removingDeviceId: removingDeviceId,
+					onRemove: { device in Task { await remove(device) } }
 				)
 			}
 		}
@@ -258,6 +263,8 @@ struct RootView: View {
 
 	@discardableResult
 	private func remove(_ device: SavedDevice) async -> Bool {
+		removingDeviceId = device.id
+		defer { removingDeviceId = nil }
 		do {
 			try await MainModel.removeSavedDevice(device)
 		} catch {

@@ -199,13 +199,13 @@ struct UmbrelSignInForm: View {
 			connectTask?.cancel()
 			connectTask = nil
 		}
-		.alert("Remove this Umbrel?", isPresented: $isConfirmingRemoval) {
+		.alert(RemoveUmbrel.confirmTitle, isPresented: $isConfirmingRemoval) {
 			Button("Remove", role: .destructive) {
 				Task { await onRemove?() }
 			}
 			Button("Cancel", role: .cancel) {}
 		} message: {
-			Text("This removes the saved Umbrel from this iPhone. Any photo and video backups will remain on your Umbrel. You can add it again at any time.")
+			Text(RemoveUmbrel.confirmMessage)
 		}
 		.alert(IdentityChange.confirmTitle, isPresented: $isConfirmingReconnect) {
 			Button("Reconnect") {
@@ -454,7 +454,7 @@ struct UmbrelSignInForm: View {
 	@ViewBuilder
 	private var removeButton: some View {
 		if onRemove != nil {
-			Button("Remove from this iPhone") {
+			Button(RemoveUmbrel.action) {
 				isConfirmingRemoval = true
 			}
 			.buttonStyle(.plain)

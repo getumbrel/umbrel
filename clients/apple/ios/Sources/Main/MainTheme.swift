@@ -644,6 +644,13 @@ struct StatusDot: View {
 	}
 }
 
+// Removing an Umbrel, from the list, Profile or the sign-in sheet
+enum RemoveUmbrel {
+	static let action = "Remove from this iPhone"
+	static let confirmTitle = "Remove this Umbrel?"
+	static let confirmMessage = "Nothing on your Umbrel is deleted. If photo backup is on, it stops until you add this Umbrel again and turn backup back on."
+}
+
 // What the app says when a saved Umbrel answers with a new identity. That's expected
 // after its certificate is reset or it's restored from a backup (backups leave out the
 // certificates), and anyone with access to the Umbrel may have done it. It's also what

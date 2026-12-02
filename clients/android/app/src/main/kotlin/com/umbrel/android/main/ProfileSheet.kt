@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -52,6 +54,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.umbrel.android.BuildConfig
 import com.umbrel.android.IdentityChange
+import com.umbrel.android.RemoveUmbrel
+import com.umbrel.android.RemoveUmbrelDialog
 import com.umbrel.android.onboarding.RenderShadow
 import com.umbrel.android.onboarding.UmbrelDeviceRender
 import com.umbrel.android.onboarding.UmbrelRenderPlacement
@@ -98,6 +102,7 @@ fun ProfileSheet(
 	choosingFolders: Boolean,
 	destination: ProfileDestination?,
 	onDismiss: () -> Unit,
+	onRemove: suspend () -> Unit,
 ) {
 	val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 	val scope = rememberCoroutineScope()
@@ -139,7 +144,7 @@ fun ProfileSheet(
 					when (current) {
 						null -> {
 							SheetToolbar("Profile", onClose = ::close)
-							ProfileRoot(model, state, folders, failedUploads?.count ?: 0, onOpen = { page = it }, onSignOut = { model.signOut(onDismiss) })
+							ProfileRoot(model, state, folders, failedUploads?.count ?: 0, onOpen = { page = it }, onSignOut = { model.signOut(onDismiss) }, onRemove = onRemove)
 						}
 						ProfileDestination.REMOTE_ACCESS -> {
 							SheetToolbar("Tailscale", onClose = null, onBack = { page = null })
@@ -176,9 +181,13 @@ private fun ProfileRoot(
 	failedUploadCount: Int,
 	onOpen: (ProfileDestination) -> Unit,
 	onSignOut: () -> Unit,
+	onRemove: suspend () -> Unit,
 ) {
 	val photoBackup = rememberPhotoBackupControls(model, state)
 	var confirmingSignOut by rememberSaveable { mutableStateOf(false) }
+	var confirmingRemoval by rememberSaveable { mutableStateOf(false) }
+	var removing by remember { mutableStateOf(false) }
+	val scope = rememberCoroutineScope()
 	Column(
 		Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
 		horizontalAlignment = Alignment.CenterHorizontally,
@@ -196,7 +205,20 @@ private fun ProfileRoot(
 		)
 		PermissionsSection(photoBackup)
 		SignOutButton(Modifier.padding(vertical = 10.dp)) { confirmingSignOut = true }
+		RemoveButton(removing) { confirmingRemoval = true }
 		Footer()
+	}
+	if (confirmingRemoval) {
+		RemoveUmbrelDialog(onDismiss = { confirmingRemoval = false }) {
+			removing = true
+			scope.launch {
+				try {
+					onRemove()
+				} finally {
+					removing = false
+				}
+			}
+		}
 	}
 	if (confirmingSignOut) {
 		AlertDialog(
@@ -320,6 +342,26 @@ private fun SignOutButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
 		contentAlignment = Alignment.Center,
 	) {
 		Text("Sign out", style = AppleType.footnote, fontWeight = FontWeight.SemiBold, color = MainTheme.red)
+	}
+}
+
+/** Quieter than Sign out: removing also forgets the Umbrel and turns photo backup off. */
+@Composable
+private fun RemoveButton(removing: Boolean, onClick: () -> Unit) {
+	Box(
+		Modifier
+			.heightIn(min = 40.dp)
+			.clip(CircleShape)
+			.clickable(enabled = !removing, role = Role.Button, onClick = onClick)
+			.padding(horizontal = 12.dp),
+		contentAlignment = Alignment.Center,
+	) {
+		Text(
+			if (removing) "Removing…" else RemoveUmbrel.ACTION,
+			style = AppleType.footnote,
+			fontWeight = FontWeight.SemiBold,
+			color = MainTheme.gray,
+		)
 	}
 }
 

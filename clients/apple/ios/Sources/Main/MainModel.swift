@@ -313,6 +313,8 @@ final class MainModel {
 	// Removes this Umbrel and goes straight to adding it again (set by MainView), for
 	// when the app no longer recognizes it.
 	var onReconnect: () async -> Void = {}
+	// Removes this Umbrel from this iPhone (set by MainView)
+	var onRemove: () async -> Void = {}
 	// Switch the tab bar to another tab (set by MainView); used by the Home section
 	// headers and the library preview card.
 	var openLibrary: () -> Void = {}

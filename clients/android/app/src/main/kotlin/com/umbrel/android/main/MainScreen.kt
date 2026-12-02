@@ -147,7 +147,13 @@ private val TabBarMaxWidth = 480.dp
  * selected tab.
  */
 @Composable
-fun MainScreen(device: SavedDevice, onSignedOut: () -> Unit, onShowAllDevices: () -> Unit, onReconnect: suspend () -> Unit) {
+fun MainScreen(
+	device: SavedDevice,
+	onSignedOut: () -> Unit,
+	onShowAllDevices: () -> Unit,
+	onReconnect: suspend () -> Unit,
+	onRemove: suspend () -> Unit,
+) {
 	val context = LocalContext.current
 	// Scoped to this screen so signing out and back in, or opening another Umbrel, starts
 	// from fresh state.
@@ -325,6 +331,7 @@ fun MainScreen(device: SavedDevice, onSignedOut: () -> Unit, onShowAllDevices: (
 				choosingFolders = choosingFolders,
 				destination = profileDestination,
 				onDismiss = { profileOpen = false },
+				onRemove = onRemove,
 			)
 		} else if (choosingFolders) {
 			FolderSetupSheet(model, state, libraryState.folders)

@@ -17,6 +17,8 @@ struct ProfileSheet: View {
 	// Accents follow the wallpaper's brand color, like the rest of the app.
 	@Environment(\.brandColor) private var brandColor
 	@State private var isConfirmingSignOut = false
+	@State private var isConfirmingRemoval = false
+	@State private var isRemoving = false
 	// Read here, above the pages, so the row's count and the page it opens are one list
 	@State private var photoBackupFailures = PhotoBackupFailureList()
 	@Binding var path: [ProfileDestination]
@@ -33,6 +35,7 @@ struct ProfileSheet: View {
 					PermissionsSection()
 					signOutButton
 						.padding(.vertical, 10)
+					removeButton
 					footer
 						.padding(.vertical, 10)
 				}
@@ -125,6 +128,30 @@ struct ProfileSheet: View {
 			Button("Cancel", role: .cancel) {}
 		} message: {
 			Text("Signing out pauses photo and video backups from this iPhone and any notifications until you sign in again.")
+		}
+	}
+
+	// Quieter than Sign out: removing also forgets the Umbrel and turns photo backup off
+	private var removeButton: some View {
+		Button(isRemoving ? "Removing…" : RemoveUmbrel.action) {
+			isConfirmingRemoval = true
+		}
+		.buttonStyle(.plain)
+		.font(.footnote.weight(.semibold))
+		.foregroundStyle(Theme.gray)
+		.frame(minHeight: 40)
+		.disabled(isRemoving)
+		.alert(RemoveUmbrel.confirmTitle, isPresented: $isConfirmingRemoval) {
+			Button("Remove", role: .destructive) {
+				isRemoving = true
+				Task {
+					await model.onRemove()
+					isRemoving = false
+				}
+			}
+			Button("Cancel", role: .cancel) {}
+		} message: {
+			Text(RemoveUmbrel.confirmMessage)
 		}
 	}
 

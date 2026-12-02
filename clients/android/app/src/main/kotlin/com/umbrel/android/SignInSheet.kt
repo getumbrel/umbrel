@@ -408,30 +408,17 @@ private fun SignInForm(
 	}
 
 	if (confirmingRemoval && onRemove != null) {
-		AlertDialog(
-			onDismissRequest = { confirmingRemoval = false },
-			title = { Text("Remove this Umbrel?") },
-			text = {
-				Text("This removes the saved Umbrel from this phone. Any photo and video backups will remain on your Umbrel. You can add it again at any time.")
-			},
-			confirmButton = {
-				TextButton(onClick = {
-					confirmingRemoval = false
-					scope.launch {
-						try {
-							onRemove()
-						} catch (cancellation: CancellationException) {
-							throw cancellation
-						} catch (failure: Config.StorageException) {
-							// DeviceStore reports the storage issue; the sheet stays open.
-						}
-					}
-				}) { Text("Remove", color = SystemRed) }
-			},
-			dismissButton = {
-				TextButton(onClick = { confirmingRemoval = false }) { Text("Cancel") }
-			},
-		)
+		RemoveUmbrelDialog(onDismiss = { confirmingRemoval = false }) {
+			scope.launch {
+				try {
+					onRemove()
+				} catch (cancellation: CancellationException) {
+					throw cancellation
+				} catch (failure: Config.StorageException) {
+					// DeviceStore reports the storage issue; the sheet stays open.
+				}
+			}
+		}
 	}
 }
 
@@ -773,7 +760,7 @@ private fun RemoveButton(enabled: Boolean, onClick: () -> Unit) {
 			.padding(horizontal = 12.dp),
 		contentAlignment = Alignment.Center,
 	) {
-		Text("Remove from this phone", style = Footnote.copy(fontWeight = FontWeight.SemiBold), color = Label)
+		Text(RemoveUmbrel.ACTION, style = Footnote.copy(fontWeight = FontWeight.SemiBold), color = Label)
 	}
 }
 
