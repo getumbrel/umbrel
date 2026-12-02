@@ -234,6 +234,7 @@ export default class FileIndex {
 			if (this.#excludedFolders.length > 0) {
 				this.#notifyFor(worker, generation, 'setExcludedFolders', [this.#excludedFolders])
 			}
+			if (!this.#filmsExcluded) this.#notifyFor(worker, generation, 'setFilmsExcluded', [false])
 			if (this.#backgroundReconciliationStarted) {
 				this.#notifyFor(worker, generation, 'startBackgroundReconciliation', [])
 			}
@@ -398,6 +399,14 @@ export default class FileIndex {
 	setExcludedFolders(paths: string[]) {
 		this.#excludedFolders = paths
 		if (this.#workerReady) this.#notify('setExcludedFolders', [paths])
+	}
+
+	// Whether the models leave films and episodes alone. A worker that starts
+	// later is told as it starts.
+	#filmsExcluded = true
+	setFilmsExcluded(excluded: boolean) {
+		this.#filmsExcluded = excluded
+		if (this.#workerReady) this.#notify('setFilmsExcluded', [excluded])
 	}
 
 	scheduleFullReconciliation(reason: string) {

@@ -141,6 +141,21 @@ export default class Search {
 		return folders
 	}
 
+	// Whether the models leave alone the long videos that look like films and
+	// TV episodes (see the file index's enrichment for which those are), so
+	// that what is found is the library's own: they do unless the owner has
+	// had them read those like any other video. It is a guess for the whole
+	// device, and the owner's to change.
+	async filmsExcluded() {
+		return (await this.#umbreld.store.get('settings.searchExcludeFilms')) !== false
+	}
+
+	async setFilmsExcluded(excluded: boolean) {
+		await this.#umbreld.store.set('settings.searchExcludeFilms', excluded)
+		this.#umbreld.files.fileIndex.setFilmsExcluded(excluded)
+		return excluded
+	}
+
 	async #watchMemory() {
 		const {waitingForMemorySince, noRoomForModels} = await this.#umbreld.files.fileIndex.photosSearch(OWNER_USER_ID, {
 			type: 'status',

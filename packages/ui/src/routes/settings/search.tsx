@@ -3,6 +3,7 @@ import {useTranslation} from 'react-i18next'
 
 import {useDrawerOrDialog} from '@/components/ui/drawer-or-dialog'
 import {PickList, PickListAdd, PickListHeading, PickListRow} from '@/components/ui/pick-list'
+import {Switch} from '@/components/ui/switch'
 import {toast} from '@/components/ui/toast'
 import {MiniBrowser} from '@/features/files/components/mini-browser'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
@@ -46,6 +47,20 @@ export default function SearchDrawerOrDialog() {
 		},
 		onError: () => toast.error(t('settings.search.excluded.failed'), {area: 'settings'}),
 	})
+
+	// Whether films and TV episodes are left out is one setting for the whole device, and the owner's
+	const isOwner = trpcReact.user.get.useQuery().data?.role === 'owner'
+	const filmsExcludedQ = trpcReact.search.filmsExcluded.useQuery(undefined, {enabled: isOwner})
+	const setFilmsExcluded = trpcReact.search.setFilmsExcluded.useMutation({
+		onSuccess: (filmsExcluded) => {
+			utils.search.filmsExcluded.setData(undefined, filmsExcluded)
+			// The ones left out are to be read after all
+			void utils.search.indexing.invalidate()
+		},
+		onError: () => toast.error(t('settings.search.exclude-films.failed'), {area: 'settings'}),
+	})
+	// Shown as asked for while it is saved. Left out until the owner says otherwise.
+	const filmsExcluded = setFilmsExcluded.isPending ? setFilmsExcluded.variables.excluded : (filmsExcludedQ.data ?? true)
 
 	const status = statusQ.data
 	const indexing = indexingQ.data
@@ -187,6 +202,25 @@ export default function SearchDrawerOrDialog() {
 								</ul>
 							)}
 						</section>
+
+						{/* Whether films and TV episodes are left out */}
+						{isOwner && (
+							<label className='flex items-start gap-x-4 rounded-12 bg-white/6 p-4'>
+								<div className='min-w-0 flex-1'>
+									<h3 className='text-15 leading-tight font-medium -tracking-2'>
+										{t('settings.search.exclude-films.title')}
+									</h3>
+									<p className='mt-1 text-13 leading-snug text-white/50'>
+										{t('settings.search.exclude-films.description')}
+									</p>
+								</div>
+								<Switch
+									checked={filmsExcluded}
+									onCheckedChange={(excluded) => setFilmsExcluded.mutate({excluded})}
+									disabled={!filmsExcludedQ.isSuccess || setFilmsExcluded.isPending}
+								/>
+							</label>
+						)}
 
 						{/* The folders the account has left out */}
 						<section className='flex flex-col gap-3'>

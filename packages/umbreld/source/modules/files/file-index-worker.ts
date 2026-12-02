@@ -390,6 +390,9 @@ function notification(method: FileIndexNotificationMethod, args: unknown[]) {
 		case 'setExcludedFolders':
 			index.setExcludedFolders(Array.isArray(args[0]) ? args[0].filter((path) => typeof path === 'string') : [])
 			return
+		case 'setFilmsExcluded':
+			index.setFilmsExcluded(args[0] !== false)
+			return
 		case 'scheduleFullReconciliation':
 			index.scheduleFullReconciliation(stringArg(args))
 	}

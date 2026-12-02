@@ -91,6 +91,9 @@ type StoreSchema = {
 		// The folders the models are to leave alone, by their virtual paths:
 		// each account's own, in its home (see modules/search)
 		searchExcludedFolders?: string[]
+		// Whether the models leave alone the long videos that look like films
+		// and episodes: they do unless the owner has had them read those too
+		searchExcludeFilms?: boolean
 		staticIp?: Record<
 			string,
 			{
@@ -344,6 +347,7 @@ export default class Umbreld {
 		// before the index starts its background work
 		this.files.fileIndex.setModelWork((await this.store.get('settings.searchIndexing')) !== false)
 		this.files.fileIndex.setExcludedFolders((await this.store.get('settings.searchExcludedFolders')) ?? [])
+		this.files.fileIndex.setFilmsExcluded((await this.store.get('settings.searchExcludeFilms')) !== false)
 
 		// Initialise modules
 		await Promise.all([

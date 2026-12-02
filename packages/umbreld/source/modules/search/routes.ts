@@ -62,6 +62,12 @@ export default router({
 			}
 		}),
 
+	// Whether the models leave films and TV episodes alone: the owner's to see and to change
+	filmsExcluded: privateProcedure.query(({ctx}) => ctx.umbreld.search.filmsExcluded()),
+	setFilmsExcluded: privateProcedure
+		.input(z.object({excluded: z.boolean()}))
+		.mutation(({ctx, input}) => ctx.umbreld.search.setFilmsExcluded(input.excluded)),
+
 	// Exactly one of `path` (a virtual Files path) or `photoId`
 	insights: privateProcedureWithMembers
 		.input(z.union([z.object({path: text}), z.object({photoId: z.string().regex(/^[a-f0-9]{64}$/)})]))

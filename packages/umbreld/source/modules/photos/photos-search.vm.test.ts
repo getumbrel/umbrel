@@ -880,6 +880,9 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		// How far along the work is on their own file is what they are told, not on the owner's library
 		const theirs = (await umbreld.client.search.status.query()).indexing
 		expect(theirs.total).toBeGreaterThan(0)
+		// Whether films are left out is the owner's to see and to change
+		await expect(umbreld.client.search.filmsExcluded.query()).rejects.toThrow('owner')
+		await expect(umbreld.client.search.setFilmsExcluded.mutate({excluded: false})).rejects.toThrow('owner')
 		// ... and an agent, which is let in as the owner, does not find it
 		const asOwner = await askAgent('umbrellas')
 		expect(asOwner.files.length).toBeGreaterThan(0)
@@ -911,6 +914,48 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		expect(await umbreld.client.photos.people.list.query({hidden: true})).toMatchObject([
 			{id: personId, name: 'Eileen', isHidden: true},
 		])
+	})
+
+	test('reads films like any other video once the owner has them no longer left out', async () => {
+		// The three films the tests above left to their names
+		const films = [
+			'/Home/Downloads/Films/film.mp4',
+			'/Home/Videos/Series/dubbed.mp4',
+			'/Home/Videos/Series/Harbour.S01E02.HDTV.mp4',
+		]
+		const shown = async () =>
+			(await searchEverything('a yellow star')).filter(({match}) => match === 'visual').map(({file}) => file.path)
+		const lanes = ['embedding', 'faces', 'speech'] as const
+
+		// Every lane that reads videos is through with all it has, and none of
+		// the films is found by what it shows
+		await pRetry(async () => {
+			const {progress} = await umbreld.client.search.indexing.query()
+			for (const lane of lanes) expect(progress[lane].completed).toBe(progress[lane].total)
+		}, whenRead)
+		for (const film of films) expect(await shown()).not.toContain(film)
+
+		// They are left out until the owner says otherwise
+		expect(await umbreld.client.search.filmsExcluded.query()).toBe(true)
+		expect(await umbreld.client.search.setFilmsExcluded.mutate({excluded: false})).toBe(false)
+		expect(await umbreld.client.search.filmsExcluded.query()).toBe(false)
+
+		// Each of those lanes has them to read after all ...
+		const reading = new Set<string>()
+		await pRetry(async () => {
+			const {progress} = await umbreld.client.search.indexing.query()
+			for (const lane of lanes) if (progress[lane].completed < progress[lane].total) reading.add(lane)
+			expect([...reading].sort()).toEqual([...lanes].sort())
+		}, whenRead)
+		// ... and a film is found by what it shows as soon as its first frames
+		// are read. (Each is some hundred and eighty of them: too many to wait
+		// out on a virtual machine's CPU.)
+		await pRetry(async () => expect((await shown()).some((path) => films.includes(path))).toBe(true), whenRead)
+
+		// Left out again, what was read of them stays
+		expect(await umbreld.client.search.setFilmsExcluded.mutate({excluded: true})).toBe(true)
+		expect(await umbreld.client.search.filmsExcluded.query()).toBe(true)
+		expect((await shown()).some((path) => films.includes(path))).toBe(true)
 	})
 
 	test('goes by name alone while the model cannot be asked', async () => {

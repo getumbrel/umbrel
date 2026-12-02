@@ -962,6 +962,11 @@ export default class FileIndexEngine {
 		this.#enrichment.setExcludedFolders(paths)
 	}
 
+	// Whether the models leave films and episodes alone (see FileIndexEnrichment#setFilmsExcluded)
+	setFilmsExcluded(excluded: boolean) {
+		this.#enrichment.setFilmsExcluded(excluded)
+	}
+
 	startBackgroundReconciliation() {
 		if (!this.#started || this.#stopping) return
 		this.#enrichment.startBackground()

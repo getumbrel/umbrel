@@ -78,6 +78,7 @@ export type FileIndexNotificationMethod =
 	| 'startBackgroundReconciliation'
 	| 'setModelWork'
 	| 'setExcludedFolders'
+	| 'setFilmsExcluded'
 	| 'scheduleFullReconciliation'
 
 export type FileIndexWorkerRequest = {

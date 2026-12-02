@@ -99,7 +99,8 @@ const SPEECH_WINDOW_SECONDS = 300
 // no model: a
 // collection of them is days of frames and of speech that nobody looks for by
 // what is shown or said, and the faces in them are nobody the library's owner
-// knows. It is found by its name.
+// knows. It is found by its name. The owner can have them read like any other
+// video (see setFilmsExcluded).
 const FETCHED_FILM_MS = 18 * 60_000
 // The name a film or an episode is passed around under says which episode it
 // is, what it was taken from or what encoded it: "Show.S01E02.mkv",
@@ -426,7 +427,10 @@ export default class FileIndexEnrichment {
 	#speechStep?: 'writing' | 'meaning'
 	// The passage the model that reads what speech means last went away at, and how many times running
 	#meaningWentAway?: {passage: number; times: number}
-	// When the films each lane left unread were last looked at again (see #queueMovedFilms)
+	// Whether films and episodes are left unread (see setFilmsExcluded), and
+	// when the ones each lane left unread were last looked at again (see
+	// #queueMovedFilms)
+	#filmsExcluded = true
 	#filmsLookedAt = new Map<ModelWork, number>()
 	// The folders the models leave alone, as a JSON list of virtual paths, and
 	// when what each lane left unread in them was last looked at again (see
@@ -627,6 +631,19 @@ export default class FileIndexEnrichment {
 		if (folders === this.#excludedFolders) return
 		this.#excludedFolders = folders
 		this.#excludedLookedAt.clear()
+		this.kick()
+	}
+
+	// Whether the models leave films and episodes alone (see FETCHED_FILM_MS):
+	// they do unless the owner has had them read those too. Which videos those
+	// are is a guess, and a wrong one leaves a video of the owner's own found
+	// by its name alone. Once they are no longer left alone, the ones left
+	// unread are looked for as soon as a lane has nothing else to read. Left
+	// alone again, what the models have read of them stays.
+	setFilmsExcluded(excluded: boolean) {
+		if (excluded === this.#filmsExcluded) return
+		this.#filmsExcluded = excluded
+		this.#filmsLookedAt.clear()
 		this.kick()
 	}
 
@@ -1844,9 +1861,10 @@ export default class FileIndexEnrichment {
 		return finished
 	}
 
-	// Whether a video is a film or an episode: a long one (see FETCHED_FILM_MS)
-	// that is put together as one, wherever it is kept, or that is nowhere but
-	// in an account's Downloads, or a folder in it, or the Trash.
+	// Whether a video is a film or an episode to be left unread: a long one
+	// (see FETCHED_FILM_MS) that is put together as one, wherever it is kept, or
+	// that is nowhere but in an account's Downloads, or a folder in it, or the
+	// Trash. None is while films are read like any other video.
 	async #isFetchedFilm({
 		id,
 		kind,
@@ -1858,6 +1876,7 @@ export default class FileIndexEnrichment {
 		durationMs: number | null
 		film: number | null
 	}) {
+		if (!this.#filmsExcluded) return false
 		if (film) return true
 		if (kind !== 'video' || (durationMs ?? 0) <= FETCHED_FILM_MS) return false
 		const elsewhere = await this.#selectDatabase(
@@ -1920,14 +1939,24 @@ export default class FileIndexEnrichment {
 
 	// A video that a lane left unread for being in Downloads, and is somewhere
 	// else now, is queued for it to read after all, unless it is put together
-	// as a film. Looked for now and then while the lane has nothing else to
-	// read: one read of the index, and a look in the store for each long video.
-	// Resolves to whether any was queued.
+	// as a film. While films are read like any other video, so is every video
+	// left unread as one. Looked for now and then while the lane has nothing
+	// else to read, and the next time that is so once films are no longer left
+	// alone: one read of the index, and a look in the store for each long
+	// video. Resolves to whether any was queued.
 	async #queueMovedFilms(store: EmbeddingsStore, work: ModelWork) {
 		// Text is not read off a video
 		if (work === 'text') return false
 		if (Date.now() - (this.#filmsLookedAt.get(work) ?? 0) < FETCHED_FILMS_LOOK_AGAIN_MS) return false
 		this.#filmsLookedAt.set(work, Date.now())
+		// Only the ones that would be read now: any, while films are read too
+		const readNow = this.#filmsExcluded
+			? `AND media_metadata.film = 0
+				AND EXISTS (
+					SELECT 1 FROM entries JOIN index_roots ON index_roots.id = entries.root_id
+					WHERE entries.content_id = media_metadata.content_id AND ${OUTSIDE_DOWNLOADS_SQL}
+				)`
+			: ''
 		// The long videos somewhere else that the lane has down as done ...
 		const done = (await this.#selectDatabase(
 			async (database) =>
@@ -1942,11 +1971,7 @@ export default class FileIndexEnrichment {
 							AND model_work.excluded = 0
 						JOIN contents ON contents.id = media_metadata.content_id
 						WHERE media_metadata.kind = 'video' AND media_metadata.duration_ms > ?
-							AND media_metadata.film = 0
-							AND EXISTS (
-								SELECT 1 FROM entries JOIN index_roots ON index_roots.id = entries.root_id
-								WHERE entries.content_id = media_metadata.content_id AND ${OUTSIDE_DOWNLOADS_SQL}
-							)`,
+							${readNow}`,
 					)
 					.all(work, FETCHED_FILM_MS),
 			BACKGROUND_DATABASE_PRIORITY,
