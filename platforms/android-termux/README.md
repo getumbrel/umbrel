@@ -124,6 +124,16 @@ Rollback preserva o estado anterior em uma pasta `.before-rollback-<data>`. Rese
 
 ## Diagnóstico e desenvolvimento
 
+Para verificar especificamente se o telefone tem o runtime necessário para iniciar máquinas ARM64 (QEMU, qemu-img, TCG, VNC, UEFI, memória e espaço), execute no Termux nativo:
+
+```sh
+bash platforms/android-termux/machines-doctor.sh
+```
+
+O script é somente leitura: não instala pacotes, não altera configurações e não inicia uma VM. Ele salva o relatório em `$TMPDIR` e tenta copiá-lo para a área de transferência com `termux-clipboard-set`. Envie o relatório completo para análise antes de tentar instalar um sistema convidado.
+
+O diagnóstico geral continua disponível:
+
 ```sh
 bash platforms/android-termux/doctor.sh
 node platforms/android-termux/runtime/platform.mjs
