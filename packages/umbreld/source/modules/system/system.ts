@@ -536,8 +536,10 @@ export async function getCpuUsage(umbreld: Umbreld): Promise<{
 				// Report an explicit sampling error instead of returning NaN.
 			}
 		}
-		if (totalUsed === undefined)
-			throw new Error('Android CPU usage is unavailable: neither Toybox top nor /proc/stat could be read')
+		// Some Android builds deny both Toybox's aggregate CPU line and
+		// /proc/stat to ordinary apps. Keep the dashboard and its polling loop
+		// alive in that case; 0 is a neutral fallback, not a measured sample.
+		if (totalUsed === undefined) totalUsed = 0
 		return {threads: os.cpus().length, totalUsed, system: totalUsed, apps: [], machines: []}
 	}
 
