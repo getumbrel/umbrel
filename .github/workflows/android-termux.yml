@@ -67,6 +67,7 @@ jobs:
                     bash -n platforms/android-termux/tests/update-manifest-verification.test.sh
           bash -n platforms/android-termux/install-and-start.sh
           bash -n platforms/android-termux/doctor.sh
+          bash -n platforms/android-termux/machines-doctor.sh
           bash -n platforms/android-termux/runtime/full-diagnostics.sh
           bash -n platforms/android-termux/ui-dev.sh
           node --check platforms/android-termux/console.mjs
@@ -93,6 +94,7 @@ jobs:
       - name: Check required platform files
         run: |
           test -s platforms/android-termux/README.md
+          test -s platforms/android-termux/machines-doctor.sh
           test -s platforms/android-termux/COMPATIBILITY.md
           test -s platforms/android-termux/runtime/README.md
           test -s platforms/android-termux/runtime/platform.mjs
