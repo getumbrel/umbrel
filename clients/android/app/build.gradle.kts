@@ -122,6 +122,7 @@ dependencies {
 	implementation(libs.coil.video)
 	implementation(libs.backdrop)
 	implementation(libs.androidx.exifinterface)
+	implementation(libs.play.review)
 	implementation(libs.media3.exoplayer)
 	implementation(libs.media3.ui)
 

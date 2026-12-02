@@ -1,4 +1,5 @@
 import Network
+import StoreKit
 import SwiftUI
 import UmbrelKit
 
@@ -162,6 +163,9 @@ struct MainView: View {
 				brandColor: BrandColor.color(model.wallpaperBrandColorHsl)
 			)
 		}
+		.background {
+			AppReviewRequest(showsBackupStatus: (selection == .home || selection == .library) && !browser.showsUmbrel)
+		}
 		.environment(model)
 		.environment(browser)
 		.sheet(
@@ -317,6 +321,30 @@ struct MainView: View {
 	}
 
 	@Environment(\.scenePhase) private var scenePhase
+}
+
+// Asks for an App Store review once, after "All backed up" has shown for a few seconds
+// on Home or Library with the Umbrel reachable.
+// Its own view, so backup progress doesn't redraw MainView.
+private struct AppReviewRequest: View {
+	let showsBackupStatus: Bool
+	@Environment(MainModel.self) private var model
+	@Environment(\.scenePhase) private var scenePhase
+	@Environment(\.requestReview) private var requestReview
+	@AppStorage("app-review-requested") private var requested = false
+
+	var body: some View {
+		let due = !requested && scenePhase == .active && showsBackupStatus
+			&& model.connectionState == .connected && model.photoBackupStatus == .upToDate
+		Color.clear.task(id: due) {
+			guard due, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+			// Not over a sheet, the photo viewer or an app's page
+			let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+			guard scenes.compactMap(\.keyWindow).first?.rootViewController?.presentedViewController == nil else { return }
+			requested = true
+			requestReview()
+		}
+	}
 }
 
 // One explanation and set of actions reused anywhere Tailscale matters. Umbrel can

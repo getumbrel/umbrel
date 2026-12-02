@@ -18,6 +18,7 @@ coil = "3.6.3"
 media3 = "1.11.1"
 backdrop = "1.0.6"
 exifinterface = "1.4.2"
+playReview = "2.0.2"
 junit = "4.13.2"
 robolectric = "4.17"
 # A JavaScript engine for unit-testing scripts the in-app browser puts in pages.
@@ -63,6 +64,7 @@ coil-video = { group = "io.coil-kt.coil3", name = "coil-video", version.ref = "c
 # Liquid Glass: the content behind a control, blurred and refracted (Apache License 2.0).
 backdrop = { group = "io.github.kyant0", name = "backdrop", version.ref = "backdrop" }
 androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
+play-review = { group = "com.google.android.play", name = "review", version.ref = "playReview" }
 media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
 media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
