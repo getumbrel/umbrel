@@ -2,7 +2,9 @@
 
 ## Current state
 
-The original Machines module is not a standalone QEMU command wrapper. It calls libvirt/virsh for domain lifecycle, guest IP leases, managed NAT networks, firewall rules, LAN bridging, storage mounts, TPM state, USB host devices, snapshots and resource statistics. The existing Termux runtime does not provide that host stack.
+The original Machines module is not a standalone QEMU command wrapper. The Termux branch now has a direct ARM64 QEMU/TCG path for machine start, QMP control, process state, and qemu-img disk operations. It does not provide the normal libvirt daemon or Linux host networking stack.
+
+The direct Termux path attaches QEMU user-mode networking per guest. Therefore `reconcileNetwork()` must return early on Termux rather than entering the Linux-only `virsh net-create` path. This avoids the reported `ENOENT: virsh` failure without pretending that Android can create a Linux bridge.
 
 The current built-in Android image is **Android 13 via Waydroid**. Its catalog record downloads an Ubuntu ARM64 cloud image and runs a cloud-init command to install Waydroid. It is not a bootable Android guest image.
 
@@ -14,12 +16,12 @@ AOSP documents Cuttlefish ARM64 artifacts as an ARM64-only phone image ZIP paire
 
 ## Required implementation sequence
 
-1. Add a Termux QEMU backend behind an explicit capability probe. Do not set Machines available merely because qemu-system-aarch64 exists.
-2. Implement the lifecycle and state operations consumed by the existing Machines API: create/import, start, stop, pause/resume, delete, state, disk sizing/usage, console display and persistent process recovery.
-3. Replace libvirt-only network assumptions with an explicitly documented SLIRP/NAT mode. Do not claim bridged LAN, host USB passthrough, TPM, snapshots or guest DHCP leases until implemented.
-4. Wire the backend into the existing Machines service and UI data contract; keep the same panel rather than creating a disconnected prototype.
+1. The branch already has an explicit QEMU ARM64/TCG capability probe and a direct start/stop/pause/resume path.
+2. The Termux network reconciliation path now skips libvirt and relies on QEMU user-mode networking per guest; bridged LAN and DHCP lease management remain unsupported.
+3. Continue validating persistent process recovery, QMP lifecycle, guest display/console, disk operations and Android background execution.
+4. Keep unsupported features explicit: bridged LAN, host USB passthrough, TPM, live snapshots and guest DHCP leases.
 5. Add an Android ARM64 image only after its complete artifact set, hashes, boot arguments and QEMU machine profile are pinned. A CI smoke boot must reach Android's completed-boot signal before the catalog entry is advertised as supported.
-6. Add automated tests for backend lifecycle, crash recovery, image validation and console connection. Real-device performance and boot validation remain separate.
+6. Run automated tests and a real-device QEMU smoke test on the target phone. Linux CI alone does not prove Android/Termux compatibility.
 
 ## Do not mark ready
 
