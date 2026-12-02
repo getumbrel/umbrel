@@ -977,6 +977,7 @@ export default class Libvirt {
 	}
 
 	async #changeUsbDevice(command: 'attach-device' | 'detach-device', id: string, address: UsbAddress) {
+		if (TERMUX_QEMU) throw new Error('[termux-vm-usb-passthrough-unsupported]')
 		const xmlPath = nodePath.join(this.runtimeDirectory(id), `usb-${address.bus}-${address.device}.xml`)
 		await fsp.writeFile(xmlPath, buildUsbHostdevXml(address), {encoding: 'utf8', mode: 0o600})
 		try {
@@ -997,7 +998,7 @@ export default class Libvirt {
 	// Move a running machine's network card onto the LAN bridge, then unplug
 	// and replug its cable so the guest asks the router for a new address
 	async joinLan(definition: MachineDefinition) {
-		if (TERMUX_QEMU) return
+		if (TERMUX_QEMU) throw new Error('[termux-vm-bridged-network-unsupported]')
 		if ((await this.state(definition.id)) !== 'running') return
 		const path = nodePath.join(this.runtimeDirectory(definition.id), 'interface.xml')
 		await fsp.writeFile(path, buildInterfaceXml(definition, true), {encoding: 'utf8', mode: 0o600})
