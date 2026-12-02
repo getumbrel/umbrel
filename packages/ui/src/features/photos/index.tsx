@@ -132,6 +132,9 @@ const AddSourceDialog = lazy(() =>
 const CreateAlbumDialog = lazy(() =>
 	import('@/features/photos/components/albums/create-album-dialog').then((m) => ({default: m.CreateAlbumDialog})),
 )
+const MergeDialog = lazy(() =>
+	import('@/features/photos/components/people/merge-dialog').then((m) => ({default: m.MergeDialog})),
+)
 const RenameAlbumDialog = lazy(() =>
 	import('@/features/photos/components/albums/rename-album-dialog').then((m) => ({default: m.RenameAlbumDialog})),
 )
@@ -213,6 +216,10 @@ export default function PhotosLayout() {
 						</Suspense>
 						<Suspense>
 							<RenameAlbumDialog />
+						</Suspense>
+						{/* Asks before people are merged (see confirmMerge) */}
+						<Suspense>
+							<MergeDialog />
 						</Suspense>
 						<Suspense>
 							<ItemViewer />

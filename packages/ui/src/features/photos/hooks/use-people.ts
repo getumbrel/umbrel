@@ -23,12 +23,6 @@ export function findNamesake(people: readonly Person[], name: string, exceptId: 
 	return people.find((person) => person.id !== exceptId && person.name?.trim().toLocaleLowerCase() === wanted)
 }
 
-// The one a merge keeps: a name outranks none, then whoever is in more
-// photos — their name and their page are what survive
-export function mergeTarget(people: readonly Person[]) {
-	return sortPeople(people)[0]
-}
-
 // The visible people (or the hidden ones), in display order
 export function usePeople({hidden = false, enabled = true}: {hidden?: boolean; enabled?: boolean} = {}) {
 	const query = trpcReact.photos.people.list.useQuery({hidden}, {enabled})

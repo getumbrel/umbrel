@@ -3,19 +3,19 @@ import {useTranslation} from 'react-i18next'
 
 import {PillButton} from '@/components/ui/edge-controls'
 import {toast} from '@/components/ui/toast'
+import {confirmMerge} from '@/features/photos/components/people/merge-confirm'
 import {failMergeFlight, startMergeFlight} from '@/features/photos/components/people/merge-flight'
-import {useConfirmMerge} from '@/features/photos/components/people/use-confirm-merge'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
-import {mergeTarget, usePeople, usePeopleActions} from '@/features/photos/hooks/use-people'
+import {usePeople, usePeopleActions} from '@/features/photos/hooks/use-people'
 import {useBreakpoint} from '@/utils/tw'
 
 // What the actions bar offers while people are selected on the People page:
 // merge them into one — the same person recognised more than once — or hide
-// them. A merge asks first (see useConfirmMerge) and says who survives: the
-// one with a name, else whoever is in the most photos.
+// them. A merge asks first (see confirmMerge) and shows who remains: the one
+// with a name, else whoever is in the most photos; of several with names,
+// whichever the user says.
 export function PeopleSelectionActions() {
 	const {t} = useTranslation()
-	const confirmMerge = useConfirmMerge()
 	const breakpoint = useBreakpoint()
 	const phone = breakpoint === 'sm'
 	const {ids, done} = usePhotosSelection()
@@ -25,14 +25,14 @@ export function PeopleSelectionActions() {
 	const failed = () => toast.error(t('photos-selection.failed'), {area: 'photos'})
 
 	const merge = async () => {
-		const into = mergeTarget(selected)
-		if (!into || selected.length < 2) return
-		if (!(await confirmMerge(selected.length, into))) return
-		const ids = selected.filter((person) => person !== into).map((person) => person.id)
+		if (selected.length < 2) return
+		const into = await confirmMerge({people: selected})
+		if (!into) return
+		const ids = selected.filter((person) => person.id !== into).map((person) => person.id)
 		// Leaving selection gives the page back its question, which moves the
 		// grid: not while faces are flying across it
-		const landed = startMergeFlight({into: into.id, ids})
-		Promise.all([mergePeople({into: into.id, ids}), landed])
+		const landed = startMergeFlight({into, ids})
+		Promise.all([mergePeople({into, ids}), landed])
 			.then(done)
 			.catch(() => {
 				failMergeFlight()

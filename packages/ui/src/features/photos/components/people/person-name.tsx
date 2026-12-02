@@ -3,9 +3,9 @@ import {useTranslation} from 'react-i18next'
 
 import {Popover, PopoverAnchor, PopoverContent} from '@/components/ui/popover'
 import {toast} from '@/components/ui/toast'
+import {confirmMerge} from '@/features/photos/components/people/merge-confirm'
 import {failMergeFlight, startMergeFlight} from '@/features/photos/components/people/merge-flight'
 import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
-import {useConfirmMerge} from '@/features/photos/components/people/use-confirm-merge'
 import {findNamesake, usePeople, usePeopleActions, type Person} from '@/features/photos/hooks/use-people'
 import {cn} from '@/lib/utils'
 
@@ -96,7 +96,6 @@ function NameField({
 	const {t} = useTranslation()
 	const {people} = usePeople()
 	const {renamePerson, mergePeople} = usePeopleActions()
-	const confirmMerge = useConfirmMerge()
 	const [draft, setDraft] = useState(person.name ?? '')
 	const inputRef = useRef<HTMLInputElement>(null)
 	const popoverRef = useRef<HTMLDivElement>(null)
@@ -114,7 +113,9 @@ function NameField({
 	}
 	const merge = async (into: Person) => {
 		onDone()
-		if (!(await confirmMerge(2, into))) return
+		// (Their face comes from the list: all a name is given of them is who they are)
+		const joining = people.find((other) => other.id === person.id) ?? person
+		if (!(await confirmMerge({people: [joining, into], into: into.id}))) return
 		startMergeFlight({into: into.id, ids: [person.id]})
 		mergePeople({into: into.id, ids: [person.id]})
 			.then(() => onMerged?.(into.id))
