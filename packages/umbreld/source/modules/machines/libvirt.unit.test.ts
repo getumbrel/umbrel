@@ -385,6 +385,13 @@ describe('machine firewall', () => {
 			execaMock.mockClear()
 			await libvirt.reconcileNetwork([])
 			expect(execaMock).not.toHaveBeenCalled()
+			await expect(libvirt.joinLan(definition({networkMode: 'bridged'}))).rejects.toThrow(
+				'[termux-vm-bridged-network-unsupported]',
+			)
+			await expect(libvirt.attachUsbDevice('machine', {bus: 1, device: 2})).rejects.toThrow(
+				'[termux-vm-usb-passthrough-unsupported]',
+			)
+			expect(execaMock).not.toHaveBeenCalled()
 		} finally {
 			if (previous === undefined) delete process.env.UMBREL_ANDROID_TERMUX
 			else process.env.UMBREL_ANDROID_TERMUX = previous
