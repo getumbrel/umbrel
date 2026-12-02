@@ -229,6 +229,28 @@ function createUmbreld(store: Record<string, unknown> = {'settings.lanBridge': {
 describe('LanBridge', () => {
 	afterEach(() => vi.resetAllMocks())
 
+	test('does not probe Android routing or attempt a host bridge on Termux', async () => {
+		const previous = process.env.UMBREL_ANDROID_TERMUX
+		process.env.UMBREL_ANDROID_TERMUX = '1'
+		vi.resetModules()
+		try {
+			const {default: AndroidLanBridge} = await import('./lan-bridge.ts')
+			vi.mocked(execa).mockClear()
+			const bridge = new AndroidLanBridge(createUmbreld())
+			await expect(bridge.availability()).resolves.toEqual({
+				available: false,
+				reason: 'unsupported-platform',
+			})
+			expect(execa).not.toHaveBeenCalled()
+			await expect(bridge.ensure()).rejects.toThrow('[machine-lan-bridge-unavailable-unsupported-platform]')
+			expect(execa).not.toHaveBeenCalled()
+		} finally {
+			if (previous === undefined) delete process.env.UMBREL_ANDROID_TERMUX
+			else process.env.UMBREL_ANDROID_TERMUX = previous
+			vi.resetModules()
+		}
+	})
+
 	test('moves the interface and its static settings onto the bridge', async () => {
 		const host = fakeHost()
 		const umbreld = createUmbreld()
