@@ -35,7 +35,7 @@ command -v pkg >/dev/null 2>&1 || fail "Gerenciador pkg do Termux não encontrad
 
 say "Instalando somente as ferramentas necessárias para baixar e verificar o pacote..."
 pkg update -y
-pkg install -y curl jq openssl-tool coreutils tar
+pkg install -y curl jq openssl-tool coreutils tar git
 
 TMP="$(mktemp -d)"
 API="https://api.github.com/repos/$OWNER/$REPO/releases?per_page=100"
