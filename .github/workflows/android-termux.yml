@@ -44,6 +44,9 @@ jobs:
       - name: Test Termux machine network bypass
         run: npm run test --prefix packages/umbreld -- source/modules/machines/libvirt.unit.test.ts
 
+      - name: Test Android shared media indexing and read-only protection
+        run: npm run test --prefix packages/umbreld -- source/modules/files/files.virtual-paths.unit.test.ts source/modules/files/files.cloud-policy.unit.test.ts
+
       - name: Install QEMU ARM64 smoke-test dependencies
         run: |
           sudo apt-get update
