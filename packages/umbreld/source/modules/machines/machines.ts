@@ -1117,7 +1117,7 @@ export default class Machines {
 		this.#libvirt = new Libvirt(umbreld)
 		this.#lanBridge = new LanBridge(umbreld)
 		this.#guestApi = new MachineGuestApi({
-			host: MACHINE_GUEST_HOST_ADDRESS,
+			host: process.env.UMBREL_ANDROID_TERMUX === '1' ? '0.0.0.0' : MACHINE_GUEST_HOST_ADDRESS,
 			port: umbreld.port,
 			completeFirstBootSetup: (id, token) => this.completeFirstBootSetup(id, token),
 			logger: this.logger,
