@@ -54,6 +54,22 @@ test.sequential('exists() returns false when no user is registered', async () =>
 	await expect(umbreld.client.user.exists.query()).resolves.toBe(false)
 })
 
+test.sequential('tRPC only accepts JSON request bodies', async () => {
+	const form = new FormData()
+	form.set('a', 'b')
+	for (const request of [{body: form}, {form: {a: 'b'}}, {body: '{}', headers: {'content-type': 'text/plain'}}]) {
+		const response = await umbreld.unauthenticatedApi.post('../trpc/system.shutdown', {
+			...request,
+			throwHttpErrors: false,
+			responseType: 'text',
+		})
+		expect(response.statusCode).toBe(415)
+	}
+
+	// None of the calls ran
+	await expect(umbreld.client.system.status.query()).resolves.toBe('running')
+})
+
 test.sequential('login() throws invalid error when no user is registered', async () => {
 	await expect(umbreld.client.user.login.mutate({password: testUserCredentials.password})).rejects.toThrow(
 		'Incorrect password',
