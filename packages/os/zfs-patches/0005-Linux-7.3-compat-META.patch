@@ -1,0 +1,29 @@
+From 8e0cdae6fa7651c13efe3b94f1000204b9ea6943 Mon Sep 17 00:00:00 2001
+From: "ooonea.eth" <35407790+ooonea@users.noreply.github.com>
+Date: Mon, 26 Oct 2026 01:28:51 +0100
+Subject: [PATCH] Linux 7.3 compat: META
+
+Update the META file to reflect compatibility with the 7.3
+kernel.
+
+Assisted-by: OpenAI Codex
+Reviewed-by: Brian Behlendorf <behlendorf1@llnl.gov>
+Signed-off-by: ooonea <35407790+ooonea@users.noreply.github.com>
+Closes #19553
+(cherry picked from commit a128b8a075b5b13c737e56914cd7043bd3e9ebf8)
+Signed-off-by: Andrew Dunn <andrew@dunn.dev>
+---
+ META | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/META b/META
+index 8133bf1e36f9..2ae2e57770d8 100644
+--- a/META
++++ b/META
+@@ -6,5 +6,5 @@ Release:       1
+ Release-Tags:  relext
+ License:       CDDL
+ Author:        OpenZFS
+-Linux-Maximum: 7.2
++Linux-Maximum: 7.3
+ Linux-Minimum: 4.18

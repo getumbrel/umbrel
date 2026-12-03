@@ -65,8 +65,8 @@
 	},
 	"dependencies": {
 		"@homebridge/dbus-native": "github:getumbrel/dbus-native#types",
-		"@modelcontextprotocol/node": "2.0.0",
-		"@modelcontextprotocol/server": "2.0.0",
+		"@modelcontextprotocol/node": "2.1.0",
+		"@modelcontextprotocol/server": "2.1.0",
 		"@napi-rs/blake-hash": "1.4.0",
 		"@trpc/client": "^11.18.0",
 		"@trpc/server": "^11.18.0",
@@ -121,9 +121,9 @@
 		"systeminformation": "github:getumbrel/systeminformation#a98cf825f52775cf4b8f3c7d4a00d0c96434ff46",
 		"thirty-two": "^1.0.2",
 		"valid-filename": "^4.0.0",
-		"ws": "^8.21.3",
+		"ws": "^8.23.0",
 		"zod": "^3.21.4",
-		"zod4": "npm:zod@4.4.3"
+		"zod4": "npm:zod@4.6.6"
 	},
 	"overrides": {
 		"body-parser": "^1.20.9"
