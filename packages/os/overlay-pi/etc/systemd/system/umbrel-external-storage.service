@@ -4,6 +4,8 @@
 [Unit]
 Description=External Storage Mounter
 Before=docker.service umbrel-custom-pre-start.service umbrel.service
+# SSH takes its settings from the data directory, which this may mount
+Before=ssh.service
 
 [Service]
 Type=oneshot

@@ -1,0 +1,117 @@
+#!/bin/bash
+
+# Applies the owner's SSH settings from umbrel.yaml, and says whether SSH is
+# on. It is the condition ssh.service starts on (ExecCondition), so sshd never
+# listens before the settings are applied, and stays off when they turn it off
+# or when applying them fails. It runs again on every `systemctl restart ssh`,
+# which is how umbreld applies a change to the settings or to the owner's
+# password.
+#
+# - SSH is off until the owner turns it on in Settings.
+# - An install registered before SSH had a setting keeps what it had: SSH on,
+#   logging in with the owner's password.
+# - The root filesystem is reset on every boot, so the umbrel account starts
+#   each boot with the image's default password. Password login is only let in
+#   here, after the owner's password has been set on the account.
+#   sshd_config.d/umbrel.conf refuses it otherwise.
+# - The power button's reset turns SSH on with password login and the default
+#   password, which is the one time that password is let in. When the reset
+#   can't store that in umbrel.yaml it says so with a flag, which is taken
+#   here in place of the settings.
+
+set -euo pipefail
+
+# systemd takes 255 as SSH failing to start, and any other error as SSH being off
+trap 'exit 255' ERR
+
+UMBREL_YAML=/home/umbrel/umbrel/umbrel.yaml
+RUNTIME_DIRECTORY=/run/umbrel-ssh
+# A key handed to the device by whatever it runs on, as a systemd system
+# credential (an SMBIOS OEM string or the kernel command line). It turns SSH on
+# and is let in whatever the settings say, which is how VM tests reach their
+# VMs. Setting it takes control of the hardware or the boot partition.
+CREDENTIAL_KEY=/run/credentials/@system/umbrel.ssh-authorized-key
+# Left by the power button's reset (/etc/acpi/power-button.sh) when umbrel.yaml
+# couldn't take what it resets: a file that can't be read, or a disk that
+# can't be written to. /run is gone on the next boot, and the flag with it. A
+# reset that can be stored takes it away too.
+RESET_FLAG=/run/umbrel-ssh-reset
+
+# Start from nothing, so that SSH stays off unless everything below succeeds
+rm -rf "$RUNTIME_DIRECTORY"
+
+hashed_password=""
+has_setting=false
+enabled=false
+password_authentication=false
+authorized_keys=""
+
+if [[ -f "$RESET_FLAG" ]]; then
+    # What the reset does, which umbrel.yaml doesn't say: SSH on with password
+    # login, and the default password on the umbrel account
+    enabled=true
+    password_authentication=true
+    # The root filesystem keeps its changes on the data disk, so a disk that is
+    # full or read-only can't take a password either. The account then keeps
+    # the one it has: the owner's, or the image's default on a boot that
+    # couldn't set that.
+    echo "umbrel:umbrel" | chpasswd || true
+    # The reset keeps the owner's keys, where umbrel.yaml can still say what they are
+    authorized_keys=$(yq eval '.settings.ssh.authorizedKeys[]' "$UMBREL_YAML" 2> /dev/null || true)
+elif [[ -f "$UMBREL_YAML" ]]; then
+    # Read once, so that everything below comes from one version of the file
+    # however umbreld changes it in the meantime
+    settings=$(< "$UMBREL_YAML")
+    hashed_password=$(yq eval '.user.hashedPassword // ""' - <<< "$settings")
+    has_setting=$(yq eval '.settings.ssh != null' - <<< "$settings")
+    enabled=$(yq eval '.settings.ssh.enabled == true' - <<< "$settings")
+    password_authentication=$(yq eval '.settings.ssh.passwordAuthentication == true' - <<< "$settings")
+    authorized_keys=$(yq eval '.settings.ssh.authorizedKeys[]' - <<< "$settings")
+fi
+
+# An install registered before SSH had a setting
+if [[ "$has_setting" != true && -n "$hashed_password" ]]; then
+    enabled=true
+    password_authentication=true
+fi
+
+if [[ -f "$CREDENTIAL_KEY" ]]; then
+    enabled=true
+    authorized_keys+=$'\n'$(< "$CREDENTIAL_KEY")
+fi
+
+# Give the umbrel account the owner's password, which sudo and the console
+# ask for too. crypt wants bcrypt hashes as $2b$, umbreld may have stored $2a$
+# or $2y$.
+if [[ -n "$hashed_password" ]]; then
+    if [[ ! "$hashed_password" =~ ^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$ ]]; then
+        echo "The owner's password hash is not a bcrypt hash" >&2
+        exit 255
+    fi
+    account_hash="\$2b\$${hashed_password:4}"
+    # Only when the account doesn't have it yet. The root filesystem keeps its
+    # changes on the data disk, and one that has become full or read-only
+    # can't take a password, which is no reason for SSH that was running with
+    # the right one to stop.
+    if [[ "$(getent shadow umbrel | cut --delimiter=: --fields=2)" != "$account_hash" ]]; then
+        echo "umbrel:$account_hash" | chpasswd --encrypted
+    fi
+fi
+
+if [[ "$enabled" != true ]]; then
+    # sshd leaves the sessions it has open running when it stops
+    for session in $(loginctl list-sessions --no-legend | awk '{print $1}'); do
+        if [[ "$(loginctl show-session "$session" --property Service --value)" == sshd ]]; then
+            # It may have ended by itself in the meantime
+            loginctl terminate-session "$session" || true
+        fi
+    done
+    exit 1
+fi
+
+mkdir -p "$RUNTIME_DIRECTORY/authorized_keys"
+echo "$authorized_keys" > "$RUNTIME_DIRECTORY/authorized_keys/umbrel"
+
+if [[ "$password_authentication" == true ]]; then
+    echo "PasswordAuthentication yes" > "$RUNTIME_DIRECTORY/sshd_config"
+fi

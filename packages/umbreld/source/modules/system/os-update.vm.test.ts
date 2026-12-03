@@ -9,6 +9,7 @@ import pWaitFor from 'p-wait-for'
 
 import {createTestVm} from '../test-utilities/create-test-umbreld.ts'
 import {triggerFactoryReset} from '../test-utilities/rebooting-action.ts'
+import {sshLogin} from './ssh.vm-test-helpers.ts'
 import {
 	downloadReleaseImage,
 	getRugixState,
@@ -113,6 +114,17 @@ describe(`OS update from umbrelOS ${fromVersion}`, () => {
 	test('keeps user data across the update', async () => {
 		const homeListing = await umbreld.client.files.list.query({path: '/Home'})
 		expect(homeListing.files.map((file) => file.name)).toContain(markerName)
+	})
+
+	test('keeps SSH on with the owner’s password across the update', async () => {
+		// The released version had no SSH setting. SSH was on, and stays as it was.
+		expect(await umbreld.client.system.getSshSettings.query()).toStrictEqual({
+			enabled: true,
+			passwordAuthentication: true,
+			authorizedKeys: [],
+		})
+		const login = await sshLogin(umbreld, [{password: 'umbrel'}, {password: 'moneyprintergobrrr'}])
+		expect(login.accepted).toBe(1)
 	})
 
 	test('keeps the config partition read-only', async () => {

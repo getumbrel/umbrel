@@ -54,6 +54,7 @@ export type SettingsItemId =
 	| 'change-password'
 	| 'remote-tor-access'
 	| 'terminal'
+	| 'ssh'
 	| 'factory-reset'
 	| 'beta-program'
 	| 'network'
@@ -445,6 +446,8 @@ export function createSettingsCatalog(
 				'dhcp',
 				t('terminal'),
 				t('terminal-description'),
+				t('ssh-settings.title'),
+				t('ssh-settings.description'),
 				t('beta-program'),
 				t('beta-program-description'),
 				t('network'),
@@ -702,6 +705,14 @@ export function createSettingsCatalog(
 			target: {type: 'current-location-dialog', dialog: 'terminal'},
 			title: t('terminal'),
 			description: t('terminal-description'),
+		},
+		{
+			kind: 'command',
+			id: 'ssh',
+			target: {type: 'navigate', to: '/settings/advanced/ssh'},
+			title: t('ssh-settings.title'),
+			description: t('ssh-settings.description'),
+			keywords: [t('ssh-settings.keys'), t('ssh-settings.password')],
 		},
 		{
 			kind: 'command',

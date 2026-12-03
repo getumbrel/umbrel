@@ -110,7 +110,8 @@ Commands:
     boot [image]                   Boot VM from the given image (defaults to native arch image)
     reflash                        Delete boot disk overlay (simulates reflashing the OS)
     reset                          Delete all VM state (overlay, NVMe disks, SATA/SAS drives, UFS storage, UEFI vars)
-    power-button                   Press the power button of the running VM (ACPI power button event)
+    power-button [times]           Press the power button of the running VM (ACPI power button event),
+                                   <times> times in quick succession (default: 1)
     type <text>                    Type text on the running VM's keyboard, \n presses Enter. Supports
                                    lowercase letters, digits, spaces and newlines.
 
@@ -188,7 +189,7 @@ Boot Options:
     --http-port <port>             Local HTTP port forward (default: ${DEFAULT_HTTP_PORT})
     --forward-port <host:guest>    Extra local TCP port forward to the VM, repeatable
     --credential <name=value>      A systemd system credential for the VM, repeatable. It is passed
-                                   in the SMBIOS, so not to a pi, which has none.
+                                   in the SMBIOS, or on the kernel command line to a pi, which has none.
 
 Disk Options:
     --size <size>                  Disk size for nvme/sata/sas/usb/ufs add (default: ${DEFAULT_NVME_SIZE} nvme, ${DEFAULT_HDD_SIZE} sata/sas, ${DEFAULT_USB_STORAGE_SIZE} usb, ${DEFAULT_UFS_SIZE} ufs)
@@ -1841,10 +1842,15 @@ boot_vm() {
   local firmware_args=()
   local direct_boot_args=()
   if [[ "$device" == "pi" ]]; then
-    local pi_boot_dir pi_cmdline
+    local pi_boot_dir pi_cmdline credential
     pi_boot_dir="$STATE_DIR/pi-boot"
     extract_pi_boot_files "$image_abs" "$pi_boot_dir"
     pi_cmdline=$(prepare_pi_cmdline "$pi_boot_dir")
+    # The Pi has no SMBIOS to take credentials from, so they go on the kernel
+    # command line, base64 encoded since a value can have spaces in it.
+    for credential in ${credentials[@]+"${credentials[@]}"}; do
+      pi_cmdline+=" systemd.set_credential_binary=${credential%%=*}:$(printf '%s' "${credential#*=}" | base64 | tr -d '\n')"
+    done
     direct_boot_args=(-dtb "$pi_boot_dir/bcm2711-rpi-4-b.dtb" -kernel "$pi_boot_dir/kernel8.img" -initrd "$pi_boot_dir/initramfs8" -append "$pi_cmdline")
   else
     detect_uefi_firmware "$arch"
@@ -2056,7 +2062,12 @@ press_power_button() {
     echo "Error: The power button can only be pressed while the VM is running" >&2
     exit 1
   fi
-  qmp_execute '{"execute":"system_powerdown"}'
+  local times="${1:-1}" press
+  for (( press=0; press<times; press++ )); do
+    # Far enough apart for the guest to take each press as one of its own
+    (( press == 0 )) || sleep 0.3
+    qmp_execute '{"execute":"system_powerdown"}'
+  done
   echo "Power button pressed"
 }
 
@@ -2125,7 +2136,7 @@ case "$command" in
     ;;
 
   power-button)
-    press_power_button
+    press_power_button "${1:-1}"
     exit 0
     ;;
 

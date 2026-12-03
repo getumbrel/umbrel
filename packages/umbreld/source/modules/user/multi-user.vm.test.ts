@@ -527,6 +527,13 @@ describe('Multi-user accounts', () => {
 
 		// Device management remains owner-only.
 		await expect(umbreld.client.system.getNetworkInterfaces.query()).rejects.toThrow('owner')
+
+		// So does SSH, which is a way in to the whole device
+		await expect(umbreld.client.system.getSshSettings.query()).rejects.toThrow('owner')
+		await expect(umbreld.client.system.setSshEnabled.mutate(true)).rejects.toThrow('owner')
+		await expect(umbreld.client.system.setSshPasswordAuthentication.mutate(true)).rejects.toThrow('owner')
+		await expect(umbreld.client.system.addSshKey.mutate({key: 'ssh-ed25519 AAAA'})).rejects.toThrow('owner')
+		await expect(umbreld.client.system.removeSshKey.mutate({fingerprint: 'SHA256:x'})).rejects.toThrow('owner')
 	})
 
 	test('members get empty apps and the default umbrel widgets before any apps are shared', async () => {
@@ -1387,6 +1394,17 @@ rm -rf '${home}/Photos/holiday-private'
 	test('app authentication and proxying run in umbreld without an app-proxy container', async () => {
 		const containers = await umbreld.vm.sshAsRoot("docker ps -a --format '{{.Names}}'")
 		expect(containers).not.toContain('sparkles-hello-world_app_proxy_1')
+
+		// The app's port opens once the app is listening on it, which can be a
+		// moment after its install has finished
+		await pWaitFor(
+			() =>
+				requestApp(ownerToken).then(
+					(response) => response.statusCode === 200,
+					() => false,
+				),
+			{interval: 500, timeout: 60_000},
+		)
 
 		// The owner can reach every installed app through the in-process gateway.
 		const ownerResponse = await requestApp(ownerToken)
