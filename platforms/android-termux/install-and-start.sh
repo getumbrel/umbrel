@@ -51,14 +51,8 @@ sync_repo(){
   local dir="$1" url="$2" branch="$3" label="$4" stash_needed=0
   if [[ ! -d "$dir/.git" ]]; then
     [[ ! -e "$dir" ]] || fail "$dir existe mas não é um repositório Git. Não vou sobrescrever."
-    if [[ "$label" == "Moby VM Lab" ]]; then
-      say "Baixando somente o código Android necessário do Moby (clone raso + sparse checkout)..."
-      git clone --depth 1 --filter=blob:none --sparse --single-branch --branch "$branch" "$url" "$dir"
-      git -C "$dir" sparse-checkout set platforms/android-termux
-    else
-      say "Baixando o repositório completo: $label ($branch)..."
-      git clone --branch "$branch" "$url" "$dir"
-    fi
+    say "Baixando o repositório COMPLETO: $label ($branch)..."
+    git clone --branch "$branch" "$url" "$dir"
     return
   fi
   [[ "$(git -C "$dir" remote get-url origin)" == "$url" ]] || fail "O remoto de $label é diferente do esperado. Nenhum arquivo foi substituído."
