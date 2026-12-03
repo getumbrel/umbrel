@@ -483,6 +483,10 @@ export default class Files {
 	// response would reveal that another account configured the supplied path.
 	async assertCloudMutablePath(virtualPath: string, userId: string) {
 		await this.virtualToSystemPath(virtualPath, userId)
+		const normalizedPath = normalizePath(virtualPath)
+		if (normalizedPath === '/Phone' || normalizedPath.startsWith('/Phone/')) {
+			throw new Error('[phone-storage-read-only] Android shared storage is indexed read-only; copy files into Umbrel to edit them')
+		}
 		if (this.isCloudPathOverlap(virtualPath)) throw new Error('[cloud-read-only]')
 	}
 
