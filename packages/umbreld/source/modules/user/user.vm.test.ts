@@ -70,6 +70,16 @@ test.sequential('tRPC only accepts JSON request bodies', async () => {
 	await expect(umbreld.client.system.status.query()).resolves.toBe('running')
 })
 
+test.sequential('tRPC refuses a request body over 32 MiB', async () => {
+	// Only just over, so the whole body is sent by the time the answer comes back
+	const response = await umbreld.unauthenticatedApi.post('../trpc/user.login', {
+		json: {password: 'a'.repeat(32 * 1024 * 1024)},
+		throwHttpErrors: false,
+		responseType: 'text',
+	})
+	expect(response.statusCode).toBe(413)
+})
+
 test.sequential('login() throws invalid error when no user is registered', async () => {
 	await expect(umbreld.client.user.login.mutate({password: testUserCredentials.password})).rejects.toThrow(
 		'Incorrect password',
@@ -109,9 +119,12 @@ test.sequential('exists() returns true when a user is registered', async () => {
 	await expect(umbreld.client.user.exists.query()).resolves.toBe(true)
 })
 
-test.sequential('register() throws an error if the user is already registered', async () => {
-	await expect(umbreld.client.user.register.mutate(testUserCredentials)).rejects.toThrow(
-		'Attempted to register when user is already registered',
+test.sequential('register() is refused without a login once a user is registered', async () => {
+	await expect(umbreld.client.user.register.mutate(testUserCredentials)).rejects.toThrow('Invalid token')
+
+	// It's refused before the input is read, so invalid input isn't reported
+	await expect(umbreld.client.user.register.mutate({...testUserCredentials, raidDevices: [0]} as any)).rejects.toThrow(
+		'Invalid token',
 	)
 })
 
@@ -136,6 +149,12 @@ test.sequential('login() returns a token', async () => {
 	expect(token).toMatch(/^umbrel_[0-9a-f]{32}_[0-9a-f]{64}$/)
 	sessionToken = token
 	umbreld.setAuthToken(token)
+})
+
+test.sequential('register() throws an error if the user is already registered', async () => {
+	await expect(umbreld.client.user.register.mutate(testUserCredentials)).rejects.toThrow(
+		'Attempted to register when user is already registered',
+	)
 })
 
 test.sequential('dashboard tRPC rejects either half of the browser credential pair on its own', async () => {

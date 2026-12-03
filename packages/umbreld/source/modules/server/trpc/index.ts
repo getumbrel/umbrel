@@ -71,9 +71,15 @@ export function createInternalTrpcCaller(umbreld: Umbreld): InternalTrpcCaller {
 	})
 }
 
+// tRPC reads a whole request body into memory before the procedure runs. The
+// largest bodies clients send are changes naming tens of thousands of photos or
+// files, a few megabytes.
+const MAX_HTTP_BODY_BYTES = 32 * 1024 * 1024
+
 export const trpcExpressHandler = createExpressMiddleware({
 	router: appRouter,
 	createContext: createContextExpress,
+	maxBodySize: MAX_HTTP_BODY_BYTES,
 	onError({error, ctx}) {
 		ctx?.logger.error(`${ctx?.request?.method} ${ctx?.request?.path}`, error)
 	},

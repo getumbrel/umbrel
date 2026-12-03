@@ -186,13 +186,10 @@ async function mount(path: string) {
 							'hardware.internalStorage.getDevices',
 							'hardware.raid.hasRecoverableInstall',
 							'hardware.raid.recoverExistingInstall',
+							'user.register',
 						].includes(op.path))
 				) {
 					observer.error(unauthorized())
-					return
-				}
-				if (op.path === 'user.register' && userExists) {
-					observer.error(unauthorized('Attempted to register when user is already registered'))
 					return
 				}
 				if (
