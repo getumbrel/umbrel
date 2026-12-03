@@ -101,6 +101,33 @@ chmod 755 "$MOBY_ROOT/dist/termux-engine" "$MOBY_ROOT/dist/termux-compose"
 install -m 0755 "$MOBY_ROOT/dist/termux-compose" "$PREFIX/bin/termux-compose"
 say "Moby ARM64 compilado: termux-engine e termux-compose."
 
+# A supervisor already running keeps the old executable mapped in memory even
+# after Go replaces dist/termux-engine. Stop that exact process gracefully so
+# the next console start launches the binary just built above. VM disks/data
+# remain untouched; the engine handles SIGTERM and shuts the guest down.
+stop_previous_engine() {
+  local pid cmd i
+  for proc in /proc/[0-9]*; do
+    pid="${proc##*/}"
+    cmd="$(tr '\\0' ' ' < "$proc/cmdline" 2>/dev/null || true)"
+    [[ "$cmd" == *"$MOBY_ROOT/dist/termux-engine"* && "$cmd" == *"$ENGINE_ROOT"* ]] || continue
+    say "Encerrando o Termux Engine antigo (PID $pid) para carregar o binário recém-compilado..."
+    kill -TERM "$pid" 2>/dev/null || true
+    for i in {1..400}; do
+      [[ -r "/proc/$pid/cmdline" ]] || break
+      sleep 0.1
+    done
+    if [[ -r "/proc/$pid/cmdline" ]]; then
+      fail "O Termux Engine antigo (PID $pid) não encerrou de forma segura em 40 segundos. A VM e os dados foram preservados."
+    fi
+    rm -f "$ENGINE_ROOT/engine.pid"
+  done
+  if curl -fsS "http://$ENGINE_ADDR/_ping" >/dev/null 2>&1; then
+    fail "A porta $ENGINE_ADDR ainda responde, mas não consegui identificar o processo antigo com segurança. Não vou iniciar outra instância."
+  fi
+}
+stop_previous_engine
+
 say "Verificando dependências do Umbrel..."
 command -v node >/dev/null 2>&1 || fail "Node.js não foi instalado."
 node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' || fail "Node.js >=22.13.0 é necessário."
