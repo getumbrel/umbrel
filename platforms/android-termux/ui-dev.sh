@@ -64,12 +64,16 @@ if [[ "${UMBREL_USE_REAL_BACKEND:-0}" == "1" ]]; then
   # better-sqlite3 is required by Umbrel Photos' file-index worker. npm 12
   # blocks native install scripts unless explicitly allowed, so build this
   # dependency on-device when its Android/ARM64 binding is missing.
-  if ! (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import DB from 'better-sqlite3'; const db=new DB(':memory:'); db.close()" >/dev/null 2>&1); then
+  SQLITE_SMOKE='import DB from "better-sqlite3"; const db=new DB(":memory:"); db.exec("CREATE TABLE smoke (value TEXT)"); db.prepare("INSERT INTO smoke(value) VALUES (?)").run("ok"); if(db.prepare("SELECT value FROM smoke").get().value !== "ok") process.exit(1); db.close()'
+  if ! (cd "$ROOT/packages/umbreld" && node --input-type=module -e "$SQLITE_SMOKE" >/dev/null 2>&1); then
     say "Compilando better-sqlite3 para Android ARM64 (necessário para o índice do Photos)..."
     [[ -d "$PREFIX/include/node" ]] || fail "Headers do Node não encontrados em $PREFIX/include/node. Reinstale nodejs-lts pelo pkg."
-    (cd "$ROOT/packages/umbreld" && npm_config_nodedir="$PREFIX" npm rebuild better-sqlite3 --build-from-source --foreground-scripts --allow-scripts=better-sqlite3) || fail "Não foi possível compilar better-sqlite3 neste Android. O Photos continuará desativado; veja o erro de compilação acima."
-    (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import DB from 'better-sqlite3'; const db=new DB(':memory:'); db.close()") || fail "better-sqlite3 foi compilado, mas não carrega no Node/Android."
-    say "better-sqlite3 compilado e carregando corretamente."
+    NPM_GLOBAL_ROOT="$(npm root -g)"
+    NODE_GYP_JS="$NPM_GLOBAL_ROOT/npm/node_modules/node-gyp/bin/node-gyp.js"
+    [[ -f "$NODE_GYP_JS" ]] || fail "node-gyp não encontrado na instalação do npm ($NODE_GYP_JS). Atualize nodejs-lts pelo pkg."
+    (cd "$ROOT/packages/umbreld/node_modules/better-sqlite3" && node "$NODE_GYP_JS" rebuild --release --nodedir="$PREFIX") || fail "Não foi possível compilar better-sqlite3 neste Android. O Photos continuará desativado; veja o erro de compilação acima."
+    (cd "$ROOT/packages/umbreld" && node --input-type=module -e "$SQLITE_SMOKE") || fail "better-sqlite3 foi compilado, mas o teste SQLite não passou no Node/Android."
+    say "better-sqlite3 compilado e passando no teste SQLite."
   fi
   say "Iniciando o backend ORIGINAL do Umbreld em modo Android..."
   # The mobile frontend runs as Vite on port 3000. Tell Umbreld to proxy
