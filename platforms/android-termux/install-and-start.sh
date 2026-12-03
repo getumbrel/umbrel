@@ -4,10 +4,25 @@ set -Eeuo pipefail
 OWNER="brawlstarsarthurgg415-byte"
 UMBREL_REPO="https://github.com/${OWNER}/umbrel-on-android.git"
 MOBY_REPO="https://github.com/${OWNER}/moby-for-umbrel-on-android.git"
-UMBREL_BRANCH="${UMBREL_BRANCH:-feature/termux-qemu-machines-mvp}"
-MOBY_BRANCH="${MOBY_BRANCH:-feature/android-vm-lab-compose-integration}"
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
 MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
+# If this is an update of an existing checkout, follow its current feature
+# branch unless the caller explicitly selected another one. This avoids the
+# old android-termux-vs-feature/termux-qemu-machines-mvp mismatch.
+if [[ -z "${UMBREL_BRANCH:-}" && -d "$ROOT/.git" ]]; then
+  detected_branch="$(git -C "$ROOT" branch --show-current 2>/dev/null || true)"
+  if [[ "$detected_branch" == "feature/termux-qemu-machines-mvp" ]]; then
+    UMBREL_BRANCH="$detected_branch"
+  fi
+fi
+if [[ -z "${MOBY_BRANCH:-}" && -d "$MOBY_ROOT/.git" ]]; then
+  detected_moby_branch="$(git -C "$MOBY_ROOT" branch --show-current 2>/dev/null || true)"
+  if [[ "$detected_moby_branch" == "feature/android-vm-lab-compose-integration" ]]; then
+    MOBY_BRANCH="$detected_moby_branch"
+  fi
+fi
+UMBREL_BRANCH="${UMBREL_BRANCH:-feature/termux-qemu-machines-mvp}"
+MOBY_BRANCH="${MOBY_BRANCH:-feature/android-vm-lab-compose-integration}"
 ENGINE_ROOT="${HOME}/.local/share/termux-engine"
 ENGINE_ADDR="127.0.0.1:2375"
 ENGINE_PID=""
