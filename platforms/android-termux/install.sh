@@ -18,7 +18,7 @@ say "Atualizando os índices de pacotes..."
 pkg update -y
 
 say "Instalando ferramentas necessárias para iniciar a interface..."
-pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot x11-repo
+pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot x11-repo docker-cli docker-compose
 
 # QEMU não é necessário para abrir o painel. Tente instalá-lo separadamente:
 # se algum pacote não estiver disponível no mirror atual, a instalação base
@@ -38,6 +38,7 @@ mkdir -p "$HOME/.local/share/umbrel-termux"
 mkdir -p "$HOME/.config/umbrel-termux"
 
 say "Dependências básicas instaladas."
+say "Docker CLI e Compose instalados como clientes; o daemon permanece dentro da VM Lab."
 say "Node: $(node --version)"
 say "npm:  $(npm --version)"
 say "Agora execute: bash platforms/android-termux/doctor.sh"
