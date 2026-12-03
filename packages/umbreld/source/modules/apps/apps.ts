@@ -944,9 +944,10 @@ export default class Apps {
 	async getInstallReview(appId: string) {
 		const {appTemplatePath, manifest} = await this.#readCompatibleAppTemplate(appId)
 		if (isAndroidTermux) {
-			if (!manifest.runtimeComponents?.length) {
-				throw new Error(`App '${appId}' is Docker-only and is not compatible with Android Termux`)
-			}
+			// Native Android apps use runtimeComponents. Docker-only apps are
+			// handled by the shared Debian VM Lab through termux-compose.
+			// The lifecycle script performs the live Docker API readiness check
+			// before any Compose operation is allowed to proceed.
 			return {requiredFolders: [], gpuAccess: false}
 		}
 		const compose = await readComposeInDirectory(appTemplatePath)
