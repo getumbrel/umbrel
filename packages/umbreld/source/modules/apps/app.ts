@@ -2591,12 +2591,7 @@ export default class App {
 
 		try {
 			const manifest = await this.readManifest()
-			if (isAndroidTermux) {
-				if (!manifest.runtimeComponents?.length) {
-					throw new Error(
-						`App '${this.id}' has no Android Termux runtime manifest; Docker-only apps cannot be updated here`,
-					)
-				}
+			if (isAndroidTermux && manifest.runtimeComponents?.length) {
 				await this.#androidRuntime.stopApp(this.id)
 				if (runtimeTemplatePath) {
 					// Update package code and manifest while preserving user data and
@@ -2669,12 +2664,7 @@ export default class App {
 		try {
 			await this.#runStateTransition('starting', async () => {
 				const manifest = await this.readManifest()
-				if (isAndroidTermux) {
-					if (!manifest.runtimeComponents?.length) {
-						throw new Error(
-							`App '${this.id}' has no Android Termux runtime manifest; Docker-only apps cannot start here`,
-						)
-					}
+				if (isAndroidTermux && manifest.runtimeComponents?.length) {
 					await this.#startAndroidRuntimeComponents(manifest.runtimeComponents)
 					return
 				}
@@ -2708,9 +2698,8 @@ export default class App {
 	async #stop({persistState = false}: {persistState?: boolean} = {}) {
 		try {
 			await this.#runStateTransition('stopping', async () => {
-				if (isAndroidTermux) {
-					if (await this.#hasAndroidRuntimeComponents()) await this.#androidRuntime.stopApp(this.id)
-					else this.logger.log(`Skipping Docker stop hooks for unsupported app ${this.id} on Android/Termux`)
+				if (isAndroidTermux && (await this.#hasAndroidRuntimeComponents())) {
+					await this.#androidRuntime.stopApp(this.id)
 					return
 				}
 				await pRetry(
@@ -2763,12 +2752,7 @@ export default class App {
 		try {
 			await this.#runStateTransition('restarting', async () => {
 				const manifest = await this.readManifest()
-				if (isAndroidTermux) {
-					if (!manifest.runtimeComponents?.length) {
-						throw new Error(
-							`App '${this.id}' has no Android Termux runtime manifest; Docker-only apps cannot restart here`,
-						)
-					}
+				if (isAndroidTermux && manifest.runtimeComponents?.length) {
 					await this.#androidRuntime.stopApp(this.id)
 					await this.#startAndroidRuntimeComponents(manifest.runtimeComponents)
 					return
@@ -2810,8 +2794,8 @@ export default class App {
 			await this.#recoverDataRootMove({cleanCommitted: true}).catch((error) =>
 				this.logger.error(`Could not recover app storage before uninstalling ${this.id}; leaving it behind`, error),
 			)
-			if (isAndroidTermux) {
-				if (await this.#hasAndroidRuntimeComponents()) await this.#androidRuntime.stopApp(this.id)
+			if (isAndroidTermux && (await this.#hasAndroidRuntimeComponents())) {
+				await this.#androidRuntime.stopApp(this.id)
 			} else {
 				await pRetry(() => this.#runAppScript('stop'), {
 					onFailedAttempt: (error) => {
