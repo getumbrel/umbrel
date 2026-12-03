@@ -109,7 +109,7 @@ stop_previous_engine() {
   local pid cmd i
   for proc in /proc/[0-9]*; do
     pid="${proc##*/}"
-    cmd="$(tr '\\0' ' ' < "$proc/cmdline" 2>/dev/null || true)"
+    cmd="$(tr '\0' ' ' < "$proc/cmdline" 2>/dev/null || true)"
     [[ "$cmd" == *"$MOBY_ROOT/dist/termux-engine"* && "$cmd" == *"$ENGINE_ROOT"* ]] || continue
     say "Encerrando o Termux Engine antigo (PID $pid) para carregar o binário recém-compilado..."
     kill -TERM "$pid" 2>/dev/null || true
