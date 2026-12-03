@@ -3,8 +3,6 @@ import {dirname, join} from 'node:path'
 
 import {$} from 'execa'
 
-import {isAndroidTermux} from '../../../platforms/android-termux.ts'
-
 import type Umbreld from '../../../index.ts'
 
 export default async function appEnvironment(umbreld: Umbreld, command: string) {
@@ -16,9 +14,6 @@ export default async function appEnvironment(umbreld: Umbreld, command: string) 
 	const currentDirname = dirname(currentFilename)
 	const composePath = join(currentDirname, 'docker-compose.yml')
 	const torEnabled = await umbreld.store.get('torEnabled')
-	const engineDataDirectory = join(process.env.HOME ?? '', '.local/share/termux-engine')
-	const composeCommand = isAndroidTermux ? 'termux-compose' : 'docker'
-	const composeArgs = isAndroidTermux ? ['--data', engineDataDirectory] : []
 	const options = {
 		stdio: inheritStdio ? 'inherit' : 'pipe',
 		cwd: umbreld.dataDirectory,
@@ -41,13 +36,13 @@ export default async function appEnvironment(umbreld: Umbreld, command: string) 
 	if (command === 'up') {
 		await $(
 			options as any,
-		)`${composeCommand} ${composeArgs} --project-name umbrel --file ${composePath} ${command} --build --detach --remove-orphans`
+		)`docker compose --project-name umbrel --file ${composePath} ${command} --build --detach --remove-orphans`
 	} else if (command === 'images') {
 		const {stdout} = await $(
 			options as any,
-		)`${composeCommand} ${composeArgs} --project-name umbrel --file ${composePath} --profile * config --images`
+		)`docker compose --project-name umbrel --file ${composePath} --profile * config --images`
 		return stdout.split('\n').filter(Boolean)
 	} else {
-		await $(options as any)`${composeCommand} ${composeArgs} --project-name umbrel --file ${composePath} ${command}`
+		await $(options as any)`docker compose --project-name umbrel --file ${composePath} ${command}`
 	}
 }
