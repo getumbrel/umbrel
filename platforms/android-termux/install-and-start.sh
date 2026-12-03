@@ -47,7 +47,7 @@ sync_repo(){
     stash_needed=1
   fi
   say "Baixando atualizações do repositório inteiro: $label ($branch)..."
-  git -C "$dir" fetch origin "$branch"
+  git -C "$dir" fetch origin "$branch:refs/remotes/origin/$branch"
   if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
     git -C "$dir" switch "$branch"
   else
@@ -61,6 +61,9 @@ sync_repo(){
 
 sync_repo "$ROOT" "$UMBREL_REPO" "$UMBREL_BRANCH" "Umbrel Android"
 sync_repo "$MOBY_ROOT" "$MOBY_REPO" "$MOBY_BRANCH" "Moby VM Lab"
+
+say "Instalando dependências Android e suporte QEMU/UEFI da VM Lab..."
+bash "$ROOT/platforms/android-termux/install.sh"
 
 say "Executando os testes do VM Lab e do Compose..."
 (
