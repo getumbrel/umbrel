@@ -28,7 +28,7 @@ else
   bad "Arquitetura '$ARCH'; esta versão inicial requer aarch64"
 fi
 
-for cmd in node npm git curl jq; do
+for cmd in node npm git curl jq debugfs dd; do
   if command -v "$cmd" >/dev/null 2>&1; then
     VERSION="$("$cmd" --version 2>/dev/null | head -n 1 || true)"
     ok "$cmd encontrado ${VERSION:+($VERSION)}"
