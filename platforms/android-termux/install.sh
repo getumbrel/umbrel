@@ -21,7 +21,7 @@ pkg update -y
 # Não instalar docker-cli/docker-compose no host Termux: esses pacotes
 # não existem em todos os repositórios Android e não são o runtime da VM.
 say "Instalando ferramentas do host Termux (sem Docker nativo)..."
-pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot x11-repo
+pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot x11-repo clang make python pkg-config
 
 # QEMU é o hipervisor no host; Docker Engine será iniciado dentro do guest.
 if [[ "${UMBREL_SKIP_QEMU_INSTALL:-0}" != "1" ]]; then
