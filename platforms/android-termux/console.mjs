@@ -236,12 +236,28 @@ async function stop(silent=false) {
   if(!silent) line('[ok] Solicitação de encerramento enviada.')
 }
 async function status() {
-  if (!child || child.exitCode!==null) { line('[status] Parado ou não iniciado nesta sessão.'); return }
-  line('[status] Processo supervisor: ativo (PID '+child.pid+').')
+  let pid=child?.pid
+  if (!pid || child.exitCode!==null) {
+    try {
+      const saved=JSON.parse(await readFile(PIDFILE,'utf8'))
+      if (Number.isInteger(saved.pid) && saved.pid>0) {
+        await access('/proc/'+saved.pid)
+        pid=saved.pid
+      }
+    } catch {}
+  }
+  line(pid ? '[status] Processo supervisor registrado: PID '+pid+'.' : '[status] Supervisor não encontrado nesta sessão.')
   for (const [name,port] of [['Interface',UI_PORT],['API local',API_PORT]]) {
     try { const r=await fetch('http://127.0.0.1:'+port,{signal:AbortSignal.timeout(1200)}); line('  '+name+': HTTP '+r.status) }
     catch { line('  '+name+': aguardando/indisponível') }
   }
+  try {
+    const ping=await fetch('http://127.0.0.1:2375/_ping',{signal:AbortSignal.timeout(1200)})
+    line('  Termux Engine: '+(ping.ok?'respondendo':'HTTP '+ping.status))
+    const version=await fetch('http://127.0.0.1:2375/version',{signal:AbortSignal.timeout(2500)})
+    line('  Docker na VM: HTTP '+version.status)
+    if(!version.ok) line('    '+(await version.text()).slice(0,240))
+  } catch(error) { line('  Docker na VM: indisponível ('+error.message+')') }
 }
 async function logs(arg) {
   const count=Math.max(10,Math.min(500,Number(arg)||60))
@@ -393,7 +409,9 @@ async function runMobileUpdate(umbrelSha,mobySha) {
     await start()
   }
 }
-const controlServer=http.createServer((req,res)=>{
+let controlServer
+if (process.argv.length <= 2) {
+controlServer=http.createServer((req,res)=>{
   if(req.method!=='POST'||req.url!=='/update'){res.writeHead(404).end();return}
   if(req.headers.authorization!=='Bearer '+controlToken){res.writeHead(401).end();return}
   let body=''
@@ -410,6 +428,7 @@ const controlServer=http.createServer((req,res)=>{
 })
 await new Promise((resolve,reject)=>{controlServer.once('error',reject);controlServer.listen(3020,'127.0.0.1',resolve)})
 line('[controle] Canal local de atualização ativo em 127.0.0.1:3020.')
+}
 
 async function runCommand(input) {
   const [cmd,...args]=input.trim().split(/\s+/)
@@ -429,6 +448,11 @@ async function runCommand(input) {
     default: line('[comando] Não reconhecido: '+cmd+'. Digite help.')
   }
 }
+if (process.argv.length > 2) {
+  try { await runCommand(process.argv.slice(2).join(' ')) }
+  catch (error) { line('[erro] '+(error?.stack||error)); process.exitCode=1 }
+  process.exit(process.exitCode||0)
+}
 await start()
 help()
 const rl=createInterface({input:process.stdin,output:process.stdout,prompt:'umbrel> '})
@@ -441,4 +465,4 @@ for await (const input of rl) {
 if(!stopping) await stop(true)
 if(mdns) mdns.close()
 if(httpProxy) httpProxy.close()
-controlServer.close()
+if(controlServer) controlServer.close()
