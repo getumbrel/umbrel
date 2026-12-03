@@ -217,7 +217,7 @@ export default function MachineSettings() {
 			initial={{opacity: 0}}
 			animate={{opacity: 1}}
 			transition={{duration: 0.2, ease: 'easeOut'}}
-			className='flex flex-col gap-8 px-3 py-5 sm:px-4 sm:py-6 md:p-12 low:gap-4 low:p-3'
+			className='flex flex-col gap-8 px-5 py-5 sm:px-6 sm:py-6 md:p-12 low:gap-4 low:px-5 low:py-3'
 		>
 			<div className='flex flex-col gap-10 sm:flex-row sm:gap-8 md:gap-10 lg:gap-14 low:gap-6'>
 				{/* Identity: the machine is the hero, its name editable in place */}
@@ -265,7 +265,7 @@ export default function MachineSettings() {
 					<span className='-mt-3 text-13 -tracking-2 text-white/40'>{machine.osVersion}</span>
 					{/* A pill on one line, and a rounded box rather than a lozenge if it wraps */}
 					<span className='mt-2 rounded-[1.25em] border border-white/10 bg-white/5 px-3 py-1.5 text-center text-12 -tracking-2 text-balance text-white/50 tabular-nums'>
-						{t('machines.cores-count', {count: cores})} · {t('machines.gb', {value: memoryGb})} ·{' '}
+						{t('machines.cores-count', {count: cores})} / {t('machines.gb', {value: memoryGb})} /{' '}
 						{diskValid ? t('machines.gb', {value: diskValue}) : '—'}
 					</span>
 					{machine.diskPath && (

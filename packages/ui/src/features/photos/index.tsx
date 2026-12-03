@@ -20,6 +20,7 @@ import {usePhotosEvents} from '@/features/photos/hooks/use-photos-events'
 import {useIsMobile, useIsPhone} from '@/hooks/use-is-mobile'
 import {cn} from '@/lib/utils'
 import {HttpUrlAuthorizerProvider} from '@/modules/auth/http-url-authorizer'
+import {DockSpacer} from '@/modules/desktop/dock'
 import {trpcReact} from '@/trpc/trpc'
 import {lazyWithPreload} from '@/utils/lazy-with-preload'
 
@@ -182,7 +183,8 @@ export default function PhotosLayout() {
 									onClose={() => setIsMobileSidebarOpen(false)}
 									label={t('photos-sidebar.navigation')}
 								>
-									<Sidebar className='h-[calc(100svh-140px-var(--safe-top))] low:h-[calc(100svh-56px-var(--safe-top))]' />
+									{/* The list runs on beneath the dock and clears it at the end of its scroll */}
+									<Sidebar className='min-h-0 flex-1' end={<DockSpacer />} />
 								</MobileSidebarWrapper>
 							) : (
 								// Above the listing: the map runs on beneath it

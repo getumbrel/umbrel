@@ -69,7 +69,7 @@ export const ExpandedContent: React.FC<ExpandedContentProps> = ({
 	return (
 		<div className='flex h-full flex-col'>
 			{/* With a transcript the title gives up the air under it to the lines */}
-			<div className={cn('flex shrink-0 justify-between pt-10', following ? 'pb-2' : 'pb-6')}>
+			<div className={cn('flex shrink-0 justify-between pt-10', following && 'pb-2')}>
 				<div className='my-auto ml-6 flex-1 overflow-hidden text-left'>
 					<p className='mb-0 truncate text-sm text-white/60'>{t('files-audio-island.now-playing')}</p>
 					<span className='text-md my-0 block truncate text-white/90'>{fileName}</span>
@@ -79,11 +79,16 @@ export const ExpandedContent: React.FC<ExpandedContentProps> = ({
 				</div>
 			</div>
 
-			{following && (
+			{/* Whatever height is left over sits here, above the controls: the
+			    lines when there are any, air when there are none. So the controls
+			    keep one place, measured from the card's bottom edge. */}
+			{following ? (
 				<TranscriptView transcript={transcript} media={audio} matched={matched} variant='island' className='flex-1' />
+			) : (
+				<div className='flex-1' />
 			)}
 
-			<div className={cn('mb-2 grid shrink-0 grid-cols-8 items-center gap-2 px-6', following && 'mt-2')}>
+			<div className={cn('grid shrink-0 grid-cols-8 items-center gap-2 px-6', following && 'mt-2')}>
 				<div className='text-left'>
 					<p className='text-sm text-white/60'>{formatTime(currentTime)}</p>
 				</div>
@@ -112,10 +117,15 @@ export const ExpandedContent: React.FC<ExpandedContentProps> = ({
 				</div>
 			</div>
 
-			<div className='relative my-1 flex shrink-0 items-center justify-center'>
+			{/* The controls' row is as tall as the close button and sits as far
+			    from the bottom edge as that sits from the top one. The transcript
+			    switch takes the corner opposite it, the same size and the same
+			    distance in, so the two read as a pair and neither crowds the
+			    card's curve. Each is 24px to look at and 44px to hit. */}
+			<div className='relative mt-3 mb-4 flex h-6 shrink-0 items-center justify-center'>
 				<button
 					onClick={onTogglePlay}
-					className='flex items-center justify-center'
+					className='relative flex size-6 items-center justify-center after:absolute after:-inset-2.5'
 					aria-label={isPlaying ? t('files-audio-island.pause') : t('files-audio-island.play')}
 				>
 					{isPlaying ? <RiPauseFill className='h-5 w-5 text-white' /> : <RiPlayFill className='h-5 w-5 text-white' />}
@@ -132,7 +142,7 @@ export const ExpandedContent: React.FC<ExpandedContentProps> = ({
 						title={t('photos-item.transcript')}
 						aria-pressed={showTranscript}
 						className={cn(
-							'absolute right-5 flex size-6 items-center justify-center rounded-full transition-colors',
+							'absolute right-4 flex size-6 items-center justify-center rounded-full transition-colors after:absolute after:-inset-2.5',
 							showTranscript ? 'bg-white/20 text-white' : 'text-white/50 hover:bg-white/10 hover:text-white',
 						)}
 					>

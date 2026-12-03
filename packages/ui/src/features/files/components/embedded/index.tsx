@@ -68,7 +68,7 @@ export function EmbeddedFiles({
 						onClose={() => setIsMobileSidebarOpen(false)}
 						label={t('files-sidebar.navigation')}
 					>
-						<Sidebar className='h-[calc(100svh-140px-var(--safe-top))]' />
+						<Sidebar className='min-h-0 flex-1' />
 					</MobileSidebarWrapper>
 				) : (
 					<Sidebar className='h-[calc(100vh-300px)]' />

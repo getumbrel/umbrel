@@ -1,15 +1,18 @@
 import {motion} from 'motion/react'
 import {useTranslation} from 'react-i18next'
 
+import {IslandPill} from '@/modules/floating-island/pill'
+
 export function MinimizedContent({count}: {count: number}) {
 	const {t} = useTranslation()
 	return (
-		<div className='flex size-full items-center gap-2 px-2'>
-			<div className='relative inline-flex size-4 items-center justify-center'>
-				{/* Small circular progress bar */}
+		<IslandPill
+			glyph={
+				// The same 20px ring the other islands fill with progress, here
+				// with half of it lit and turning: formatting can't say how far along it is
 				<motion.svg
-					className='size-4'
-					viewBox='0 0 16 16'
+					className='size-5'
+					viewBox='0 0 20 20'
 					animate={{rotate: 360}}
 					transition={{
 						repeat: Infinity,
@@ -24,29 +27,22 @@ export function MinimizedContent({count}: {count: number}) {
 						</linearGradient>
 					</defs>
 					{/* Background circle */}
-					<circle cx='8' cy='8' r='6' stroke='currentColor' strokeWidth='1.5' fill='none' className='text-white/10' />
+					<circle cx='10' cy='10' r='9' stroke='rgba(255, 255, 255, 0.2)' strokeWidth='2' fill='none' />
 					{/* Progress arc */}
 					<circle
-						cx='8'
-						cy='8'
-						r='6'
+						cx='10'
+						cy='10'
+						r='9'
 						stroke='url(#minimizedFormattingGradient)'
-						strokeWidth='1.5'
+						strokeWidth='2'
 						fill='none'
-						strokeDasharray='18.84 18.84'
+						strokeDasharray='28.27 28.27'
 						strokeLinecap='round'
 					/>
 				</motion.svg>
-			</div>
-			<div className='min-w-0 flex-1'>
-				<span className='block truncate text-center text-xs text-white/90'>
-					{t('files-formatting-island.formatting')}
-				</span>
-			</div>
-			{/* Reserve right-side space to match other islands' layout */}
-			<div className='flex shrink-0 items-center gap-2'>
-				<span className='text-xs text-white/60'>{count}</span>
-			</div>
-		</div>
+			}
+			label={t('files-formatting-island.formatting')}
+			detail={count}
+		/>
 	)
 }

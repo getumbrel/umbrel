@@ -170,7 +170,14 @@ export default function FilesLayout() {
 												onClose={() => setIsMobileSidebarOpen(false)}
 												label={t('files-sidebar.navigation')}
 											>
-												<Sidebar className='h-[calc(100svh-140px-var(--safe-top))] low:h-[calc(100svh-56px-var(--safe-top))]' />
+												{/* Trash and Rewind stay in reach above the dock. A phone on
+												    its side is too short to pin them and still show the
+												    list, so there the whole drawer scrolls as one, down
+												    past the dock. */}
+												<div className='umbrel-hide-scrollbar flex min-h-0 flex-1 flex-col overscroll-contain low:block low:overflow-y-auto'>
+													<Sidebar className='min-h-0 flex-1 pb-2' />
+													<DockSpacer />
+												</div>
 											</MobileSidebarWrapper>
 										) : (
 											// Beside the listing. On a tablet it ends above the dock, so Trash

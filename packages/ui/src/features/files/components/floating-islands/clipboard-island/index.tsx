@@ -9,6 +9,7 @@ import {useListDirectory} from '@/features/files/hooks/use-list-directory'
 import {useNavigate} from '@/features/files/hooks/use-navigate'
 import {useFilesStore} from '@/features/files/store/use-files-store'
 import {cn} from '@/lib/utils'
+import {lanePillSurfaceClass, lanePillTypeClass} from '@/modules/floating-island/pill'
 import {formatNumberI18n} from '@/utils/number'
 
 // Whether Files is holding something to paste, and is on screen to paste it into
@@ -52,28 +53,36 @@ export function ClipboardIsland() {
 			: t('files-clipboard.paste-here', {count, formattedCount})
 
 	return (
-		// An island's sizes are fixed, so its text keeps its size whatever the text size setting
-		<div className='flex h-10 max-w-[calc(100vw-16px)] items-center rounded-[22px] bg-black text-white shadow-floating-island [--text-boost:0px]'>
+		// A pill like every other in the lane (modules/floating-island/pill.tsx):
+		// the same glass, the same height, the same type
+		<div
+			className={cn(
+				lanePillSurfaceClass,
+				lanePillTypeClass,
+				'flex h-10 max-w-[calc(100vw-16px-var(--safe-x))] items-center overflow-hidden rounded-full',
+			)}
+		>
 			<button
 				type='button'
 				disabled={!canPaste}
 				onClick={() => void pasteItemsFromClipboard({toDirectory: currentPath})}
 				className={cn(
-					'flex h-full min-w-0 items-center gap-2 rounded-l-[22px] pr-2.5 pl-2.5 outline-hidden transition-opacity duration-200 focus-visible:bg-white/10 active:opacity-70',
+					// The 24px icon sits 8px in, as far as it is from the top and bottom
+					'flex h-full min-w-0 items-center gap-2 pr-2.5 pl-[7.5px] outline-hidden transition-[opacity,background-color] duration-200 hover:bg-white/10 focus-visible:bg-white/10 active:opacity-70',
 					!canPaste && 'opacity-45',
 				)}
 			>
 				<span className='relative flex size-6 shrink-0 items-center justify-center'>
 					<FileItemIcon item={first} className='size-6' thumbnailFit='hug' showBadges={false} />
 				</span>
-				<span className='min-w-0 truncate text-12 font-medium -tracking-2'>{label}</span>
+				<span className='min-w-0 truncate'>{label}</span>
 			</button>
 			<span aria-hidden className='h-4 w-px shrink-0 bg-white/15' />
 			<button
 				type='button'
 				aria-label={t('files-clipboard.clear')}
 				onClick={clearClipboard}
-				className='flex h-full shrink-0 items-center rounded-r-[22px] pr-3 pl-2.5 text-white/60 outline-hidden transition-colors hover:text-white focus-visible:bg-white/10 active:opacity-70'
+				className='flex h-full shrink-0 items-center pr-3 pl-2.5 text-white/60 outline-hidden transition-colors hover:bg-white/10 hover:text-white focus-visible:bg-white/10 active:opacity-70'
 			>
 				<X className='size-3.5' strokeWidth={2.5} />
 			</button>

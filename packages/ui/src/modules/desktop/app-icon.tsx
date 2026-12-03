@@ -56,7 +56,7 @@ export function AppIcon({
 		<motion.button
 			onClick={onClick}
 			className={cn(
-				'group flex h-[var(--app-h)] w-[var(--app-w)] flex-col items-center gap-2.5 py-[var(--app-pad)] focus:outline-hidden',
+				'group flex h-[var(--app-h)] w-[var(--app-w)] flex-col items-center gap-[var(--app-gap,10px)] py-[var(--app-pad)] focus:outline-hidden',
 			)}
 			layout
 			initial={{
@@ -125,7 +125,7 @@ export function AppIcon({
 					</div>
 				)}
 			</div>
-			<div className='max-w-full text-[length:var(--app-label)] leading-normal drop-shadow-desktop-label'>
+			<div className='max-w-[var(--app-label-w,100%)] text-[length:var(--app-label)] leading-[var(--app-label-leading,1.5)] [font-weight:var(--app-label-weight,400)] drop-shadow-desktop-label'>
 				<div className='truncate contrast-more:-mx-1 contrast-more:rounded-4 contrast-more:bg-black contrast-more:px-1'>
 					<AppLabel state={state} label={label} />
 				</div>

@@ -3,6 +3,7 @@ import {RiArrowUpLine, RiCheckLine, RiErrorWarningFill, RiFileCopyFill, RiFileTr
 
 import {CircularProgress} from '@/features/files/components/shared/circular-progress'
 import type {TransfersView} from '@/features/files/transfers/use-transfers'
+import {IslandPill} from '@/modules/floating-island/pill'
 import {secondsToEta} from '@/utils/seconds-to-eta'
 
 // The pill says what is happening right now, in order of what deserves the
@@ -46,12 +47,6 @@ export function MinimizedContent({view}: {view: TransfersView}) {
 	const progress = counts.running + counts.queued === 0 ? 100 : (primary?.progress ?? 0)
 
 	return (
-		<div className='flex h-full w-full items-center gap-2 px-2'>
-			<CircularProgress progress={progress}>{icon}</CircularProgress>
-			<div className='min-w-0 flex-1'>
-				<span className='block truncate text-center text-xs text-white/90'>{label}</span>
-			</div>
-			{detail && <span className='shrink-0 text-xs whitespace-nowrap text-white/60'>{detail}</span>}
-		</div>
+		<IslandPill glyph={<CircularProgress progress={progress}>{icon}</CircularProgress>} label={label} detail={detail} />
 	)
 }

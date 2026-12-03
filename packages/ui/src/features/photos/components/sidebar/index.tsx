@@ -43,7 +43,9 @@ import {useLinkToDialog} from '@/utils/dialog'
 
 type Item = {section: PhotosSection; label: string; icon: LucideIcon | typeof LivePhotoIcon}
 
-export function Sidebar({className}: {className?: string}) {
+// `end` is laid out after the last row, inside the scroller: the phone's drawer
+// puts the dock's height there, so the last album scrolls up clear of the dock
+export function Sidebar({className, end}: {className?: string; end?: React.ReactNode}) {
 	const {t} = useTranslation()
 	const navigate = useNavigate()
 	const {pathname} = useLocation()
@@ -142,6 +144,7 @@ export function Sidebar({className}: {className?: string}) {
 
 				{/* Spacer */}
 				<div className='h-6' />
+				{end}
 			</ScrollArea>
 		</nav>
 	)

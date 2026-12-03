@@ -13,6 +13,7 @@ import {
 	dialogContentClass,
 	dialogFooterClass,
 	dialogOverlayClass,
+	dialogWidthClass,
 } from './shared/dialog'
 import {useReturnFocus} from './shared/return-focus'
 
@@ -86,7 +87,8 @@ function AlertDialogContent({
 					dialogContentClass,
 					dialogContentAnimationClass,
 					dialogContentAnimationSlideClass,
-					'w-full max-w-[calc(100%-40px)] sm:max-w-md',
+					dialogWidthClass,
+					'max-w-md',
 					className,
 				)}
 				{...props}

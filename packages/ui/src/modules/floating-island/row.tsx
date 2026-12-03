@@ -4,7 +4,7 @@ import {useLayoutEffect, useRef} from 'react'
 import {cn} from '@/lib/utils'
 import {useDockClearance} from '@/modules/desktop/dock'
 
-import {attachRow, ISLAND_HEIGHT, LANE_EDGE, LANE_GAP, SEARCH_DOCK_GAP, SEARCH_HEIGHT, useLaneStore} from './lane'
+import {attachRow, LANE_EDGE, LANE_GAP, SEARCH_DOCK_GAP, useLaneStore} from './lane'
 
 // The one spring everything in the row moves on. Critically damped: a card
 // opens, an island arrives, the row makes way, and nothing overshoots.
@@ -14,9 +14,9 @@ export const laneSpring = {type: 'spring' as const, stiffness: 400, damping: 40}
 const SHADOW_ROOM = 32
 
 // How far the row's baseline sits above the bottom of the screen: islands rest
-// on Search's row, centred on its line, above the dock
+// on Search's row, above the dock
 export function useLaneBottom() {
-	return useDockClearance() + SEARCH_DOCK_GAP - (ISLAND_HEIGHT - SEARCH_HEIGHT) / 2
+	return useDockClearance() + SEARCH_DOCK_GAP
 }
 
 // The islands' row, the same at every size: a strip across the bottom of the
