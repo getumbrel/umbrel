@@ -2,6 +2,7 @@ import {getQueryKey} from '@trpc/react-query'
 import type {NavigateFunction} from 'react-router-dom'
 
 import {isAppPath} from '@/modules/auth/app-path'
+import {hasBeenSignedIn} from '@/modules/auth/signed-in-page'
 import {prefetchHome, type TrpcUtils} from '@/modules/prefetch/data'
 import {queryClient} from '@/trpc/query-client'
 import {trpcReact} from '@/trpc/trpc'
@@ -19,7 +20,9 @@ const HOME_PREFETCH_CAP_MS = 800
  * token on every request and the socket asks for its ticket when it connects.
  *
  * What the logged-out page leaves behind is small, because it always starts
- * from a fresh document (signing out reloads):
+ * from a fresh document: signing out reloads, and so does a page that finds
+ * itself signed out (another tab signed out). A page that has had a session
+ * all the same is refused below (see signed-in-page.ts). What there is:
  * - Cached answers given while logged out. Those nothing shows any more are
  *   dropped; those still on screen are asked again once Home is up.
  * - `user.isLoggedIn`, which the guards read. It flips to true in the same
@@ -44,6 +47,9 @@ export async function softLogin({
 	if (target.origin !== window.location.origin || !isAppPath(target.pathname)) {
 		throw new Error('Not an app page')
 	}
+	// What an earlier session left in memory (the Files clipboard, say) would
+	// carry over to this one: only a reload clears it
+	if (hasBeenSignedIn()) throw new Error('This page has been signed in before')
 
 	// tRPC keys are [path, {input, type}]; the path alone names the procedure
 	const isLoggedInPath = JSON.stringify(getQueryKey(trpcReact.user.isLoggedIn)[0])

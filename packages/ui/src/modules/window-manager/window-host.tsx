@@ -351,6 +351,9 @@ export function WindowHost() {
 			if (!isSheetWindow(useWindowStore.getState().target)) return
 			if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
 			if (isEditable(event.target) || filesHoldsEscape(useWindowStore.getState().contentKey)) return
+			// A PhotoSwipe lightbox (the App Store's screenshots) listens on the
+			// document too, but after this, so it would never get to close first
+			if (document.querySelector('.pswp--open')) return
 			event.preventDefault()
 			closeWindowRef.current()
 		}

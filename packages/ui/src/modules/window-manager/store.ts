@@ -48,7 +48,10 @@ export function nextWindowState(
 	// Leaving the sheet, for Home or for a window that isn't a sheet (the widget
 	// editor): the content stays in front, frozen, while the surface closes
 	if (!isSheetWindow(target)) {
-		return {...state, target, leavingKey: state.contentKey ?? state.leavingKey}
+		// Only the keys this owns: `state` may be the whole store, read before the
+		// driver moved, and spreading it would write a stale phase back over the
+		// one the close just set
+		return {target, contentKey: state.contentKey, leavingKey: state.contentKey ?? state.leavingKey}
 	}
 
 	// Another window: the one in front fades out under it. Coming back to a window

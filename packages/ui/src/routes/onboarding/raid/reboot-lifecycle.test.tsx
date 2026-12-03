@@ -450,6 +450,19 @@ test('the mount guard keeps rechecking after its initial retries are exhausted',
 	expect(host.textContent).toBe('clean')
 })
 
+test('the connection screen stays up while the mount guard keeps rechecking', async () => {
+	mountOffline = true
+	await mount('/state')
+	await advance(2500)
+	expect(host.textContent).toContain('storage-status.connection-unavailable')
+	// Two full cycles of the 5 s recheck and its two retries a second apart
+	for (let step = 0; step < 140; step++) {
+		await advance(100)
+		expect(host.textContent).toContain('storage-status.connection-unavailable')
+	}
+	expect(calls('hardware.raid.checkRaidMountFailure')).toBeGreaterThanOrEqual(6)
+})
+
 async function clickDialog(label: string) {
 	const dialog = document.querySelector('[role="dialog"]')
 	expect(dialog).not.toBeNull()

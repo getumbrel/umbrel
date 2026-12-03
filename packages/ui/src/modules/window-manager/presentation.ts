@@ -587,6 +587,11 @@ let switchStartedAt = -Infinity
  */
 export function beginSwitch(outElement: HTMLElement | null) {
 	if (!outElement) return Promise.resolve()
+	// Already faded out by an earlier call for this same switch (the router sync
+	// starts it in the input's task; the host asks again once it renders, by
+	// which time a fast fade has landed). Fading it again would start from 1 and
+	// flash the old content back for a beat
+	if (!contentFades.has(outElement) && outElement.style.opacity === '0') return Promise.resolve()
 	switchStartedAt = now()
 	const reduced = !!reducedMotionQuery?.matches
 	return fadeContent(outElement, 0, reduced ? REDUCED_CROSSFADE_MS : CROSSFADE_OUT_MS, 0, 'cubic-bezier(0.4, 0, 1, 1)')

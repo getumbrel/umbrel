@@ -5,6 +5,7 @@ import {useLocation, useNavigate} from 'react-router-dom'
 import {BareCoverMessage} from '@/components/ui/cover-message'
 import {isAppPath} from '@/modules/auth/app-path'
 import {resolveRedirectUrl} from '@/modules/auth/redirect-url'
+import {hasBeenSignedIn} from '@/modules/auth/signed-in-page'
 import {IS_DEV, sleep} from '@/utils/misc'
 
 const SLEEP_TIME = IS_DEV ? 600 : 0
@@ -61,7 +62,12 @@ export function RedirectLogin() {
 		// snapshotting /login itself into ?redirect= and losing the destination
 		let cancelled = false
 		sleep(SLEEP_TIME).then(() => {
-			if (!cancelled) navigate({pathname: path, search})
+			if (cancelled) return
+			// Signed out while this page was signed in (from another tab, say): it
+			// goes by reloading, so nothing the session left in memory is still here
+			// for whoever signs in next (see signed-in-page.ts)
+			if (hasBeenSignedIn()) window.location.replace(path + search)
+			else navigate({pathname: path, search})
 		})
 		return () => {
 			cancelled = true

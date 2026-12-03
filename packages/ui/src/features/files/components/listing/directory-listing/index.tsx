@@ -2,7 +2,7 @@ import {ClipboardPaste, CloudDownload, FilePlus2, FolderPlus, Upload} from 'luci
 import {useEffect, useLayoutEffect, useMemo, useRef} from 'react'
 import {useTranslation} from 'react-i18next'
 import {TbWorldPlus} from 'react-icons/tb'
-import {useNavigate as useRouterNavigate} from 'react-router-dom'
+import {useLocation, useNavigate as useRouterNavigate} from 'react-router-dom'
 
 import {toast} from '@/components/ui/toast'
 import {CloudBanner} from '@/features/files/components/cloud-banner'
@@ -24,7 +24,9 @@ import {useFilesStore} from '@/features/files/store/use-files-store'
 import type {FilesStore} from '@/features/files/store/use-files-store'
 import {isValidCloudDestination} from '@/features/files/utils/cloud'
 import {getFilesErrorMessage} from '@/features/files/utils/error-messages'
+import {forgetLastFilesPath, isUnreachablePathError} from '@/features/files/utils/last-files-path'
 import {dashboardAuthHeaders} from '@/modules/auth/http-auth'
+import {useIsFrontWindow} from '@/modules/window-manager/slot-context'
 import {trpcReact} from '@/trpc/trpc'
 import {useLinkToDialog} from '@/utils/dialog'
 
@@ -47,6 +49,18 @@ export function DirectoryListing() {
 	const setActionsBarConfig = useSetActionsBarConfig()
 	const {listing, isLoading, error, fetchMoreItems, fetchAllItems} = useListDirectory(currentPath)
 	const routerNavigate = useRouterNavigate()
+	const {pathname} = useLocation()
+	const isFrontWindow = useIsFrontWindow()
+	const userId = trpcReact.user.get.useQuery().data?.userId
+
+	// A folder that can't be listed isn't where Files should reopen: the next
+	// open from the Dock, Cmd+K or Alt+F goes home instead of to this error.
+	// The navigation controls remember the path as the person arrives, so this
+	// runs on each arrival too, after the error is known
+	useEffect(() => {
+		if (isEmbedded || !isFrontWindow || !isUnreachablePathError(error)) return
+		forgetLastFilesPath(userId, pathname)
+	}, [error, isEmbedded, isFrontWindow, pathname, userId])
 	const linkToDialog = useLinkToDialog()
 	const homePath = useHomePath()
 

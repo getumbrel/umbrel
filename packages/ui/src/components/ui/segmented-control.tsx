@@ -54,21 +54,33 @@ export function useSlidingIndicator(activeKey: string | undefined, layoutKey?: s
 		measure()
 		// Only the items changing: `measure` also changes with the active item, which slides
 	}, [layoutKey])
+	// The row and each item: an item can change width while the row keeps its
+	// size (a label in another language, a font arriving late, a fixed-width
+	// rail that scrolls), which moves the items after it
 	useLayoutEffect(() => {
 		const container = containerRef.current
 		// Without ResizeObserver (test environments) the pill is measured on item changes only
 		if (!container || typeof ResizeObserver === 'undefined') return
-		let size = `${container.offsetWidth}x${container.offsetHeight}`
-		const observer = new ResizeObserver(() => {
-			const next = `${container.offsetWidth}x${container.offsetHeight}`
-			if (next === size) return
-			size = next
+		const sizeOf = (element: HTMLElement) => `${element.offsetWidth}x${element.offsetHeight}`
+		const sizes = new Map<Element, string>()
+		const observer = new ResizeObserver((entries) => {
+			let changed = false
+			for (const {target} of entries) {
+				const next = sizeOf(target as HTMLElement)
+				if (sizes.get(target) === next) continue
+				sizes.set(target, next)
+				changed = true
+			}
+			if (!changed) return
 			setMoving(false)
 			measure()
 		})
-		observer.observe(container)
+		for (const element of [container, ...items.current.values()]) {
+			sizes.set(element, sizeOf(element))
+			observer.observe(element)
+		}
 		return () => observer.disconnect()
-	}, [measure])
+	}, [measure, layoutKey])
 
 	const itemRef = useCallback(
 		(key: string) => (element: HTMLElement | null) => {

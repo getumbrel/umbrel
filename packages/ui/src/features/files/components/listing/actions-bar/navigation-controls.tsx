@@ -1,5 +1,5 @@
 import {motion} from 'motion/react'
-import {useEffect, useState} from 'react'
+import {useEffect, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {useLocation, useNavigate} from 'react-router-dom'
 
@@ -40,9 +40,17 @@ export function NavigationControls() {
 		currentPathIndex: 0,
 	})
 
+	// Files is kept rendered while closed (ahead of time at its last folder, or
+	// on its way out), so coming to the front is where a fresh window starts:
+	// its history begins at the folder it opens at, as it did when Files mounted
+	// on every open, rather than at the folder it was waiting at
+	const wasFrontWindow = useRef(isFrontWindow)
+
 	// Add new path when location or embedded currentPath changes
 	// and store the latest path in session storage for the Dock to restore
 	useEffect(() => {
+		const cameToFront = isFrontWindow && !wasFrontWindow.current
+		wasFrontWindow.current = isFrontWindow
 		// We only persist the path for the standalone Files feature (skip in embedded/Rewind)
 		if (!isEmbedded) {
 			const isSearchPage = location.pathname === `${BASE_ROUTE_PATH}${SEARCH_PATH}`
@@ -55,6 +63,8 @@ export function NavigationControls() {
 			if (isFrontWindow) setLastFilesPath(userId, newPath)
 
 			setNavigation((current) => {
+				if (cameToFront) return {paths: [newPath], currentPathIndex: 0}
+
 				const lastPath = current.paths[current.currentPathIndex]
 
 				// If the new path is the same as the last path, do nothing

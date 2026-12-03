@@ -20,6 +20,7 @@ import {useDocumentHidden} from '@/hooks/use-document-hidden'
 import {cn} from '@/lib/utils'
 import {readBootWallpaperId, removeBootWallpaperLayer, writeBootWallpaper} from '@/modules/auth/boot-wallpaper'
 import {AUTH_TOKEN_LOCAL_STORAGE_KEY} from '@/modules/auth/token-renewal'
+import {isSheetWindow} from '@/modules/window-manager/sections'
 import {useWindowStore} from '@/modules/window-manager/store'
 import {trpcReact} from '@/trpc/trpc'
 import {IS_IPHONE_BROWSER, keyBy} from '@/utils/misc'
@@ -537,7 +538,7 @@ export function AppWallpaper({children}: {children: ReactNode}) {
 	// as it was painted, until that window is up over it: un-blurring Home first
 	// showed a sharp wallpaper the window then replaced. Only for the window the
 	// page loaded into: later opens leave the wallpaper as it is
-	const [loadedIntoWindow, setLoadedIntoWindow] = useState(() => useWindowStore.getState().target !== null)
+	const [loadedIntoWindow, setLoadedIntoWindow] = useState(() => isSheetWindow(useWindowStore.getState().target))
 	useEffect(() => {
 		if (!loadedIntoWindow) return
 		const settle = ({target, phase}: {target: unknown; phase: string}) => {

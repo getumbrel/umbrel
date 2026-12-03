@@ -1,8 +1,8 @@
 import type {createBrowserRouter} from 'react-router-dom'
 
-import {beginSwitch, close, finishSwitch, jumpTo, open} from './presentation'
+import {beginSwitch, close, coverHome, finishSwitch, jumpTo, open} from './presentation'
 import {windowForPath} from './section-routes'
-import {isSheetWindow} from './sections'
+import {isSheetWindow, sectionForPath} from './sections'
 import {noteFadeIn, noteFadeOut, noteFrontChange, slotElementFor} from './slot-registry'
 import {nextWindowState, settleLeaving, useWindowStore} from './store'
 
@@ -68,6 +68,13 @@ export function startWindowRouterSync(router: Router) {
 		const isSheet = isSheetWindow(after.target)
 		const swipe = isSwipeNavigation(state.historyAction)
 
+		// A full-screen route that isn't a window (Machines) keeps Home covered.
+		// Said here, before the driver moves, so a window leaving for it doesn't
+		// bring Home back for a beat before the route renders and covers it
+		const {pathname} = state.location
+		const routeCovered = pathname !== '/' && sectionForPath(pathname) === null
+		if (routeCovered) coverHome(true)
+
 		// The driver goes first: it may measure (where the window grows from), and
 		// should do that before the store's subscribers change the page under it
 		let closing: Promise<string> | undefined
@@ -77,6 +84,9 @@ export function startWindowRouterSync(router: Router) {
 		} else if (!isSheet && wasSheet && !swipe) {
 			closing = close()
 		}
+		// And uncovered here, after a window has started opening over it, so a
+		// route left before it ever rendered can't leave Home hidden
+		if (!routeCovered) coverHome(false)
 
 		// Another window's content comes to the front (a switch from the dock, a
 		// shortcut, Back or Forward between windows, or a new window while one

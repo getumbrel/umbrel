@@ -5,13 +5,14 @@
 // a new window.
 export type WindowId = 'files' | 'photos' | 'app-store' | 'settings' | 'community-app-store' | 'edit-widgets'
 
+// Case-insensitive, as the router's own matching is: `/Settings` is Settings
 const SECTION_PATTERNS: [WindowId, RegExp][] = [
-	['files', /^\/files(\/|$)/],
-	['photos', /^\/photos(\/|$)/],
-	['app-store', /^\/app-store(\/|$)/],
-	['community-app-store', /^\/community-app-store(\/|$)/],
-	['settings', /^\/settings(\/|$)/],
-	['edit-widgets', /^\/edit-widgets(\/|$)/],
+	['files', /^\/files(\/|$)/i],
+	['photos', /^\/photos(\/|$)/i],
+	['app-store', /^\/app-store(\/|$)/i],
+	['community-app-store', /^\/community-app-store(\/|$)/i],
+	['settings', /^\/settings(\/|$)/i],
+	['edit-widgets', /^\/edit-widgets(\/|$)/i],
 ]
 
 /** The window `pathname` belongs to, or null for Home and everything that isn't a window (Machines, login) */

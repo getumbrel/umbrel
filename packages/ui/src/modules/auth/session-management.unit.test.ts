@@ -19,6 +19,14 @@ class MemoryStorage {
 	removeItem(key: string) {
 		this.#values.delete(key)
 	}
+
+	get length() {
+		return this.#values.size
+	}
+
+	key(index: number) {
+		return [...this.#values.keys()][index] ?? null
+	}
 }
 
 test('finishing a current-session revocation clears auth state before navigating to login', () => {
@@ -32,6 +40,20 @@ test('finishing a current-session revocation clears auth state before navigating
 	assert.equal(storage.getItem(AUTH_TOKEN_LOCAL_STORAGE_KEY), null)
 	assert.equal(storage.getItem(AUTH_TOKEN_REFRESH_LOCAL_STORAGE_KEY), null)
 	assert.deepEqual(redirects, ['/login'])
+})
+
+test('a session the server ended forgets what was kept about the account too', () => {
+	const storage = new MemoryStorage()
+	storage.setItem(AUTH_TOKEN_LOCAL_STORAGE_KEY, 'expired-token')
+	storage.setItem('photos:covers:v2:0', '{}')
+	storage.setItem('photos:library-level', 'years')
+
+	assert.equal(
+		finishLogoutOnUnauthorized({data: {code: 'UNAUTHORIZED'}}, storage, () => {}),
+		true,
+	)
+	assert.equal(storage.getItem('photos:covers:v2:0'), null)
+	assert.equal(storage.getItem('photos:library-level'), 'years')
 })
 
 test('an unauthorized WS ticket response clears a stale session instead of retrying forever', () => {

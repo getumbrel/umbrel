@@ -41,7 +41,6 @@ export const FILES_WARM_PATHS = [
 	'files.viewPreferences',
 	'files.favorites',
 	'files.shares',
-	'files.sharePassword',
 	'files.listNetworkShares',
 	'files.cloud.providers',
 	'files.cloud.syncs',

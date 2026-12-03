@@ -208,7 +208,10 @@ export function attachBackdropLens(
 	onContextLost?: () => void,
 	{followHostTransform = true}: {followHostTransform?: boolean} = {},
 ): (() => void) | null {
-	const gl = canvas.getContext('webgl', {antialias: false, alpha: false})
+	// The drawing buffer is kept: lenses sleep when nothing moves, and a still copy
+	// of Home (the widget editor's stand-in as it leaves) reads the last picture
+	// with drawImage, which a cleared buffer would turn black
+	const gl = canvas.getContext('webgl', {antialias: false, alpha: false, preserveDrawingBuffer: true})
 	if (!gl) return null
 
 	// All GL objects live in `let`s so they can be rebuilt wholesale after a

@@ -1498,7 +1498,11 @@ export function TimelineGrid({
 			const layer = target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
 			if (layer && !layer.contains(scrollerRef.current)) return
 			if (event.key === 'Escape' && selection.selecting && !picking) selection.done()
-			else if (event.key === 'a' && (event.metaKey || event.ctrlKey)) {
+			// Picking for an album keeps its Escape too, so it doesn't reach the
+			// window and close Photos with the picks
+			else if (event.key === 'Escape' && picking) {
+				// Held, not acted on: Cancel is in the bar
+			} else if (event.key === 'a' && (event.metaKey || event.ctrlKey)) {
 				// All of it is here already: the whole list, loaded to its end
 				if (!hasMore && before === undefined) selection.set([...heldRef.current, ...itemIds])
 				else selection.selectAll(itemIds, loadAll(), heldRef.current)

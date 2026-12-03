@@ -75,13 +75,14 @@ function prefetchData(id: PrefetchSectionId, utils: TrpcUtils, pathname?: string
 				utils.user.get.prefetch(undefined, warm),
 				utils.files.favorites.prefetch(undefined, warm),
 				utils.files.shares.prefetch(undefined, warm),
-				utils.files.sharePassword.prefetch(undefined, warm),
 				utils.files.listNetworkShares.prefetch(undefined, warm),
 				utils.files.cloud.providers.prefetch(undefined, warm),
 				utils.files.cloud.syncs.prefetch(undefined, warm),
 				utils.files.cloud.accounts.prefetch(undefined, warm),
 				utils.files.externalDevices.prefetch(undefined, warm),
 				utils.files.memberShares.prefetch(undefined, warm),
+				// Not the Samba password: a secret that only the sharing dialogs show,
+				// so it is asked for when Files or one of them is in use, not at sign-in
 				prefetchFilesListing(utils, pathname),
 			])
 		case 'photos':

@@ -322,7 +322,11 @@ export function playNotificationSound(): void {
 		return
 	}
 
-	const context = getAudioContext()
+	// Never start a context here: one made before the page has had a gesture
+	// stays suspended, and outside WebKit nothing would resume it, muting every
+	// later sound of the session. Outside WebKit the branch above makes it once
+	// the page is active; in WebKit the gesture listeners do
+	const context = sharedContext
 	if (!context || context.state !== 'running') return
 
 	lastPlayedAt = now
