@@ -32,8 +32,9 @@ export default async function appScript(
 	const androidTermux = process.env.UMBREL_ANDROID_TERMUX === '1'
 	const dockerHost = process.env.UMBREL_DOCKER_HOST ?? 'tcp://127.0.0.1:2375'
 	if (androidTermux && !['ls-installed', 'ls-dependencies', 'ls-transitive-dependencies'].includes(command)) {
-		const dockerApiBase = dockerHost.startsWith('tcp://') ? `http://${dockerHost.slice(6)}` : dockerHost.replace(/\\/+$/, '')
-		const pingUrl = `${dockerApiBase}/_ping`
+		const dockerApiBase = dockerHost.startsWith('tcp://') ? `http://${dockerHost.slice(6)}` : dockerHost
+		const normalizedDockerApiBase = dockerApiBase.endsWith('/') ? dockerApiBase.slice(0, -1) : dockerApiBase
+		const pingUrl = `${normalizedDockerApiBase}/_ping`
 		let response
 		try {
 			response = await fetch(pingUrl, {signal: AbortSignal.timeout(5000)})
