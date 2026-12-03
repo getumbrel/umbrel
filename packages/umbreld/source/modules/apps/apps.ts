@@ -226,12 +226,11 @@ export default class Apps {
 			this.#umbreld.eventBus.on('files:network-storage:change', onStorageChange),
 		)
 
-		// Docker is not available in Termux. Runtime-component apps are started
-		// individually by their native/proot/QEMU supervisors below.
+		// Native Android runtime apps do not need Docker. Docker-backed apps
+		// share the Debian VM Lab, so bring its base Compose environment up first.
 		if (!isAndroidTermux) {
-			// Attempt to pre-load local Docker images
+			// Attempt to pre-load local Docker images on conventional Linux hosts.
 			try {
-				// Loop over iamges in /images
 				const images = await fse.readdir(`/images`)
 				await Promise.all(
 					images.map(async (image) => {
@@ -246,29 +245,29 @@ export default class Apps {
 			} catch (error) {
 				this.logger.error(`Failed to pre-load local Docker images`, error)
 			}
+		}
 
-			// Start app environment
+		try {
 			try {
-				try {
-					await appEnvironment(this.#umbreld, 'up')
-				} catch (error) {
-					this.logger.error(`Failed to start app environment`, error)
+				await appEnvironment(this.#umbreld, 'up')
+			} catch (error) {
+				this.logger.error(`Failed to start app environment`, error)
+				if (!isAndroidTermux) {
 					this.logger.log('Attempting to clean Docker state before retrying...')
 					await this.cleanDockerState()
 				}
-				await pRetry(() => appEnvironment(this.#umbreld, 'up'), {
-					onFailedAttempt: (error) => {
-						this.logger.error(
-							`Attempt ${error.attemptNumber} starting app environmnet failed. There are ${error.retriesLeft} retries left.`,
-							error,
-						)
-					},
-					retries: 7, // This will do exponential backoff for 1s, 2s, 4s, 8s, 16s, 32s, 64s (~2 minutes total)
-				})
-			} catch (error) {
-				// Log the error but continue to try to bring apps up to make it a less bad failure
-				this.logger.error(`Failed to start app environment`, error)
 			}
+			await pRetry(() => appEnvironment(this.#umbreld, 'up'), {
+				onFailedAttempt: (error) => {
+					this.logger.error(
+						`Attempt ${error.attemptNumber} starting app environment failed. There are ${error.retriesLeft} retries left.`,
+						error,
+					)
+				},
+				retries: 7,
+			})
+		} catch (error) {
+			this.logger.error(`Failed to start app environment`, error)
 		}
 		if (!isAndroidTermux) {
 			try {
