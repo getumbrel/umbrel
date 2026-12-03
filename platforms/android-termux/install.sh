@@ -17,18 +17,19 @@ command -v pkg >/dev/null 2>&1 || fail "Gerenciador 'pkg' não encontrado. Reins
 say "Atualizando os índices de pacotes..."
 pkg update -y
 
-say "Instalando ferramentas necessárias para iniciar a interface..."
-pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot x11-repo docker-cli docker-compose
+# O Docker Engine e o Compose desta edição rodam dentro da VM Debian.
+# Não instalar docker-cli/docker-compose no host Termux: esses pacotes
+# não existem em todos os repositórios Android e não são o runtime da VM.
+say "Instalando ferramentas do host Termux (sem Docker nativo)..."
+pkg install -y nodejs-lts git curl jq openssl-tool rsync coreutils tar gawk proot x11-repo
 
-# QEMU não é necessário para abrir o painel. Tente instalá-lo separadamente:
-# se algum pacote não estiver disponível no mirror atual, a instalação base
-# continua e o Umbrel pode ser testado sem máquinas virtuais.
+# QEMU é o hipervisor no host; Docker Engine será iniciado dentro do guest.
 if [[ "${UMBREL_SKIP_QEMU_INSTALL:-0}" != "1" ]]; then
-  say "Tentando instalar suporte QEMU opcional..."
+  say "Instalando suporte QEMU ARM64 e firmware UEFI..."
   if pkg install -y qemu-system-aarch64-headless qemu-utils ovmf; then
     say "Pacotes QEMU ARM64, qemu-img e firmware UEFI instalados."
   else
-    say "AVISO: QEMU/OVMF não foram instalados neste mirror. O painel ainda abre, mas Máquinas ficará indisponível."
+    fail "Não foi possível instalar QEMU/OVMF. Confira os repositórios Termux antes de continuar."
   fi
 else
   say "QEMU ignorado por UMBREL_SKIP_QEMU_INSTALL=1."
@@ -46,8 +47,8 @@ fi
 mkdir -p "$HOME/.local/share/umbrel-termux"
 mkdir -p "$HOME/.config/umbrel-termux"
 
-say "Dependências básicas instaladas."
-say "Docker CLI e Compose instalados como clientes; o daemon permanece dentro da VM Lab."
+say "Dependências do host instaladas."
+say "Docker Engine e Docker Compose serão executados dentro da VM Lab, não no Termux."
 say "Node: $(node --version)"
 say "npm:  $(npm --version)"
 say "Agora execute: bash platforms/android-termux/doctor.sh"
