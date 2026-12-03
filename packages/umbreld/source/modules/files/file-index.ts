@@ -329,15 +329,18 @@ export default class FileIndex {
 		}, delay)
 	}
 
-	#request<T>(method: FileIndexRequestMethod, args: unknown[]): Promise<T> {
+	async #request<T>(method: FileIndexRequestMethod, args: unknown[]): Promise<T> {
+		// Files starts the index worker in the background so Umbrel boot does not
+		// wait for a large first scan. Photos can be queried during that window;
+		// wait for the in-flight launch instead of returning a transient
+		// "worker unavailable" error to every early Photos request.
+		if (!this.#workerReady && this.#launch) await this.#launch
 		const worker = this.#worker
 		if (!worker || !this.#workerReady) {
-			return Promise.reject(
-				new Error(
-					this.#workerFailureReason
-						? `File index worker is unavailable: ${this.#workerFailureReason}`
-						: 'File index worker is unavailable',
-				),
+			throw new Error(
+				this.#workerFailureReason
+					? `File index worker is unavailable: ${this.#workerFailureReason}`
+					: 'File index worker is unavailable',
 			)
 		}
 		return this.#requestFor(worker, this.#workerGeneration, method, args) as Promise<T>
