@@ -24,44 +24,48 @@ import {
 } from '@/features/photos/components/view-context'
 import type {ItemFilter} from '@/features/photos/hooks/use-items'
 
-// One level gives way to another as a fade-through with a little zoom: the
-// one being left fades out as it moves toward the eye (going deeper) or away
-// from it (going up), and the one arriving fades in the same way, already
-// where it should be. The two are never both readable. Transform and opacity
-// only, on the listing's own box: nothing of the bar above it is touched but
-// its place (see the bar's ride, below).
+// One level gives way to another in a single move: the one being left fades
+// out as it moves toward the eye (going deeper) or away from it (going up),
+// and at the same moment the one arriving fades in over it the same way,
+// already where it should be. One dissolve, begun once and never stopped:
+// nothing dims and waits, and the sheet is never empty between the two.
+// Transform and opacity only, on the listing's own box: nothing of the bar
+// above it is touched but its place (see the bar's ride, below).
 //
-// The level arriving is made while the one being left is still going: unseen
-// behind it, laid out and scrolled to where it opens, its photographs asked
-// for. The one being left goes in two steps. The first begins at once (on the
-// compositor, so the work of making the next level does not hold it up): it
-// moves, and dims a little, which is the answer to the press. The second, the
-// rest of the fade, waits for the level arriving to say it is ready, and then
-// that one comes in. So however long the next level takes to make (a slow
-// device, a link that takes its time), what is on screen meanwhile is the
-// level being left, stepped back, and never an empty sheet; and when the next
-// is ready before the first step is over, as it is on a device with time to
-// spare, the two steps are one fade.
-const OUT_MS = 120
+// The level arriving is made first, unseen behind the one being left: laid
+// out and scrolled to where it opens, its photographs asked for. The level
+// being left begins to move at the press (on the compositor, so the work of
+// making the next does not hold it up), which is the answer to it; it stays
+// whole, and when the next says it is ready, a frame or two later on a device
+// with time to spare, it fades as it goes on moving and the next comes in
+// over it. So however long the next level takes to make, what is on screen
+// meanwhile is the level being left, undimmed, and its move is one move.
+const OUT_MS = 140
 // … a card that was pressed is gone into a little longer: long enough to see
-const THROUGH_OUT_MS = 150
-// How much of the fade out is its first step, and how far that step dims
-const LEAD = 0.58
-const HELD_OPACITY = 0.55
+const THROUGH_OUT_MS = 170
+// How long the level being left has been moving before it is expected to
+// start fading: its move is this much longer than its fade
+const LEAD_MS = 140
+// It moves off gently and is slowing as it fades
+const EASE_MOVE = 'cubic-bezier(0.3, 0.2, 0.2, 1)'
 // A level that has not said it is ready this long after it was asked for (a
 // grid waiting on a slow link) is not waited for: the one being left goes,
 // and the wait is the grid's own (see SPINNER_AFTER_MS)
 const HELD_FOR_MS = 350
-const IN_MS = 220
+const IN_MS = 240
 const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
-// What is left fades late, so that it is seen to move before it is gone
-const EASE_AWAY = 'cubic-bezier(0.4, 0, 1, 1)'
+// What is left fades late, so that it is under the level arriving for as
+// long as that one is still thin, and the two together are never dim
+const EASE_AWAY = 'cubic-bezier(0.4, 0, 0.8, 0.8)'
 // How far the level being left grows as the eye goes into it, and how far
 // back the one arriving starts; going up, each the other way about. A card
-// that was pressed is gone into a little further.
-const NEAR = 1.03
-const FAR = 0.975
-const THROUGH = 1.05
+// that was pressed is gone into a little further. Small: it says which way,
+// and a sheet of photographs made any larger is a great deal moving.
+const NEAR = 1.02
+// (The name of a level's fade among its animations: what `leave` takes over)
+const FADE = 'photos-level-fade'
+const FAR = 0.985
+const THROUGH = 1.035
 // With reduced motion a change of level is a short cross-fade and nothing else
 const REDUCED_OUT_MS = 60
 const REDUCED_IN_MS = 110
@@ -69,8 +73,8 @@ const REDUCED_IN_MS = 110
 const SPINNER_AFTER_MS = 300
 // Cards that are ready to come in are waited for this long at most for the
 // photographs on their first screen, so they come in as photographs and not
-// as colours
-const PHOTOS_WAIT_MS = 120
+// as colours (the level being left is moving meanwhile: see LEAD_MS)
+const PHOTOS_WAIT_MS = 80
 // A photograph that arrives within this long of its level being made is shown
 // at once: it is part of the level arriving, not something arriving on it
 const ARRIVING_MS = 320
@@ -162,8 +166,14 @@ export function LevelStage({
 		// (The level Photos opens on arrives as a listing always has)
 		warmUntil: id === 0 ? 0 : performance.now() + ARRIVING_MS,
 	})
-	// The level on screen, and the one being made behind it while it goes
-	const [stage, setStage] = useState<{shown: Shown; next: Shown | null}>(() => ({shown: arrive(0), next: null}))
+	// The level on screen, the one being made behind it, and any that have
+	// just given the stage up and are still fading out under the one that took
+	// it (more than one, when levels are pressed through quickly)
+	const [stage, setStage] = useState<{shown: Shown; next: Shown | null; leaving: Shown[]}>(() => ({
+		shown: arrive(0),
+		next: null,
+		leaving: [],
+	}))
 	const {shown} = stage
 	// The newest of them to have said it is on screen where it was to open
 	const [readyId, setReadyId] = useState(-1)
@@ -183,14 +193,18 @@ export function LevelStage({
 		frontLevel: undefined as Level | undefined,
 		ready: new Map<number, Ready>(),
 		premount: 0,
-		// The level on screen going (see `leave`): its first step is over; the
-		// rest of its fade has begun; the level arriving is no longer waited for
-		led: false,
+		// Grids still fading out under the level that took the stage from them,
+		// and the grid waiting for them to have gone before it is made
+		gridsLeaving: 0,
+		afterGrid: null as (() => void) | null,
+		// The level on screen going (see `leave`): it has begun to; the level
+		// arriving is no longer waited for
 		going: false,
 		overdue: false,
 		due: 0,
-		// How long the rest of its fade takes
-		rest: 0,
+		// How long its going takes, and how far it moves
+		out: 0,
+		to: 1,
 		// The level whose first photographs were waited for, and whether they came
 		photos: null as {id: number; done: boolean} | null,
 		focused: false,
@@ -325,7 +339,7 @@ export function LevelStage({
 	useEffect(() => {
 		// (Those of levels that have gone)
 		for (const id of scopes.keys()) {
-			if (id === stage.shown.id || id === stage.next?.id) continue
+			if (id === stage.shown.id || id === stage.next?.id || stage.leaving.some((left) => left.id === id)) continue
 			scopes.delete(id)
 			said.delete(id)
 			boxRefs.delete(id)
@@ -517,40 +531,48 @@ export function LevelStage({
 		)
 	}, [])
 
-	// The level being left has gone: the one arriving has the stage
-	const handOver = useCallback(() => {
-		const state = run.current
-		const arriving = state.next
-		if (!arriving) return
-		window.cancelAnimationFrame(state.premount)
-		window.clearTimeout(state.due)
-		state.next = null
-		state.phase = 'hold'
-		const leavingId = state.front
-		const leaving = boxes.get(leavingId)
-		// (Where the bar is, read while the level leaving is still the one it rides)
-		const keep = barNow()
-		// (The bar rides the level that has the stage: one scroller at a time)
-		if (leaving) leaving.dataset.photosOffstage = ''
-		state.front = arriving.id
-		state.frontLevel = arriving.level
-		state.shown = arriving
-		const box = boxes.get(arriving.id)
-		if (box) delete box.dataset.photosOffstage
-		setStage({shown: arriving, next: null})
-		entries.current.shown = entries.current.now
-		holdBar(keep)
-		// (Its photographs have been waited for once already, if they were)
-		enter(state.photos?.id === arriving.id)
-	}, [enter])
+	// The level being left gives the stage to the one arriving: gone already,
+	// or (`under`) still to fade out beneath it as it comes in
+	const handOver = useCallback(
+		(under: Shown | null = null) => {
+			const state = run.current
+			const arriving = state.next
+			if (!arriving) return
+			window.cancelAnimationFrame(state.premount)
+			window.clearTimeout(state.due)
+			state.next = null
+			state.phase = 'hold'
+			const leavingId = state.front
+			const leaving = boxes.get(leavingId)
+			// (Where the bar is, read while the level leaving is still the one it rides)
+			const keep = barNow()
+			// (The bar rides the level that has the stage: one scroller at a time)
+			if (leaving) leaving.dataset.photosOffstage = ''
+			state.front = arriving.id
+			state.frontLevel = arriving.level
+			state.shown = arriving
+			const box = boxes.get(arriving.id)
+			if (box) delete box.dataset.photosOffstage
+			setStage((current) => ({
+				shown: arriving,
+				next: null,
+				leaving: under ? [...current.leaving, under] : current.leaving,
+			}))
+			entries.current.shown = entries.current.now
+			holdBar(keep)
+			// (Its photographs have been waited for once already, if they were)
+			enter(state.photos?.id === arriving.id)
+		},
+		[enter],
+	)
 
-	// The level on screen goes the rest of the way, once its first step is over
-	// and the level arriving behind it is ready to come in: laid out where it
-	// opens, and (cards) with the photographs of its first screen, if they are
-	// a moment away. Or once that has been waited for long enough.
+	// The level on screen goes, once the level arriving behind it is ready to
+	// come in: laid out where it opens, and (cards) with the photographs of its
+	// first screen, if they are a moment away. The two then change places in
+	// one move. Or it goes alone, once that has been waited for long enough.
 	const leave = useCallback(() => {
 		const state = run.current
-		if (state.phase !== 'out' || !state.led || state.going) return
+		if (state.phase !== 'out' || state.going) return
 		const next = state.next
 		const box = boxes.get(state.front)
 		if (next && box && !state.overdue) {
@@ -579,13 +601,40 @@ export function LevelStage({
 		state.going = true
 		window.clearTimeout(state.due)
 		if (!box) return handOver()
+		// It fades from the opacity it has (one that was itself still arriving
+		// has not all of it yet), and goes on moving as it was
 		const opacity = getComputedStyle(box).opacity
+		for (const animation of box.getAnimations()) if (animation.id === FADE) animation.cancel()
 		const out = box.animate([{opacity}, {opacity: 0}], {
-			duration: state.rest,
-			easing: 'linear',
+			duration: state.out,
+			easing: latest.current.reduceMotion ? 'linear' : EASE_AWAY,
 			fill: 'forwards',
+			id: FADE,
 		})
-		out.finished.then(handOver, () => undefined)
+		// The level arriving is there to come in over it: the two go together
+		const together = next !== null && !state.overdue && boxes.has(next.id)
+		if (!together) {
+			out.finished.then(
+				() => handOver(),
+				() => undefined,
+			)
+			return
+		}
+		const leaving = state.shown
+		if (leaving.level === 'days') state.gridsLeaving += 1
+		out.finished.then(
+			() => {
+				setStage((current) => ({...current, leaving: current.leaving.filter((left) => left !== leaving)}))
+				if (leaving.level !== 'days') return
+				state.gridsLeaving -= 1
+				const waiting = state.afterGrid
+				if (state.gridsLeaving > 0 || !waiting) return
+				state.afterGrid = null
+				waiting()
+			},
+			() => undefined,
+		)
+		handOver(leaving)
 	}, [boxes, handOver])
 
 	// The level changed (or, within a level, the address named another time)
@@ -630,7 +679,14 @@ export function LevelStage({
 			if (!together) return
 			state.premount = window.requestAnimationFrame(() => {
 				if (state.next !== arriving || state.phase !== 'out') return
-				setStage((current) => ({shown: current.shown, next: arriving}))
+				// (Nor a grid while one is still fading out, for the same reason:
+				// Days left and come straight back to. It is made once that one
+				// has gone, a moment on.)
+				if (arriving.level === 'days' && state.gridsLeaving > 0) {
+					state.afterGrid = premount
+					return
+				}
+				setStage((current) => ({...current, next: arriving}))
 			})
 		}
 		if (state.phase === 'hold') {
@@ -638,7 +694,7 @@ export function LevelStage({
 			state.front = arriving.id
 			state.frontLevel = arriving.level
 			state.shown = arriving
-			setStage({shown: arriving, next: null})
+			setStage((current) => ({shown: arriving, next: null, leaving: current.leaving}))
 			entries.current.shown = entries.current.now
 			return
 		}
@@ -646,45 +702,43 @@ export function LevelStage({
 		if (state.phase === 'out') return premount()
 		const box = boxes.get(state.front)
 		if (!box) return handOver()
-		// From wherever it is: a level arriving is left from the opacity it has reached
+		// It begins to move, and stays whole until the level arriving is ready
+		// (see `leave`), out of the pointer's reach: what is pressed now is
+		// pressed on the next. From wherever it is: one that was itself still
+		// arriving goes on from the size it has reached, about the point it was
+		// arriving about (moved under it, it would be seen to jump), and comes
+		// to its full opacity meanwhile.
 		const style = getComputedStyle(box)
 		const opacity = style.opacity
 		const transform = style.transform === 'none' ? 'scale(1)' : style.transform
+		const arrivingStill = box.getAnimations().length > 0
 		for (const animation of box.getAnimations()) animation.cancel()
 		state.phase = 'out'
 		box.style.pointerEvents = 'none'
 		if (boxRef.current) boxRef.current.style.overflow = 'clip'
 		const reduced = latest.current.reduceMotion
-		const to = reduced ? 1 : deeper ? (state.move.through ? THROUGH : NEAR) : FAR
-		const duration = reduced ? REDUCED_OUT_MS : state.move.through ? THROUGH_OUT_MS : OUT_MS
-		box.style.transformOrigin = originAt(box, origin)
-		box.animate([{transform}, {transform: `scale(${to})`}], {duration, easing: EASE, fill: 'forwards'})
-		// The first step of its going (see `leave` for the rest): from wherever
-		// it is, a level that was itself still arriving included
-		const held = Math.min(Number(opacity), HELD_OPACITY)
-		const lead = box.animate([{opacity}, {opacity: held}], {
-			duration: duration * LEAD,
-			easing: reduced ? 'linear' : EASE_AWAY,
+		state.to = reduced ? 1 : deeper ? (state.move.through ? THROUGH : NEAR) : FAR
+		state.out = reduced ? REDUCED_OUT_MS : state.move.through ? THROUGH_OUT_MS : OUT_MS
+		if (!arrivingStill) box.style.transformOrigin = originAt(box, origin)
+		box.animate([{transform}, {transform: `scale(${state.to})`}], {
+			duration: state.out + (reduced ? 0 : LEAD_MS),
+			easing: EASE_MOVE,
 			fill: 'forwards',
 		})
-		state.led = false
+		if (Number(opacity) < 1) {
+			box.animate([{opacity}, {opacity: 1}], {duration: 120, easing: 'ease-out', fill: 'forwards', id: FADE})
+		}
 		state.going = false
-		state.rest = duration * (1 - LEAD)
 		// (A grid behind a grid is not made until this one has gone: there is
 		// nothing to wait for)
 		state.overdue = !together
 		window.clearTimeout(state.due)
-		state.due = window.setTimeout(() => {
-			state.overdue = true
-			leave()
-		}, HELD_FOR_MS)
-		lead.finished.then(
-			() => {
-				state.led = true
+		if (together) {
+			state.due = window.setTimeout(() => {
+				state.overdue = true
 				leave()
-			},
-			() => undefined,
-		)
+			}, HELD_FOR_MS)
+		} else leave()
 		premount()
 		// (Only the level and where it opens: `stage` is this effect's own doing)
 	}, [level, atKey])
@@ -758,7 +812,7 @@ export function LevelStage({
 			onKeyDownCapture={onKeyDownCapture}
 		>
 			<SelectionEndsWithDays level={level} />
-			{[shown, stage.next].map((view) => {
+			{[...stage.leaving, shown, stage.next].map((view) => {
 				if (!view) return null
 				const cards = asCards(view)
 				const {id} = view

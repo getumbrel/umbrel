@@ -12,7 +12,7 @@ import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
 import {DeletedActions} from '@/features/photos/components/actions-bar/deleted-actions'
 import {LevelMenu} from '@/features/photos/components/actions-bar/level-menu'
 import {MapControls} from '@/features/photos/components/actions-bar/map-controls'
-import {MobileActions} from '@/features/photos/components/actions-bar/mobile-actions'
+import {MobileActions, SelectGlyph} from '@/features/photos/components/actions-bar/mobile-actions'
 import {PeopleSelectionActions} from '@/features/photos/components/actions-bar/people-selection-actions'
 import {PickingActions} from '@/features/photos/components/actions-bar/picking-actions'
 import {SelectionActions} from '@/features/photos/components/actions-bar/selection-actions'
@@ -97,7 +97,8 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 	// pinch — so the − / + steps would only be a smaller, slower copy of the
 	// gesture taking the date's row. A window merely narrowed to a phone's
 	// width has a mouse, and keeps them.
-	const pinchZooms = useIsTouchDevice() && isMobile
+	const isTouchDevice = useIsTouchDevice()
+	const pinchZooms = isTouchDevice && isMobile
 	const selection = usePhotosSelection()
 	const {albumId, sourceId, personId} = useParams()
 	// Dates group a timeline; a ranked search's results are in order of relevance
@@ -137,7 +138,7 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 		animate: 'animate',
 		exit: 'exit',
 	})
-	const {collection, isSources, isMap, inDeleted, isTimeline} = useBarRoute()
+	const {collection, isSources, isMap, inDeleted, hasGrid, isTimeline} = useBarRoute()
 	// Nobody to select on an empty People page
 	const hasPeople = usePeople({enabled: collection === 'people'}).people.length > 0
 	// … and no second "Create album" over the one the empty Albums page offers
@@ -311,6 +312,21 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 							    row is this one and a phone on its side has none, so the
 							    controls come here */}
 							<div className='flex min-w-0 items-center gap-2 lg:hidden'>
+								{/* A grid's Select, for fingers (see MobileActions), where
+								    this row carries the page's controls. It stands first: it
+								    goes when the Library shows its cards, which nothing can
+								    be selected on, and everything in this row is held to
+								    its end. Gone from the start, nothing else moves: not the
+								    level control under the finger that has just chosen a
+								    level, and no room is left standing empty for it. */}
+								{!searchEngaged && hasGrid && isTouchDevice && !empty.bare && !levels.cards && (
+									<PillButton
+										icon={SelectGlyph}
+										aria-label={t('photos-selection.select')}
+										onClick={selection.start}
+										className='hidden shrink-0 phone-side:flex tablet:flex'
+									/>
+								)}
 								{grouped && (
 									<div className={cn('hidden min-w-0', groupingRoomClass)}>
 										<GroupingPills />
@@ -319,7 +335,9 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 								{grouped && levels.applies && <LevelMenu className={levelMenuClass} />}
 								{sized && !pinchZooms && <ZoomSlider />}
 								{/* While a search is on, the title row is back with its field */}
-								{!searchEngaged && <MobileActions className='hidden shrink-0 phone-side:flex tablet:flex' />}
+								{!searchEngaged && (
+									<MobileActions gridSelect={false} className='hidden shrink-0 phone-side:flex tablet:flex' />
+								)}
 							</div>
 							<div className='hidden min-w-0 items-center gap-2 lg:flex'>
 								{/* Most of the page's controls step aside while the search has

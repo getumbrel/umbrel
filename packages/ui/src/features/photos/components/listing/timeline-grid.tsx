@@ -1616,6 +1616,8 @@ export function TimelineGrid({
 										registry={tileEls}
 										selected={selectedIds.has(item.id)}
 										selectable={selection.selecting}
+										// A person's face is taken from a photo
+										unavailable={selection.coveringFor?.kind === 'person' && item.kind === 'video'}
 										thumbnailQueue={thumbnailQueue}
 									/>
 								))
@@ -1748,6 +1750,7 @@ const TileSlot = memo(function TileSlot({
 	registry,
 	selected,
 	selectable,
+	unavailable,
 	thumbnailQueue,
 }: {
 	index: number
@@ -1763,6 +1766,7 @@ const TileSlot = memo(function TileSlot({
 	registry: Map<string, HTMLElement>
 	selected: boolean
 	selectable: boolean
+	unavailable: boolean
 	thumbnailQueue: ThumbnailQueue
 }) {
 	const ref = useRegistration(item.id, registry)
@@ -1780,6 +1784,7 @@ const TileSlot = memo(function TileSlot({
 				live={live}
 				selected={selected}
 				selectable={selectable}
+				unavailable={unavailable}
 				thumbnailQueue={thumbnailQueue}
 				thumbnailIndex={index}
 			/>

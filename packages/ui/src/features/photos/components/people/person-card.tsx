@@ -28,7 +28,7 @@ import {formatNumberI18n} from '@/utils/number'
 // Leaving, their face has lifted off as a copy that flies, so the circle
 // here is empty and their name goes with it; the card keeps its place until
 // the faces have landed. Receiving, their circle is what the faces fly to,
-// and carries the ring that goes out from it.
+// and each is their face for a beat as it lands.
 //
 // Drawn again only when something of its own changes: a grid of a couple of
 // hundred people is otherwise all drawn again for each one found.
@@ -100,13 +100,6 @@ export const PersonCard = memo(function PersonCard({
 						<span {...flightSource(person.id)} className={cn('block rounded-full', leaving && 'invisible')}>
 							<PersonAvatar person={person} size={180} fluid className='aspect-square w-full shadow-lg' />
 						</span>
-						{merging === 'receiving' && (
-							<span
-								data-merge-ring
-								aria-hidden
-								className='pointer-events-none absolute inset-0 rounded-full border-[1.5px] border-white/80 opacity-0'
-							/>
-						)}
 						{/* The tiles' selection mark, centred on the circle's edge where its
 						    top-left diagonal meets it, whatever the circle's size (14.64% in
 						    from each side is that point), and over the ring that passes

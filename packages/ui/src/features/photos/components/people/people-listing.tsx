@@ -43,6 +43,9 @@ const EASE_OUT = [0.23, 1, 0.32, 1] as const
 // always arrives together; past this the people are shown, and what comes
 // later makes its room gently (see Reveal).
 const HEAD_WAIT_MS = 350
+// How long after the faces of a question answered yes have lifted off the
+// next question starts to come up under them, in seconds
+const NEXT_AFTER_LIFT = 0.3
 
 // What the page said of finding faces when it was last looked at, in this
 // session: a page come back to stands as it was left, from its first frame,
@@ -144,11 +147,20 @@ export function PeopleListing() {
 		held.current = merge
 	}
 	const shown = flying ? before.current.people : visible.people
-	// ... and so does the question: answered yes, it keeps its room, emptied,
-	// while its faces fly, so the person they fly to is not moved from under them
-	const asked = flying ? before.current.suggestion : suggestion
-	// ... with as many more waiting behind it as there were
-	const waiting = flying ? before.current.waiting : suggestions.length - 1
+	// The question does not wait for them. Its faces are copied as they lift
+	// (`lifted`), and from then on the card they left is not needed: the next
+	// question comes up into its place under them while they are still on
+	// their way. What must not happen is the person they fly to being moved
+	// from under them, so the question's room keeps the height it had
+	// (`room`) until they have landed, whatever now stands in it: a card of
+	// another height, or after the last question nothing at all.
+	const [lifted, setLifted] = useState<{merge: MergeFlight; room: number | undefined}>()
+	const aloft = flying && lifted?.merge === merge
+	const asked = flying && !aloft ? before.current.suggestion : suggestion
+	// ... with as many more waiting behind it as there are
+	const waiting = flying && !aloft ? before.current.waiting : suggestions.length - 1
+	const room = aloft ? lifted.room : undefined
+	const roomRef = useRef<HTMLDivElement>(null)
 	const flightLayerRef = useRef<HTMLDivElement>(null)
 	useEffect(() => openMergeStage(), [])
 	useLayoutEffect(() => {
@@ -156,7 +168,9 @@ export function PeopleListing() {
 		const landed = () => endMergeFlight(merge)
 		const layer = flightLayerRef.current
 		if (reduceMotion || !layer) return landed()
+		const height = roomRef.current?.getBoundingClientRect().height
 		const stop = flyFaces({layer, scroller: scrollerRef.current, flight: merge, landed})
+		setLifted({merge, room: height})
 		// Whatever becomes of the flight, the grid is not left holding its breath
 		const giveUp = setTimeout(landed, 2500)
 		return () => {
@@ -165,6 +179,21 @@ export function PeopleListing() {
 			if (mergeFlightFailed(merge)) stop()
 		}
 	}, [merge, reduceMotion, scrollerRef])
+	// Landed: the room is the question's own again. Where that is another
+	// height (a longer name, a second line) it is gone to, not jumped to.
+	const heldRoom = useRef<number>(undefined)
+	useLayoutEffect(() => {
+		const held = heldRoom.current
+		heldRoom.current = room
+		const element = roomRef.current
+		if (room !== undefined || held === undefined || !element || reduceMotion) return
+		const height = element.getBoundingClientRect().height
+		if (Math.abs(height - held) < 0.5) return
+		element.animate([{height: `${held}px`}, {height: `${height}px`}], {
+			duration: 260,
+			easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
+		})
+	}, [room, reduceMotion])
 
 	// The shelf opens below everything, which on a full page is below the
 	// window: it is brought up to where it can be seen, its heading under the
@@ -231,45 +260,54 @@ export function PeopleListing() {
 							    is comes first, and they move up into its place when it goes */}
 								<Reveal>{finding && <FindingFaces work={finding} className='px-2 pb-8' />}</Reveal>
 								<Reveal>
-									{asked && !selection.selecting && (
-										<div className='relative px-2 pb-7'>
+									{(asked || room !== undefined) && !selection.selecting && (
+										<div ref={roomRef} className='relative px-2 pb-7' style={{height: room}}>
 											{/* The questions are a stack, the likeliest on top and the
 											    edges of those waiting under it. Answered, the top one
 											    goes and the next comes up into its place from where its
 											    edge showed: one step forward for the whole stack. */}
 											<AnimatePresence mode='popLayout' initial={false}>
-												<motion.div
-													key={asked.candidate.id}
-													style={{originY: 1}}
-													initial={reduceMotion ? {opacity: 0} : {opacity: 0, y: STACK_STEP, scale: STACK_SCALE}}
-													animate={{
-														opacity: 1,
-														y: 0,
-														scale: 1,
-														transition: {
-															duration: 0.32,
-															ease: EASE_OUT,
-															opacity: {duration: 0.2, ease: 'easeOut', delay: 0.05},
-														},
-													}}
-													exit={{
-														opacity: 0,
-														scale: reduceMotion ? 1 : 0.97,
-														transition: {duration: 0.1, ease: 'easeOut'},
-													}}
-												>
-													<PersonSuggestionCard
-														suggestion={asked}
-														waiting={waiting}
-														known={shown.find(({id}) => id === asked.person.id)}
-														onDismiss={dismiss}
-														onAnswered={answered}
-														onAnsweredByKey={() => {
-															answeredByKey.current = performance.now()
+												{asked && (
+													<motion.div
+														key={asked.candidate.id}
+														style={{originY: 1}}
+														initial={reduceMotion ? {opacity: 0} : {opacity: 0, y: STACK_STEP, scale: STACK_SCALE}}
+														animate={{
+															opacity: 1,
+															y: 0,
+															scale: 1,
+															// (Under faces lifting off the card before it, a
+															// beat later: they are seen to go before it comes)
+															transition: {
+																duration: 0.32,
+																ease: EASE_OUT,
+																delay: aloft ? NEXT_AFTER_LIFT : 0,
+																opacity: {
+																	duration: 0.2,
+																	ease: 'easeOut',
+																	delay: 0.05 + (aloft ? NEXT_AFTER_LIFT : 0),
+																},
+															},
 														}}
-														takeFocus={takeFocus}
-													/>
-												</motion.div>
+														exit={{
+															opacity: 0,
+															scale: reduceMotion ? 1 : 0.97,
+															transition: {duration: 0.1, ease: 'easeOut'},
+														}}
+													>
+														<PersonSuggestionCard
+															suggestion={asked}
+															waiting={waiting}
+															known={shown.find(({id}) => id === asked.person.id)}
+															onDismiss={dismiss}
+															onAnswered={answered}
+															onAnsweredByKey={() => {
+																answeredByKey.current = performance.now()
+															}}
+															takeFocus={takeFocus}
+														/>
+													</motion.div>
+												)}
 											</AnimatePresence>
 										</div>
 									)}
