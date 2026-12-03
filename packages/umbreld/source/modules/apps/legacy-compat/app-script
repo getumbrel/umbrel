@@ -315,7 +315,21 @@ source_app() {
 }
 
 # Check dependencies
-check_dependencies docker jq yq openssl envsubst
+# Android/Termux has no host Docker CLI. Route the existing Umbrel
+# docker-compose calls through the Compose-compatible VM Lab client instead.
+if [[ "${UMBREL_ANDROID_TERMUX:-0}" == "1" ]]; then
+  docker() {
+    if [[ "${1:-}" != "compose" ]]; then
+      >&2 echo "Android Termux supports Docker commands only through termux-compose"
+      return 127
+    fi
+    shift
+    termux-compose --data "${UMBREL_ENGINE_DATA_DIR:?UMBREL_ENGINE_DATA_DIR is required}" "$@"
+  }
+  check_dependencies termux-compose jq yq openssl envsubst
+else
+  check_dependencies docker jq yq openssl envsubst
+fi
 
 if [ -z ${1+x} ]; then
   command=""
