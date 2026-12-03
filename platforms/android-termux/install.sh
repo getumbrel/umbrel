@@ -34,6 +34,15 @@ else
   say "QEMU ignorado por UMBREL_SKIP_QEMU_INSTALL=1."
 fi
 
+if [[ ! -d "$HOME/storage/shared" ]]; then
+  say "Solicitando acesso às fotos e vídeos do armazenamento compartilhado do Android..."
+  if command -v termux-setup-storage >/dev/null 2>&1; then
+    termux-setup-storage || say "AVISO: conceda a permissão de armazenamento ao Termux para ativar o Fotos."
+  else
+    say "AVISO: execute termux-setup-storage e conceda a permissão de armazenamento ao Termux."
+  fi
+fi
+
 mkdir -p "$HOME/.local/share/umbrel-termux"
 mkdir -p "$HOME/.config/umbrel-termux"
 
