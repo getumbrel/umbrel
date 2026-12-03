@@ -108,6 +108,15 @@ describe('normalizePath()', () => {
 	})
 })
 
+describe('Android shared media paths', () => {
+	test('maps the virtual Phone root to Termux shared storage', () => {
+		const files = createFiles()
+		expect(files.virtualToSystemPathUnsafe('/Phone/DCIM/Camera/photo.jpg')).toBe(
+			nodePath.join(process.env.HOME ?? '', 'storage', 'shared', 'DCIM', 'Camera', 'photo.jpg'),
+		)
+	})
+})
+
 describe('systemToVirtualPath()', () => {
 	test.each(tricky)('matches the previous implementation for %j', (path) => {
 		const files = createFiles()
