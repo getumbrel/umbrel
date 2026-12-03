@@ -4,7 +4,8 @@ set -Eeuo pipefail
 OWNER="brawlstarsarthurgg415-byte"
 UMBREL_REPO="https://github.com/${OWNER}/umbrel-on-android.git"
 MOBY_REPO="https://github.com/${OWNER}/moby-for-umbrel-on-android.git"
-BRANCH="android-termux"
+UMBREL_BRANCH="${UMBREL_BRANCH:-feature/termux-qemu-machines-mvp}"
+MOBY_BRANCH="${MOBY_BRANCH:-feature/android-vm-lab-compose-integration}"
 ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
 MOBY_ROOT="${MOBY_ROOT:-$HOME/moby-for-umbrel-on-android}"
 ENGINE_ROOT="${HOME}/.local/share/termux-engine"
@@ -27,76 +28,88 @@ esac
 [[ "$(uname -m)" == "aarch64" ]] || fail "Esta versão requer Android ARM64 (aarch64)."
 command -v pkg >/dev/null 2>&1 || fail "Gerenciador pkg do Termux não encontrado."
 
-say "Instalando ferramentas-base (Node, Git, Go e utilitários)..."
+say "Instalando ferramentas necessárias..."
 pkg update -y
 pkg install -y nodejs-lts git curl jq golang rsync
 
-if [[ ! -d "$ROOT/.git" ]]; then
-  say "Baixando Umbrel Android..."
-  git clone --branch "$BRANCH" --single-branch "$UMBREL_REPO" "$ROOT"
-else
-  say "Mantendo a versão instalada do Umbrel Android. Nenhuma atualização será baixada automaticamente."
-  [[ "$(git -C "$ROOT" branch --show-current)" == "$BRANCH" ]] || fail "O Umbrel instalado não está na branch $BRANCH. Nenhuma atualização foi aplicada."
-fi
+sync_repo(){
+  local dir="$1" url="$2" branch="$3" label="$4" stash_needed=0
+  if [[ ! -d "$dir/.git" ]]; then
+    [[ ! -e "$dir" ]] || fail "$dir existe mas não é um repositório Git. Não vou sobrescrever."
+    say "Baixando o repositório completo: $label ($branch)..."
+    git clone --branch "$branch" "$url" "$dir"
+    return
+  fi
+  [[ "$(git -C "$dir" remote get-url origin)" == "$url" ]] || fail "O remoto de $label é diferente do esperado. Nenhum arquivo foi substituído."
+  if [[ -n "$(git -C "$dir" status --porcelain)" ]]; then
+    say "Guardando temporariamente alterações locais de $label..."
+    git -C "$dir" stash push -m "umbrel-mobile-installer-backup-$(date +%Y%m%d-%H%M%S)" -- .
+    stash_needed=1
+  fi
+  say "Baixando atualizações do repositório inteiro: $label ($branch)..."
+  git -C "$dir" fetch origin "$branch"
+  if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
+    git -C "$dir" switch "$branch"
+  else
+    git -C "$dir" switch --track -c "$branch" "origin/$branch"
+  fi
+  git -C "$dir" pull --ff-only origin "$branch"
+  if [[ "$stash_needed" == "1" ]]; then
+    git -C "$dir" stash pop || fail "O código foi atualizado, mas houve conflito ao restaurar alterações locais. Elas continuam guardadas no stash; não foram descartadas."
+  fi
+}
 
-if [[ ! -d "$MOBY_ROOT/.git" ]]; then
-  say "Baixando o motor Moby/Termux..."
-  git clone --branch "$BRANCH" --single-branch "$MOBY_REPO" "$MOBY_ROOT"
-else
-  say "Mantendo a versão instalada do motor Moby/Termux. Nenhuma atualização será baixada automaticamente."
-  [[ "$(git -C "$MOBY_ROOT" branch --show-current)" == "$BRANCH" ]] || fail "O motor instalado não está na branch $BRANCH. Nenhuma atualização foi aplicada."
-fi
+sync_repo "$ROOT" "$UMBREL_REPO" "$UMBREL_BRANCH" "Umbrel Android"
+sync_repo "$MOBY_ROOT" "$MOBY_REPO" "$MOBY_BRANCH" "Moby VM Lab"
 
-say "Compilando o serviço Termux Engine (opcional nesta etapa)..."
-mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
-if (
+say "Executando os testes do VM Lab e do Compose..."
+(
   cd "$MOBY_ROOT/platforms/android-termux"
-  GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$MOBY_ROOT/dist/termux-engine" ./cmd/termux-engine
-); then
-  say "Termux Engine compilado."
-else
-  say "AVISO: não foi possível compilar o motor agora. A interface Umbrel Mobile ainda pode ser iniciada; o motor experimental ficará indisponível."
-fi
+  GOWORK=off GOTOOLCHAIN=local go test ./compose ./vmlab ./cmd/termux-engine ./cmd/termux-compose
+)
 
-if [[ -x "$MOBY_ROOT/dist/termux-engine" ]] && curl -fsS "http://$ENGINE_ADDR/_ping" >/dev/null 2>&1; then
-  say "O Termux Engine já está ativo em $ENGINE_ADDR."
-elif [[ -x "$MOBY_ROOT/dist/termux-engine" ]]; then
+say "Compilando Moby para Android ARM64 (Termux)..."
+mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
+(
+  cd "$MOBY_ROOT/platforms/android-termux"
+  GOOS=android GOARCH=arm64 CGO_ENABLED=0 GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$MOBY_ROOT/dist/termux-engine" ./cmd/termux-engine
+  GOOS=android GOARCH=arm64 CGO_ENABLED=0 GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$MOBY_ROOT/dist/termux-compose" ./cmd/termux-compose
+)
+chmod 755 "$MOBY_ROOT/dist/termux-engine" "$MOBY_ROOT/dist/termux-compose"
+say "Moby ARM64 compilado: termux-engine e termux-compose."
+
+say "Verificando dependências do Umbrel..."
+command -v node >/dev/null 2>&1 || fail "Node.js não foi instalado."
+node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' || fail "Node.js >=22.13.0 é necessário."
+[[ -f "$ROOT/platforms/android-termux/console.mjs" ]] || fail "console.mjs não foi encontrado no repositório atualizado."
+
+if curl -fsS "http://$ENGINE_ADDR/_ping" >/dev/null 2>&1; then
+  say "Termux Engine já está ativo em $ENGINE_ADDR."
+else
   "$MOBY_ROOT/dist/termux-engine" --root "$ENGINE_ROOT" --listen "$ENGINE_ADDR" &
   ENGINE_PID=$!
   READY=0
   for _ in {1..50}; do
     if curl -fsS "http://$ENGINE_ADDR/_ping" >/dev/null 2>&1; then READY=1; break; fi
-    kill -0 "$ENGINE_PID" 2>/dev/null || fail "O motor Termux encerrou durante a inicialização."
+    kill -0 "$ENGINE_PID" 2>/dev/null || fail "O Termux Engine encerrou durante a inicialização."
     sleep 0.2
   done
   [[ "$READY" == "1" ]] || say "AVISO: o motor não respondeu em $ENGINE_ADDR; a interface seguirá sem ele."
-else
-  say "Motor experimental ignorado; seguindo com a instalação da interface."
 fi
 
-say "Verificando dependências do Umbrel..."
-command -v node >/dev/null 2>&1 || fail "Node.js não foi instalado."
-node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' || fail "Node.js >=22.13.0 é necessário."
-cd "$ROOT"
-
-say "Instalando o comando global umbrel..."
 mkdir -p "$PREFIX/bin"
-cat > "$PREFIX/bin/umbrel" <<EOF
+cat > "$PREFIX/bin/umbrel" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
-ROOT="$ROOT"
-exec node "\$ROOT/platforms/android-termux/console.mjs" "\$@"
+ROOT="${UMBREL_ROOT:-$HOME/umbrel-on-android}"
+exec node "$ROOT/platforms/android-termux/console.mjs" "$@"
 EOF
 chmod 700 "$PREFIX/bin/umbrel"
 
-# O console inicia o backend/UI em segundo plano, mantém um prompt interativo
-# para status/logs/stop/restart e anuncia o endereço LAN. O motor fica ativo
-# após sair do instalador.
+say "Umbrel atualizado na branch $UMBREL_BRANCH."
+say "Moby atualizado na branch $MOBY_BRANCH e compilado para Android ARM64."
+say "Dados em ~/umbrel-data não foram apagados nem movidos."
 say "Comando instalado: umbrel"
-say "Iniciando Umbrel Mobile no console interativo..."
-# Não mate o motor quando o instalador ceder o terminal ao console.
+say "Iniciando Umbrel Mobile..."
 trap - EXIT INT TERM
-# The installer is commonly launched as "curl ... | bash", so stdin belongs
-# to curl and becomes EOF after the script is downloaded. Reopen the controlling
-# Termux terminal for the interactive Umbrel console instead of letting it exit.
-[[ -r /dev/tty ]] || fail "Terminal interativo não encontrado. Execute este instalador em uma sessão aberta do Termux."
+[[ -r /dev/tty ]] || fail "Terminal interativo não encontrado. Execute em uma sessão aberta do Termux."
 exec "$PREFIX/bin/umbrel" </dev/tty
