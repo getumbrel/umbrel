@@ -943,13 +943,11 @@ export default class Apps {
 
 	async getInstallReview(appId: string) {
 		const {appTemplatePath, manifest} = await this.#readCompatibleAppTemplate(appId)
-		if (isAndroidTermux) {
-			// Native Android apps use runtimeComponents. Docker-only apps are
-			// handled by the shared Debian VM Lab through termux-compose.
-			// The lifecycle script performs the live Docker API readiness check
-			// before any Compose operation is allowed to proceed.
+		if (isAndroidTermux && manifest.runtimeComponents?.length) {
 			return {requiredFolders: [], gpuAccess: false}
 		}
+		// Docker apps on Android run through the Debian VM Lab. Keep the normal
+		// folder-access review so bind mounts are explicitly authorized.
 		const compose = await readComposeInDirectory(appTemplatePath)
 		const requiredFolders = getFolderAccessSlots(this.#umbreld, compose, [], manifest).flatMap(
 			({id, name, note, defaultSourcePath, mounts}) =>
