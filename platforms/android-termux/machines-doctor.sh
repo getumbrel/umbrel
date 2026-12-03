@@ -51,6 +51,21 @@ if command -v qemu-img >/dev/null 2>&1; then
   run_check "QEMU image formats" qemu-img --help
 fi
 
+section "VM Lab Docker client and API"
+check "Docker CLI (client only)" docker
+if command -v docker >/dev/null 2>&1; then
+  run_check "Docker CLI version" docker --version
+  run_check "Docker Compose plugin version" docker compose version
+  if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 3 http://127.0.0.1:2375/_ping 2>/dev/null | grep -qx "OK"; then
+    echo "[OK] Docker API in VM Lab answered /_ping."
+    DOCKER_HOST="tcp://127.0.0.1:2375" run_check "Docker daemon info from VM Lab" docker info
+  else
+    echo "[BLOCKED] Docker API at 127.0.0.1:2375 did not answer. The VM may still be booting or unavailable."
+  fi
+else
+  echo "[BLOCKED] Install the Docker CLI client; do not install/start a native Docker daemon in Termux."
+fi
+
 section "UEFI firmware candidates"
 PREFIX_DIR="${PREFIX:-/data/data/com.termux/files/usr}"
 for firmware in \
