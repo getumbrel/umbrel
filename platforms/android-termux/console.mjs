@@ -1,0 +1,283 @@
+#!/usr/bin/env node
+import {spawn} from 'node:child_process'
+import {createInterface} from 'node:readline'
+import {open, mkdir, readFile, writeFile, unlink} from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import process from 'node:process'
+import dgram from 'node:dgram'
+import http from 'node:http'
+import net from 'node:net'
+import {randomBytes} from 'node:crypto'
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..')
+const SCRIPT = path.join(ROOT, 'platforms/android-termux/ui-dev.sh')
+const STATE = path.join(os.homedir(), '.local/state/umbrel-mobile')
+const LOG = path.join(STATE, 'umbrel.log')
+const PIDFILE = path.join(STATE, 'supervisor.json')
+const UPDATE_STATUS = path.join(STATE, 'update-status.json')
+const API_PORT = Number(process.env.UMBREL_API_PORT || 3001)
+const UI_PORT = Number(process.env.UMBREL_UI_PORT || 3000)
+let child
+let stopping = false
+let mdns
+let httpProxyActive = false
+let httpProxy
+let updateRunning = false
+const controlToken = randomBytes(32).toString('hex')
+
+function line(text='') { process.stdout.write(text + '\n') }
+function getLanAddresses() {
+  const out = []
+  for (const entries of Object.values(os.networkInterfaces())) for (const item of entries || []) {
+    if (item.family === 'IPv4' && !item.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(item.address)) out.push(item.address)
+  }
+  return [...new Set(out)]
+}
+
+async function startHttpProxy() {
+  if (httpProxyActive) return true
+  const server=http.createServer((req,res)=>{
+    const upstream=http.request({
+      hostname:'127.0.0.1',port:UI_PORT,path:req.url,method:req.method,
+      headers:{...req.headers,host:'127.0.0.1:'+UI_PORT},
+    },response=>{
+      res.writeHead(response.statusCode||502,response.statusMessage,response.headers)
+      response.pipe(res)
+    })
+    upstream.on('error',error=>{
+      if(!res.headersSent) res.writeHead(502,{'content-type':'text/plain; charset=utf-8'})
+      res.end('Umbrel Mobile ainda está iniciando: '+error.message)
+    })
+    req.pipe(upstream)
+  })
+  server.on('upgrade',(req,socket,head)=>{
+    const upstream=net.connect(UI_PORT,'127.0.0.1',()=>{
+      const headers={...req.headers,host:'127.0.0.1:'+UI_PORT}
+      const lines=[req.method+' '+req.url+' HTTP/'+req.httpVersion,...Object.entries(headers).map(([key,value])=>key+': '+value),'','']
+      upstream.write(lines.join('\r\n'))
+      if(head?.length) upstream.write(head)
+      upstream.pipe(socket)
+      socket.pipe(upstream)
+    })
+    upstream.on('error',()=>socket.destroy())
+    socket.on('error',()=>upstream.destroy())
+  })
+  await new Promise((resolve,reject)=>{
+    server.once('error',reject)
+    server.listen(80,'0.0.0.0',()=>{
+      server.removeListener('error',reject)
+      resolve()
+    })
+  })
+  httpProxy=server
+  httpProxyActive=true
+  line('[rede] Proxy HTTP ativo na porta 80: umbrel.local sem porta.')
+  return true
+}
+
+async function startMdns() {
+  if (mdns) return
+  const socket = dgram.createSocket({type:'udp4', reuseAddr:true})
+  socket.on('error', e => line('[rede] mDNS indisponível: ' + e.message))
+  socket.on('message', (msg, remote) => {
+    try {
+      if (msg.length < 17) return
+      const qd = msg.readUInt16BE(4)
+      let offset = 12
+      for (let i=0; i<qd; i++) {
+        const labels=[]
+        while (offset < msg.length) {
+          const len=msg[offset++]
+          if (len===0) break
+          if ((len & 0xc0)!==0 || offset+len>msg.length) return
+          labels.push(msg.toString('ascii',offset,offset+len)); offset+=len
+        }
+        if (offset+4>msg.length) return
+        const type=msg.readUInt16BE(offset); offset+=4
+        if (labels.join('.').toLowerCase()!=='umbrel.local' || (type!==1 && type!==255)) continue
+        const ip=getLanAddresses()[0]
+        if (!ip) return
+        const answerName=Buffer.from([6,117,109,98,114,101,108,5,108,111,99,97,108,0])
+        const addr=Buffer.from(ip.split('.').map(Number))
+        const answer=Buffer.concat([answerName,Buffer.from([0,1,0x80,1,0,0,0,120,0,4]),addr])
+        const header=Buffer.alloc(12)
+        header.writeUInt16BE(0,0); header.writeUInt16BE(0x8400,2); header.writeUInt16BE(0,4); header.writeUInt16BE(1,6)
+        const packet=Buffer.concat([header,answer])
+        if(remote.port===5353) socket.send(packet,5353,'224.0.0.251')
+        else socket.send(packet,remote.port,remote.address)
+      }
+    } catch {}
+  })
+  await new Promise((resolve,reject)=>{ socket.once('error',reject); socket.bind(5353,'0.0.0.0',()=>{socket.removeListener('error',reject); resolve()}) })
+  try { socket.addMembership('224.0.0.251'); socket.setMulticastTTL(255); mdns=socket; line('[rede] Anunciando umbrel.local via mDNS (melhor esforço).') }
+  catch(e){ socket.close(); line('[rede] mDNS não permitido pelo Android: '+e.message) }
+}
+async function saveUpdateStatus(status) {
+  await mkdir(STATE,{recursive:true})
+  const persisted = status.running ? {...status,supervisorPid:process.pid} : status
+  await writeFile(UPDATE_STATUS,JSON.stringify(persisted,null,2),{mode:0o600})
+}
+async function saveState() {
+  await mkdir(STATE,{recursive:true})
+  await writeFile(PIDFILE,JSON.stringify({pid:child?.pid||null,startedAt:new Date().toISOString(),log:LOG},null,2))
+}
+async function start() {
+  if (child && child.exitCode===null) { line('[ok] Umbrel já está em execução.'); return }
+  await mkdir(STATE,{recursive:true})
+  const log=await open(LOG,'a')
+  const header='\n===== Umbrel Mobile start '+new Date().toISOString()+' =====\n'
+  await log.write(header)
+  child=spawn('bash',[SCRIPT],{cwd:ROOT,detached:true,stdio:['ignore','pipe','pipe'],env:{...process.env,UMBREL_USE_REAL_BACKEND:'1',UMBREL_MOBILE_CONTROL_TOKEN:controlToken}})
+  const showOutput=(stream,isStderr=false)=>{
+    stream.on('data',chunk=>{
+      void log.write(chunk)
+      const lines=chunk.toString().split(/\r?\n/)
+      for(const textLine of lines){
+        if(textLine && (isStderr || /\b(error|failed|exception|fatal|erro)\b/i.test(textLine))) line((isStderr?'[stderr] ':'[erro] ')+textLine)
+      }
+    })
+  }
+  showOutput(child.stdout)
+  showOutput(child.stderr,true)
+  child.on('close',()=>void log.close())
+  child.on('exit',async(code,signal)=>{
+    line(`[processo] Umbrel encerrou (código=${code}, sinal=${signal||'nenhum'}). Consulte: logs`)
+    child=undefined
+    try { await unlink(PIDFILE) } catch {}
+  })
+  await saveState()
+  line('[ok] Inicialização solicitada.')
+  await startHttpProxy().catch(e=>line('[rede] Não foi possível abrir a porta HTTP 80: '+e.message+'; o Android pode exigir root para portas abaixo de 1024.'))
+  for(const ip of getLanAddresses()) line('  Rede local: http://'+ip+(httpProxyActive?'':':'+UI_PORT))
+  line('  Neste aparelho: http://127.0.0.1:'+UI_PORT)
+  line('  Nome local: http://umbrel.local'+(httpProxyActive?'':':'+UI_PORT)+' (se o mDNS for aceito pela rede/Android)')
+  await startMdns().catch(e=>line('[rede] Não foi possível iniciar mDNS: '+e.message))
+}
+async function stop(silent=false) {
+  const proc=child
+  if (!proc || proc.exitCode!==null) { if(!silent) line('[ok] Umbrel não está em execução.'); return }
+  const pid=proc.pid
+  if(!silent) line('[...] Encerrando serviços do Umbrel...')
+  try { process.kill(-pid,'SIGTERM') } catch { try{proc.kill('SIGTERM')}catch{} }
+  await Promise.race([new Promise(resolve=>proc.once('exit',resolve)),new Promise(resolve=>setTimeout(resolve,5000))])
+  if(proc.exitCode===null) { try{process.kill(-pid,'SIGKILL')}catch{} }
+  if(!silent) line('[ok] Solicitação de encerramento enviada.')
+}
+async function status() {
+  if (!child || child.exitCode!==null) { line('[status] Parado ou não iniciado nesta sessão.'); return }
+  line('[status] Processo supervisor: ativo (PID '+child.pid+').')
+  for (const [name,port] of [['Interface',UI_PORT],['API local',API_PORT]]) {
+    try { const r=await fetch('http://127.0.0.1:'+port,{signal:AbortSignal.timeout(1200)}); line('  '+name+': HTTP '+r.status) }
+    catch { line('  '+name+': aguardando/indisponível') }
+  }
+}
+async function logs(arg) {
+  const count=Math.max(10,Math.min(500,Number(arg)||60))
+  try {
+    const data=await readFile(LOG,'utf8')
+    line(data.split('\n').slice(-count).join('\n'))
+  } catch { line('[logs] Ainda não existe log. Inicie o Umbrel primeiro.') }
+}
+
+async function errors(arg) {
+  const count=Math.max(10,Math.min(300,Number(arg)||60))
+  try {
+    const data=await readFile(LOG,'utf8')
+    const matches=data.split('\n').filter(textLine=>/\b(error|failed|exception|fatal|erro)\b/i.test(textLine))
+    line(matches.slice(-count).join('\n') || '[erros] Nenhum erro encontrado nos logs.')
+  } catch { line('[erros] Ainda não existe log.') }
+}
+
+function help() {
+  line('\nComandos disponíveis:')
+  line('  status          Estado do Umbrel e das portas')
+  line('  logs [n]        Últimas n linhas (padrão 60)')
+  line('  erros [n]       Últimas mensagens de erro')
+  line('  start           Iniciar Umbrel')
+  line('  restart         Reiniciar Umbrel')
+  line('  stop / desligar Encerrar Umbrel')
+  line('  help / ajuda    Mostrar comandos')
+  line('  sair / exit     Encerrar o Umbrel e fechar o console')
+  line('')
+}
+
+async function runMobileUpdate(umbrelSha,mobySha) {
+  if(updateRunning) return
+  updateRunning=true
+  await saveUpdateStatus({running:true,progress:15,description:'Preparando atualização do Umbrel Mobile...',error:false})
+  line('[atualização] Atualização solicitada pela interface web.')
+  let errorMessage=false
+  try {
+    await stop(true)
+    const log=await open(LOG,'a')
+    await log.write('\n===== Atualização iniciada '+new Date().toISOString()+' =====\n')
+    const updater=spawn('bash',[path.join(ROOT,'platforms/android-termux/update-mobile.sh')],{
+      cwd:ROOT,stdio:['ignore',log.fd,log.fd],env:{...process.env,UMBREL_EXPECTED_UMBREL_SHA:umbrelSha,UMBREL_EXPECTED_MOBY_SHA:mobySha}
+    })
+    await log.close()
+    await saveUpdateStatus({running:true,progress:20,description:'Executando atualização do Umbrel Mobile...',error:false,updaterPid:updater.pid})
+    const code=await new Promise(resolve=>updater.once('exit',resolve))
+    if(code!==0) {
+      errorMessage='A atualização falhou. O Umbrel Mobile tentou restaurar a versão anterior. Consulte os logs.'
+      line('[atualização] Falhou (código '+code+'). O atualizador tentou rollback; iniciando a versão disponível.')
+    } else {
+      line('[atualização] Código atualizado e motor recompilado.')
+    }
+  } catch(e) {
+    errorMessage='Erro durante a atualização: '+(e?.message||String(e))
+    line('[atualização] '+(e?.stack||e))
+  } finally {
+    await saveUpdateStatus(errorMessage
+      ? {running:false,progress:0,description:'Falha na atualização',error:errorMessage}
+      : {running:false,progress:100,description:'Atualização concluída',error:false})
+    updateRunning=false
+    await start()
+  }
+}
+const controlServer=http.createServer((req,res)=>{
+  if(req.method!=='POST'||req.url!=='/update'){res.writeHead(404).end();return}
+  if(req.headers.authorization!=='Bearer '+controlToken){res.writeHead(401).end();return}
+  let body=''
+  req.on('data',chunk=>{body+=chunk;if(body.length>4096){res.writeHead(413).end();req.destroy()}})
+  req.on('end',()=>{
+    try{
+      const data=JSON.parse(body)
+      if(!/^[a-f0-9]{40}$/.test(data.umbrelSha)||!/^[a-f0-9]{40}$/.test(data.mobySha)) throw new Error('Invalid commit SHA')
+      if(updateRunning){res.writeHead(409,{'content-type':'application/json'}).end(JSON.stringify({error:'Update already running'}));return}
+      res.writeHead(202,{'content-type':'application/json'}).end(JSON.stringify({accepted:true}))
+      setTimeout(()=>void runMobileUpdate(data.umbrelSha,data.mobySha),700)
+    }catch(e){res.writeHead(400).end('Bad request')}
+  })
+})
+await new Promise((resolve,reject)=>{controlServer.once('error',reject);controlServer.listen(3020,'127.0.0.1',resolve)})
+line('[controle] Canal local de atualização ativo em 127.0.0.1:3020.')
+
+async function runCommand(input) {
+  const [cmd,...args]=input.trim().split(/\s+/)
+  switch((cmd||'').toLowerCase()){
+    case '': return
+    case 'status': case 'estado': return status()
+    case 'logs': case 'log': return logs(args[0])
+    case 'erros': case 'errors': return errors(args[0])
+    case 'start': case 'iniciar': return start()
+    case 'restart': case 'reiniciar': await stop(); return start()
+    case 'stop': case 'desligar': return stop()
+    case 'help': case 'ajuda': return help()
+    case 'sair': case 'exit': case 'quit': await stop(); stopping=true; return
+    default: line('[comando] Não reconhecido: '+cmd+'. Digite help.')
+  }
+}
+await start()
+help()
+const rl=createInterface({input:process.stdin,output:process.stdout,prompt:'umbrel> '})
+rl.prompt()
+for await (const input of rl) {
+  try { await runCommand(input) } catch(e) { line('[erro] '+(e?.stack||e)) }
+  if(stopping) { rl.close(); break }
+  rl.prompt()
+}
+if(!stopping) await stop(true)
+if(mdns) mdns.close()
+if(httpProxy) httpProxy.close()
+controlServer.close()

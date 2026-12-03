@@ -18,7 +18,7 @@ import {createProxyMiddleware} from 'http-proxy-middleware'
 import type Umbreld from '../../index.ts'
 import type {Principal, WebSocketTarget} from '../auth/auth.ts'
 import {trpcExpressHandler, trpcWssHandler} from './trpc/index.ts'
-import createTerminalWebSocketHandler from './terminal-socket.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import createMachineConsoleWebSocketHandler from './machine-console-socket.ts'
 import MachineConsoleSessions from './machine-console-sessions.ts'
 import createMachineAudioWebSocketHandler from './machine-audio-socket.ts'
@@ -222,11 +222,19 @@ class Server {
 			trpcWssHandler({wss, umbreld: this.umbreld, logger: this.logger})
 		})
 
-		// Handle terminal WebSocket routes
-		this.mountWebSocketServer('/terminal', (wss) => {
-			const logger = this.logger.createChildLogger('terminal')
-			wss.on('connection', createTerminalWebSocketHandler({umbreld: this.umbreld, logger}))
-		})
+		// The interactive terminal depends on node-pty, a native PTY addon that
+		// is not available in the Android/Termux runtime. Keep it out of the
+		// Android module graph entirely; all other original HTTP/tRPC routes
+		// continue to start normally. On supported Linux hosts, load it lazily.
+		if (!isAndroidTermux) {
+			const {default: createTerminalWebSocketHandler} = await import('./terminal-socket.ts')
+			this.mountWebSocketServer('/terminal', (wss) => {
+				const logger = this.logger.createChildLogger('terminal')
+				wss.on('connection', createTerminalWebSocketHandler({umbreld: this.umbreld, logger}))
+			})
+		} else {
+			this.logger.log('Interactive terminal WebSocket disabled: node-pty is not supported in Android/Termux mode')
+		}
 
 		// Proxy authenticated noVNC traffic to the per-machine QEMU VNC Unix
 		// socket. QEMU never opens a TCP listener on the host.
