@@ -1888,6 +1888,7 @@ export default class Files {
 			'/*',
 			'/Home/Downloads',
 			'/External/*',
+			'/Phone',
 			'/Phone/*',
 			'/Phone/**',
 			'/Network/*',
