@@ -429,13 +429,19 @@ export default class Files {
 		]
 		const phoneStorage = this.getBaseDirectory('/Phone')
 		if (process.env.UMBREL_ANDROID_TERMUX === '1' && fse.existsSync(phoneStorage)) {
-			roots.push({
-				virtualPath: '/Phone',
-				systemPath: phoneStorage,
-				ownerId: OWNER_USER_ID,
-				kind: 'home',
-				searchEnabled: true,
-			})
+			// Index only common media locations, not the entire shared-storage tree.
+			// This keeps private documents and unrelated downloads out of the Photos index.
+			for (const relativePath of ['DCIM', 'Pictures', 'Movies', 'Download', 'Android/media']) {
+				const systemPath = nodePath.join(phoneStorage, relativePath)
+				if (!fse.existsSync(systemPath)) continue
+				roots.push({
+					virtualPath: `/Phone/${relativePath}`,
+					systemPath,
+					ownerId: OWNER_USER_ID,
+					kind: 'home',
+					searchEnabled: true,
+				})
+			}
 		}
 		return roots
 	}
