@@ -31,7 +31,7 @@ export default async function appScript(
 	const torEnabled = await umbreld.store.get('torEnabled')
 	const androidTermux = process.env.UMBREL_ANDROID_TERMUX === '1'
 	const dockerHost = process.env.UMBREL_DOCKER_HOST ?? 'tcp://127.0.0.1:2375'
-	if (androidTermux && !['ls-installed', 'ls-dependencies', 'ls-transitive-dependencies'].includes(command)) {
+	if (androidTermux && !['ls-installed', 'ls-dependencies', 'ls-transitive-dependencies', 'images'].includes(command)) {
 		const dockerApiBase = dockerHost.startsWith('tcp://') ? `http://${dockerHost.slice(6)}` : dockerHost
 		const normalizedDockerApiBase = dockerApiBase.endsWith('/') ? dockerApiBase.slice(0, -1) : dockerApiBase
 		const pingUrl = `${normalizedDockerApiBase}/_ping`
