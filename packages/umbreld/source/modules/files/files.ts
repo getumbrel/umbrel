@@ -31,6 +31,7 @@ import {copyWithProgress} from '../utilities/copy-with-progress.ts'
 import getLiveDirectorySize from '../utilities/get-directory-size.ts'
 
 import {getDiskUsageByPath} from '../system/system.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 
 import Watcher from './watcher.ts'
 import Recents from './recents.ts'
@@ -118,7 +119,7 @@ const TRASH_CLAIM_SUFFIX = '.umbrel-trash'
 const TRASH_CLAIM_MANIFEST_SUFFIX = `.json${TRASH_CLAIM_SUFFIX}`
 const MAX_TRASH_CLAIM_MANIFEST_BYTES = 16 * 1024
 
-type BaseDirectory = '/Home' | '/Trash' | '/Apps' | '/Machines' | '/External' | '/Backups' | '/Network'
+type BaseDirectory = '/Home' | '/Trash' | '/Apps' | '/Machines' | '/External' | '/Backups' | '/Network' | '/Phone'
 
 export type ViewPreferences = {
 	view: 'icons' | 'list'
@@ -191,6 +192,8 @@ export default class Files {
 			['/External', `${umbreld.dataDirectory}/external`],
 			['/Backups', `${umbreld.dataDirectory}/backups`],
 			['/Network', `${umbreld.dataDirectory}/network`],
+			// Termux exposes Android shared storage here after the user grants access with termux-setup-storage.
+			['/Phone', nodePath.join(process.env.HOME ?? '', 'storage', 'shared')],
 		])
 
 		this.fileIndex = new FileIndex({
@@ -198,6 +201,9 @@ export default class Files {
 			logger: umbreld.logger.createChildLogger('files:file-index'),
 			hiddenFiles: this.hiddenFiles,
 			hiddenExtensions: this.hiddenExtensions,
+			// Without Watchman on Termux, reconcile more often so Photos and file
+			// listings discover changes without waiting for the desktop default.
+			reconciliationIntervalMs: isAndroidTermux ? 5 * 60 * 1000 : undefined,
 			release: umbreld.version,
 			onPhotosChange: (accountIds) => this.#umbreld.eventBus.emit('photos:change', {accountIds}),
 			onPhotosIndexingProgress: (progress) => {
@@ -239,7 +245,7 @@ export default class Files {
 		// /Network roots are read-only in the virtual filesystem, so its
 		// permission checks would refuse to create them.
 		await Promise.all(
-			[...this.baseDirectories].map(async ([virtualPath, systemPath]) => {
+			[...this.baseDirectories].filter(([virtualPath]) => virtualPath !== '/Phone').map(async ([virtualPath, systemPath]) => {
 				try {
 					await fse.ensureDir(systemPath)
 					await this.chownSystemPath(systemPath).catch(() => {})
@@ -364,7 +370,7 @@ export default class Files {
 	}
 
 	#staticIndexRoots(): FileIndexRoot[] {
-		return [
+		const roots: FileIndexRoot[] = [
 			{
 				virtualPath: '/Home',
 				systemPath: this.getBaseDirectory('/Home'),
@@ -425,6 +431,23 @@ export default class Files {
 				scanEnabled: false,
 			},
 		]
+		const phoneStorage = this.getBaseDirectory('/Phone')
+		if (process.env.UMBREL_ANDROID_TERMUX === '1' && fse.existsSync(phoneStorage)) {
+			// Index only common media locations, not the entire shared-storage tree.
+			// This keeps private documents and unrelated downloads out of the Photos index.
+			for (const relativePath of ['DCIM', 'Pictures', 'Movies', 'Download', 'Android/media']) {
+				const systemPath = nodePath.join(phoneStorage, relativePath)
+				if (!fse.existsSync(systemPath)) continue
+				roots.push({
+					virtualPath: `/Phone/${relativePath}`,
+					systemPath,
+					ownerId: OWNER_USER_ID,
+					kind: 'home',
+					searchEnabled: true,
+				})
+			}
+		}
+		return roots
 	}
 
 	#memberIndexRoots(slug: string): FileIndexRoot[] {
@@ -470,6 +493,10 @@ export default class Files {
 	// response would reveal that another account configured the supplied path.
 	async assertCloudMutablePath(virtualPath: string, userId: string) {
 		await this.virtualToSystemPath(virtualPath, userId)
+		const normalizedPath = normalizePath(virtualPath)
+		if (normalizedPath === '/Phone' || normalizedPath.startsWith('/Phone/')) {
+			throw new Error('[phone-storage-read-only] Android shared storage is indexed read-only; copy files into Umbrel to edit them')
+		}
 		if (this.isCloudPathOverlap(virtualPath)) throw new Error('[cloud-read-only]')
 	}
 
@@ -1857,6 +1884,7 @@ export default class Files {
 		// Disable creating files in readonly directories
 		const isReadonly =
 			rulePath === '/External' ||
+			rulePath === '/Phone' || match(rulePath, ['/Phone/*', '/Phone/**']) ||
 			match(rulePath, ['/Network', '/Network/*']) ||
 			rulePath === '/Backups' ||
 			rulePath.startsWith('/Backups/')
@@ -1870,6 +1898,9 @@ export default class Files {
 			'/*',
 			'/Home/Downloads',
 			'/External/*',
+			'/Phone',
+			'/Phone/*',
+			'/Phone/**',
 			'/Network/*',
 			'/Network/*/*',
 			'/Backups',
@@ -1925,6 +1956,8 @@ export default class Files {
 			'/Machines',
 			'/Machines/**',
 			'/External',
+			'/Phone',
+			'/Phone/**',
 			'/Network',
 			'/Network/**',
 			'/Backups',
@@ -2163,7 +2196,7 @@ export default class Files {
 		this.virtualToSystemPathUnsafe(normalizedPath)
 
 		const [base] = normalizedPath.split('/').filter(Boolean)
-		return base !== 'External' && base !== 'Network'
+		return base !== 'External' && base !== 'Network' && base !== 'Phone'
 	}
 
 	// Map a virtual path onto the owner namespace so the same operation rules

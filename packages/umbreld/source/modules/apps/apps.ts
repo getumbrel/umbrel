@@ -21,6 +21,7 @@ import {fillSelectedDependencies, resolveSelectedDependencies} from '../utilitie
 import {OWNER_USER_ID} from '../user/constants.ts'
 import {assertManifestVersionCompatible} from './manifest-compatibility.ts'
 import ImageCleanup, {removeUnusedImages} from './image-cleanup.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 
 export type AppDataRootStatus = 'available' | 'storage-unavailable' | 'data-missing'
 
@@ -58,6 +59,7 @@ export default class Apps {
 	}
 
 	async #cleanUnusedImages() {
+		if (isAndroidTermux) return
 		// Include persisted IDs as well as instances: a missing config or a partial
 		// install must never silently drop an installed app from the keep set.
 		const installedIds = await this.#umbreld.store.get('apps')
@@ -224,52 +226,58 @@ export default class Apps {
 			this.#umbreld.eventBus.on('files:network-storage:change', onStorageChange),
 		)
 
-		// Attempt to pre-load local Docker images
-		try {
-			// Loop over iamges in /images
-			const images = await fse.readdir(`/images`)
-			await Promise.all(
-				images.map(async (image) => {
-					try {
-						this.logger.log(`Pre-loading local Docker image ${image}`)
-						await $({stdio: 'inherit'})`docker load --input /images/${image}`
-					} catch (error) {
-						this.logger.error(`Failed to pre-load local Docker image ${image}`, error)
-					}
-				}),
-			)
-		} catch (error) {
-			this.logger.error(`Failed to pre-load local Docker images`, error)
-		}
-
-		// Start app environment
-		try {
+		// Docker is not available in Termux. Runtime-component apps are started
+		// individually by their native/proot/QEMU supervisors below.
+		if (!isAndroidTermux) {
+			// Attempt to pre-load local Docker images
 			try {
-				await appEnvironment(this.#umbreld, 'up')
+				// Loop over iamges in /images
+				const images = await fse.readdir(`/images`)
+				await Promise.all(
+					images.map(async (image) => {
+						try {
+							this.logger.log(`Pre-loading local Docker image ${image}`)
+							await $({stdio: 'inherit'})`docker load --input /images/${image}`
+						} catch (error) {
+							this.logger.error(`Failed to pre-load local Docker image ${image}`, error)
+						}
+					}),
+				)
 			} catch (error) {
-				this.logger.error(`Failed to start app environment`, error)
-				this.logger.log('Attempting to clean Docker state before retrying...')
-				await this.cleanDockerState()
+				this.logger.error(`Failed to pre-load local Docker images`, error)
 			}
-			await pRetry(() => appEnvironment(this.#umbreld, 'up'), {
-				onFailedAttempt: (error) => {
-					this.logger.error(
-						`Attempt ${error.attemptNumber} starting app environmnet failed. There are ${error.retriesLeft} retries left.`,
-						error,
-					)
-				},
-				retries: 7, // This will do exponential backoff for 1s, 2s, 4s, 8s, 16s, 32s, 64s (~2 minutes total)
-			})
-		} catch (error) {
-			// Log the error but continue to try to bring apps up to make it a less bad failure
-			this.logger.error(`Failed to start app environment`, error)
-		}
 
-		try {
-			// Set permissions for tor data directory
-			await $`sudo chown -R 1000:1000 ${this.#umbreld.dataDirectory}/tor`
-		} catch (error) {
-			this.logger.error(`Failed to set permissions for Tor data directory`, error)
+			// Start app environment
+			try {
+				try {
+					await appEnvironment(this.#umbreld, 'up')
+				} catch (error) {
+					this.logger.error(`Failed to start app environment`, error)
+					this.logger.log('Attempting to clean Docker state before retrying...')
+					await this.cleanDockerState()
+				}
+				await pRetry(() => appEnvironment(this.#umbreld, 'up'), {
+					onFailedAttempt: (error) => {
+						this.logger.error(
+							`Attempt ${error.attemptNumber} starting app environmnet failed. There are ${error.retriesLeft} retries left.`,
+							error,
+						)
+					},
+					retries: 7, // This will do exponential backoff for 1s, 2s, 4s, 8s, 16s, 32s, 64s (~2 minutes total)
+				})
+			} catch (error) {
+				// Log the error but continue to try to bring apps up to make it a less bad failure
+				this.logger.error(`Failed to start app environment`, error)
+			}
+		}
+		if (!isAndroidTermux) {
+			try {
+				// Android's app sandbox has no sudo/root. Termux-created files
+				// already belong to the Termux UID, so skip host-only chown.
+				await $`sudo chown -R 1000:1000 ${this.#umbreld.dataDirectory}/tor`
+			} catch (error) {
+				this.logger.error(`Failed to set permissions for Tor data directory`, error)
+			}
 		}
 		environmentStarted()
 
@@ -783,6 +791,13 @@ export default class Apps {
 			),
 		)
 
+		// Android/Termux never starts the Docker app environment. Calling
+		// `docker compose down` here only creates an ENOENT shutdown error.
+		if (isAndroidTermux) {
+			this.logger.log('Skipping Docker app environment shutdown on Android/Termux')
+			return
+		}
+
 		this.logger.log('Stopping app environment')
 		await pRetry(() => appEnvironment(this.#umbreld, 'down'), {
 			onFailedAttempt: (error) => {
@@ -928,6 +943,11 @@ export default class Apps {
 
 	async getInstallReview(appId: string) {
 		const {appTemplatePath, manifest} = await this.#readCompatibleAppTemplate(appId)
+		if (isAndroidTermux && manifest.runtimeComponents?.length) {
+			return {requiredFolders: [], gpuAccess: false}
+		}
+		// Docker apps on Android run through the Debian VM Lab. Keep the normal
+		// folder-access review so bind mounts are explicitly authorized.
 		const compose = await readComposeInDirectory(appTemplatePath)
 		const requiredFolders = getFolderAccessSlots(this.#umbreld, compose, [], manifest).flatMap(
 			({id, name, note, defaultSourcePath, mounts}) =>
@@ -962,6 +982,9 @@ export default class Apps {
 
 		this.logger.log(`Installing app ${appId}`)
 		const {appTemplatePath, manifest} = await this.#readCompatibleAppTemplate(appId)
+		if (isAndroidTermux && !manifest.runtimeComponents?.length) {
+			throw new Error(`App '${appId}' is not yet compatible with Android Termux (missing runtimeComponents)`)
+		}
 		// Machine port forwards and app ports share the host namespace. Check
 		// the canonical machine definitions before installing so a later app
 		// cannot silently steal a stable port promised to a VM.
@@ -999,7 +1022,7 @@ export default class Apps {
 			// We quickly try to start the app env before installing the app. In most normal cases
 			// this just quickly returns and does nothing since the app env is already running.
 			// However in the case where the app env is down this ensures we start it again.
-			await appEnvironment(this.#umbreld, 'up')
+			if (!isAndroidTermux || !manifest.runtimeComponents?.length) await appEnvironment(this.#umbreld, 'up')
 			await app.install({dependencies, folderAccess})
 		} catch (error) {
 			this.logger.error(`Failed to install app ${appId}`, error)
@@ -1092,7 +1115,11 @@ export default class Apps {
 		// We quickly try to start the app env before starting the app. In most normal cases
 		// this just quickly returns and does nothing since the app env is already running.
 		// However in the case where the app env is down this ensures we start it again.
-		await appEnvironment(this.#umbreld, 'up')
+		const manifest = await app.readManifest()
+		if (isAndroidTermux && !manifest.runtimeComponents?.length) {
+			throw new Error(`App '${appId}' is Docker-only and cannot start on Android Termux`)
+		}
+		if (!isAndroidTermux) await appEnvironment(this.#umbreld, 'up')
 		return app.start()
 	}
 
@@ -1107,7 +1134,11 @@ export default class Apps {
 		// We quickly try to start the app env before restarting the app. In most normal cases
 		// this just quickly returns and does nothing since the app env is already running.
 		// However in the case where the app env is down this ensures we start it again.
-		await appEnvironment(this.#umbreld, 'up')
+		const manifest = await app.readManifest()
+		if (isAndroidTermux && !manifest.runtimeComponents?.length) {
+			throw new Error(`App '${appId}' is Docker-only and cannot restart on Android Termux`)
+		}
+		if (!isAndroidTermux) await appEnvironment(this.#umbreld, 'up')
 		return app.restart()
 	}
 
@@ -1117,8 +1148,13 @@ export default class Apps {
 
 	async #update(appId: string) {
 		const app = this.getApp(appId)
-		await this.#readCompatibleAppTemplate(appId)
-
+		const {appTemplatePath, manifest} = await this.#readCompatibleAppTemplate(appId)
+		if (isAndroidTermux) {
+			if (!manifest.runtimeComponents?.length) {
+				throw new Error(`App '${appId}' is Docker-only and cannot be updated on Android Termux`)
+			}
+			return app.update({runtimeTemplatePath: appTemplatePath})
+		}
 		return app.update()
 	}
 

@@ -1,4 +1,5 @@
 import os from 'node:os'
+import path from 'node:path'
 import {setTimeout} from 'node:timers/promises'
 
 import {TRPCError} from '@trpc/server'
@@ -8,6 +9,7 @@ import fse from 'fs-extra'
 import stripAnsi from 'strip-ansi'
 
 import {performReset} from './factory-reset.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import type Umbreld from '../../index.ts'
 import {
@@ -47,6 +49,19 @@ let systemStatus: SystemStatus = 'running'
 // Quick hack so we can set system status from migration module until we refactor this
 export function setSystemStatus(status: SystemStatus) {
 	systemStatus = status
+}
+
+// A persisted update flag is not proof that an updater is still alive. Check
+// both the PID and its command line to avoid treating a recycled PID as active.
+async function isExpectedMobileProcess(pid: unknown, command: string): Promise<boolean> {
+	if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
+	try {
+		process.kill(pid, 0)
+		const commandLine = await fse.readFile(`/proc/${pid}/cmdline`, 'utf8')
+		return commandLine.includes(command)
+	} catch {
+		return false
+	}
 }
 
 function startPowerAction(
@@ -129,11 +144,41 @@ export default router({
 	version: publicProcedure.query(async ({ctx}) => {
 		return {
 			version: ctx.umbreld.version,
-			name: ctx.umbreld.versionName,
+			name: isAndroidTermux ? 'Umbrel Mobile' : ctx.umbreld.versionName,
 			previousVersion: await ctx.umbreld.store.get('previousVersion'),
 		}
 	}),
-	status: publicProcedure.query(() => systemStatus),
+	status: publicProcedure.query(async () => {
+		if (isAndroidTermux) {
+			const updatePath = path.join(process.env.HOME || '', '.local/state/umbrel-mobile/update-status.json')
+			try {
+				const update = await fse.readJson(updatePath)
+				if (update.running) {
+					const [supervisorAlive, updaterAlive] = await Promise.all([
+						isExpectedMobileProcess(update.supervisorPid, 'console.mjs'),
+						isExpectedMobileProcess(update.updaterPid, 'update-mobile.sh'),
+					])
+					if (supervisorAlive || updaterAlive) return 'updating' as const
+					// Older releases did not record process ownership. A missing/dead
+					// owner means this is an abandoned flag, not an active update.
+					await fse.writeJson(
+						updatePath,
+						{
+							running: false,
+							progress: 0,
+							description: 'A atualização anterior foi interrompida.',
+							error: false,
+							completed: false,
+						},
+						{spaces: 2},
+					)
+				} else if (update.error) {
+					return 'updating' as const
+				}
+			} catch {}
+		}
+		return systemStatus
+	}),
 	// Public so discovery clients can identify a device before they can authenticate with it
 	discoveryInfo: publicProcedure.query(async ({ctx}) => {
 		const [id, {device}, onboarded] = await Promise.all([

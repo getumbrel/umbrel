@@ -1117,7 +1117,7 @@ export default class Machines {
 		this.#libvirt = new Libvirt(umbreld)
 		this.#lanBridge = new LanBridge(umbreld)
 		this.#guestApi = new MachineGuestApi({
-			host: MACHINE_GUEST_HOST_ADDRESS,
+			host: process.env.UMBREL_ANDROID_TERMUX === '1' ? '0.0.0.0' : MACHINE_GUEST_HOST_ADDRESS,
 			port: umbreld.port,
 			completeFirstBootSetup: (id, token) => this.completeFirstBootSetup(id, token),
 			logger: this.logger,
@@ -1138,8 +1138,9 @@ export default class Machines {
 			() => void this.#poll().catch((error) => this.logger.error('Failed polling machine state', error)),
 			1_000,
 		)
+		const runtimeName = process.env.UMBREL_ANDROID_TERMUX === '1' ? 'QEMU/TCG' : this.#libvirt.available ? 'libvirt' : 'virtualization unavailable'
 		this.logger.log(
-			`Machines ready (${this.#libvirt.available ? 'libvirt' : 'virtualization unavailable'}, ${this.#libvirt.kvmAvailable ? 'KVM' : 'TCG fallback'})`,
+			`Machines ready (${runtimeName}, ${this.#libvirt.kvmAvailable ? 'KVM' : 'TCG fallback'})`,
 		)
 	}
 
@@ -2024,10 +2025,10 @@ export default class Machines {
 		const commandOptions = signal
 			? installCommandOptions(signal, MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS)
 			: {timeout: MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS}
-		const {stdout: passwordHash} = await execa('mkpasswd', ['--method=sha-512', '--stdin'], {
-			...commandOptions,
-			input: password,
-		})
+		const androidTermux = process.env.UMBREL_ANDROID_TERMUX === '1'
+		const {stdout: passwordHash} = androidTermux
+			? await execa('openssl', ['passwd', '-6', '-stdin'], {...commandOptions, input: password})
+			: await execa('mkpasswd', ['--method=sha-512', '--stdin'], {...commandOptions, input: password})
 		const seedDirectory = nodePath.join(directory, 'media')
 		await fse.ensureDir(seedDirectory)
 		const userData = renderCloudInitUserData(definition.username!, passwordHash.trim(), provisioning, completionUrl)
@@ -3299,7 +3300,12 @@ export default class Machines {
 		if ((await this.#libvirt.state(definition.id)) !== 'running') return false
 		const operations = nodePath.join(this.#store.directory(definition.id), 'operations')
 		await fse.ensureDir(operations)
-		await execa('chown', ['libvirt-qemu:libvirt-qemu', operations])
+		// QEMU runs as the Termux app UID on Android, not libvirt-qemu. The
+		// directory is already owned by this process; invoking chown would
+		// require root and prevent backups of a running guest.
+		if (process.env.UMBREL_ANDROID_TERMUX !== '1') {
+			await execa('chown', ['libvirt-qemu:libvirt-qemu', operations])
+		}
 		const journal: BackupJournal = {
 			version: 1,
 			machineId: definition.id,

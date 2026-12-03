@@ -78,7 +78,11 @@ exit 0
 		async stubCommand(name: string, script: string) {
 			await fse.outputFile(path.join(binDirectory, name), `#!/usr/bin/env bash\n${script}\n`, {mode: 0o755})
 		},
-		async run(command: 'pre-patch-update' | 'post-patch-update' | 'logs' = 'pre-patch-update', boundedLogs = false) {
+		async run(
+			command: 'pre-patch-update' | 'post-patch-update' | 'logs' = 'pre-patch-update',
+			boundedLogs = false,
+			extraEnv: Record<string, string> = {},
+		) {
 			const args =
 				command === 'logs'
 					? [command, appId, ...(boundedLogs ? ['1024'] : [])]
@@ -95,6 +99,7 @@ exit 0
 						bitcoin: path.join(dependencyDirectory, 'data'),
 					}),
 					REMOTE_TOR_ACCESS: 'false',
+					...extraEnv,
 				},
 			})
 		},
@@ -236,6 +241,26 @@ exec '${realCopy}' "$@"`,
 
 		expect(result.signal).toBe(`SIG${signal}`)
 		await fixture.expectNoTemporaryFiles()
+	})
+
+
+	test('routes Docker Compose commands through termux-compose on Android', async () => {
+		const fixture = await createFixture()
+		const argsPath = path.join(fixture.root, 'termux-compose-args')
+		await fixture.stubCommand('termux-compose', 'printf "%s\\n" "$@" > "$COMPOSE_ARGS_FILE"')
+
+		const result = await fixture.run('logs', false, {
+			UMBREL_ANDROID_TERMUX: '1',
+			UMBREL_ENGINE_DATA_DIR: '/tmp/termux-engine-state',
+			COMPOSE_ARGS_FILE: argsPath,
+		})
+
+		expect(result.exitCode, result.stderr).toBe(0)
+		const args = (await fse.readFile(argsPath, 'utf8')).trim().split('\\n')
+		expect(args.slice(0, 2)).toEqual(['--data', '/tmp/termux-engine-state'])
+		expect(args).toContain('--project-name')
+		expect(args).toContain('test-app')
+		expect(args).toContain('logs')
 	})
 
 	describe.each([0, 37])('existing EXIT handlers with exit status %i', (exitCode) => {

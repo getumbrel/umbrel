@@ -41,6 +41,19 @@ describe('Cloud Files authorization boundary', () => {
 		expect(getDestinationPaths).not.toHaveBeenCalled()
 	})
 
+	test.each(['/Phone', '/Phone/DCIM/Camera/photo.jpg', '/Phone/Movies/clip.mp4'])(
+		'keeps Android shared media read-only at %s',
+		async (path) => {
+			const {files, getDestinationPaths, authorizePath} = createFiles({
+				authorize: async (requestedPath) => `/android/shared${requestedPath.slice('/Phone'.length)}`,
+				destinations: [],
+			})
+			await expect(files.assertCloudMutablePath(path, 'owner')).rejects.toThrow('[phone-storage-read-only]')
+			expect(authorizePath).toHaveBeenCalledOnce()
+			expect(getDestinationPaths).not.toHaveBeenCalled()
+		},
+	)
+
 	test('returns the Cloud read-only response after an accessible path is authorized', async () => {
 		const {files, getDestinationPaths} = createFiles({
 			authorize: async (path) => `/data${path}`,

@@ -7,6 +7,7 @@ import PQueue from 'p-queue'
 import pWaitFor from 'p-wait-for'
 
 import type Umbreld from '../../index.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import {restoreStaticIp} from '../system/system.ts'
 import {MACHINE_LAN_BRIDGE} from './domain.ts'
 
@@ -20,7 +21,7 @@ const SYS_CLASS_NET = '/sys/class/net'
 
 export type LanBridgeAvailability =
 	| {available: true; interface: string}
-	| {available: false; reason: 'wifi' | 'no-ethernet'}
+	| {available: false; reason: 'wifi' | 'no-ethernet' | 'unsupported-platform'}
 
 type InterfaceKind = 'ethernet' | 'wifi' | 'bridge' | 'other'
 type DefaultRoute = {dev?: string; metric?: number}
@@ -198,6 +199,11 @@ export default class LanBridge {
 	}
 
 	async availability(): Promise<LanBridgeAvailability> {
+		// Android owns routing and does not grant Termux the Netlink privileges
+		// required to create a host bridge. Report this capability honestly
+		// without running `ip route` and generating a permission error on every
+		// Machines poll.
+		if (isAndroidTermux) return {available: false, reason: 'unsupported-platform'}
 		const routes = await defaultRoutes()
 		const kinds: Record<string, InterfaceKind> = {}
 		for (const {dev} of routes) if (dev) kinds[dev] = await interfaceKind(dev)

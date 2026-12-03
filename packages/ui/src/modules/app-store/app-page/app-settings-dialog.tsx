@@ -42,7 +42,7 @@ import {getDialogParamKey, useDialogOpenProps} from '@/utils/dialog'
 
 import {getDependencyAlternatives} from '../dependency-alternatives'
 import {SelectDependencies, type InstallDependency} from '../select-dependencies-dialog'
-import {AdvancedSettingsView, EnvironmentSettingsView} from './app-settings-advanced'
+import {AdvancedSettingsView, EnvironmentSettingsView, RuntimeComponentsSettingsView} from './app-settings-advanced'
 import {appHasDefaultCredentials, CredentialsSettingsView} from './app-settings-credentials'
 import {
 	areCustomEnvironmentVariablesEqual,
@@ -70,7 +70,7 @@ import {
 	SettingsViewTransition,
 } from './shared'
 
-type AppSettingsView = 'home' | 'storage' | 'connections' | 'credentials' | 'advanced' | 'environment'
+type AppSettingsView = 'home' | 'storage' | 'connections' | 'credentials' | 'advanced' | 'environment' | 'runtime'
 
 export function AppSettingsDialog({
 	onInstallDependency,
@@ -574,8 +574,11 @@ function AppSettingsDialogForApp({
 				variablesModified={hasEnvironmentChanges}
 				onBack={() => setView('home')}
 				onEnvironmentVariables={() => setView('environment')}
+				onRuntimeComponents={() => setView('runtime')}
 				onNavigate={navigateAway}
 			/>
+		) : view === 'runtime' ? (
+			<RuntimeComponentsSettingsView app={app} onBack={() => setView('advanced')} />
 		) : view === 'environment' ? (
 			<EnvironmentSettingsView
 				app={app}

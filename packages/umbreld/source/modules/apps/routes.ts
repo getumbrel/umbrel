@@ -2,6 +2,7 @@ import z from 'zod'
 
 import {router, privateProcedure, privateProcedureWithMembers} from '../server/trpc/trpc.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import {
 	AppCustomEnvironmentVariableSchema,
 	AppCustomMountSchema,
@@ -165,6 +166,27 @@ export const apps = router({
 		.mutation(async ({ctx, input}) =>
 			ctx.apps.install(input.appId, {alternatives: input.alternatives, folderAccess: input.folderAccess}),
 		),
+
+	// Runtime components are tracked separately so clients can show the actual
+	// per-component process state (native Termux, PRoot, or QEMU) on hybrid hosts.
+	runtimeStatus: privateProcedure.input(z.object({appId: z.string()})).query(async ({ctx, input}) => {
+		if (!isAndroidTermux) return {components: [], processes: [], plans: []}
+		const app = ctx.apps.getApp(input.appId)
+		const manifest = await app.readManifest()
+		return {
+			components: manifest.runtimeComponents ?? [],
+			processes: app.getRuntimeProcesses(),
+			plans: await app.getRuntimePlan(),
+		}
+	}),
+
+	runtimeStart: privateProcedure
+		.input(z.object({appId: z.string(), componentId: z.string()}))
+		.mutation(async ({ctx, input}) => ctx.apps.getApp(input.appId).startRuntimeComponent(input.componentId)),
+
+	runtimeStop: privateProcedure
+		.input(z.object({appId: z.string(), componentId: z.string()}))
+		.mutation(async ({ctx, input}) => ctx.apps.getApp(input.appId).stopRuntimeComponent(input.componentId)),
 
 	// Get state
 	// Temporarily used for polling the state of app mutations until we implement subscriptions

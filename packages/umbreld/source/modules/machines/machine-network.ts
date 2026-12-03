@@ -8,7 +8,7 @@ export const MACHINE_NETWORK_BRIDGE = 'umbrel-vm'
 // Keep this outside Tailscale's 100.64.0.0/10 CGNAT range, Umbrel's
 // 10.21.0.0/16 app network, and Docker's usual 172.16.0.0/12 pools.
 export const MACHINE_NETWORK_PREFIX = '10.203.0'
-export const MACHINE_GUEST_HOST_ADDRESS = `${MACHINE_NETWORK_PREFIX}.1`
+export const MACHINE_GUEST_HOST_ADDRESS = process.env.UMBREL_ANDROID_TERMUX === '1' ? '10.0.2.2' : `${MACHINE_NETWORK_PREFIX}.1`
 export const MACHINE_GUEST_FIRST_ADDRESS = 2
 export const MACHINE_GUEST_LAST_ADDRESS = 254
 export const MACHINE_DNS_FALLBACK_SERVERS = ['1.1.1.1', '9.9.9.9', '8.8.8.8'] as const
@@ -38,6 +38,7 @@ export function machineDnsServersFromResolvConf(resolvConf: string) {
 }
 
 export const machineIpAddressSchema = z.string().refine((value) => {
+	if (process.env.UMBREL_ANDROID_TERMUX === '1') return value === '10.0.2.15'
 	const prefix = `${MACHINE_NETWORK_PREFIX}.`
 	if (!value.startsWith(prefix)) return false
 	const suffix = value.slice(prefix.length)
@@ -47,6 +48,7 @@ export const machineIpAddressSchema = z.string().refine((value) => {
 }, '[machine-ip-address-invalid]')
 
 export function nextMachineIpAddress(definitions: Array<Pick<MachineDefinition, 'ipAddress'>>) {
+	if (process.env.UMBREL_ANDROID_TERMUX === '1') return '10.0.2.15'
 	const used = new Set(definitions.map(({ipAddress}) => ipAddress).filter(Boolean))
 	for (let host = MACHINE_GUEST_FIRST_ADDRESS; host <= MACHINE_GUEST_LAST_ADDRESS; host++) {
 		const candidate = `${MACHINE_NETWORK_PREFIX}.${host}`

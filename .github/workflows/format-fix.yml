@@ -1,0 +1,68 @@
+name: Fix formatting
+
+on:
+  push:
+    branches:
+      - feature/android-termux-machines-safe-updater
+    paths:
+      - .github/workflows/format-fix.yml
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v5
+        with:
+          ref: feature/android-termux-machines-safe-updater
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 26
+      - name: Format backend files
+        working-directory: packages/umbreld
+        run: |
+          npx --yes prettier@3.3.3 --write \
+            source/index.ts \
+            source/modules/migration/migration.ts \
+            source/modules/system/routes.ts \
+            source/modules/system/system.ts \
+            source/modules/update/routes.ts \
+            source/platforms/android-termux/compat/drivelist.ts
+      - name: Install UI formatter plugins
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ui-format" --no-save --ignore-scripts --no-audit --no-fund \
+            prettier@3.8.1 \
+            @ianvs/prettier-plugin-sort-imports@4.7.1 \
+            prettier-plugin-css-order@2.2.0 \
+            prettier-plugin-tailwindcss@0.7.2
+          ln -s "$RUNNER_TEMP/ui-format/node_modules" packages/ui/node_modules
+      - name: Format UI files
+        working-directory: packages/ui
+        run: |
+          "$RUNNER_TEMP/ui-format/node_modules/.bin/prettier" --write \
+            src/utils/logs.ts \
+            vite.config.ts
+      - name: Commit formatting changes
+        run: |
+          if git diff --quiet; then
+            echo "No formatting changes needed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add \
+            packages/umbreld/source/index.ts \
+            packages/umbreld/source/modules/migration/migration.ts \
+            packages/umbreld/source/modules/system/routes.ts \
+            packages/umbreld/source/modules/system/system.ts \
+            packages/umbreld/source/modules/update/routes.ts \
+            packages/umbreld/source/platforms/android-termux/compat/drivelist.ts \
+            packages/ui/src/utils/logs.ts \
+            packages/ui/vite.config.ts
+          git commit -m "style: format files flagged by CI"
+          git push origin HEAD:feature/android-termux-machines-safe-updater

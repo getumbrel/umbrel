@@ -6,6 +6,7 @@ import fse from 'fs-extra'
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
 import type Umbreld from '../../index.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import type {FileChangeEvent} from './watcher.ts'
 
 const mocks = vi.hoisted(() => {
@@ -46,7 +47,29 @@ afterEach(async () => {
 	vi.useRealTimers()
 })
 
-test('watcher health does not fail behind a busy consumer queue', async () => {
+test.runIf(isAndroidTermux)('uses periodic file-index reconciliation instead of Watchman on Termux', async () => {
+	const logger = {error: vi.fn(), log: vi.fn(), verbose: vi.fn()}
+	const umbreld = {
+		eventBus: {emitFileChanges: vi.fn()},
+		files: {
+			virtualToSystemPath: vi.fn(async () => '/tmp/home'),
+			virtualToSystemPathUnsafe: vi.fn(() => '/tmp/home'),
+		},
+		logger: {createChildLogger: () => logger},
+	} as unknown as Umbreld
+	const filesWatcher = new Watcher(umbreld, {paths: ['/Home']})
+	cleanups.push(() => filesWatcher.stop())
+
+	await filesWatcher.start()
+	expect(mocks.subscribe).not.toHaveBeenCalled()
+	expect(logger.log).toHaveBeenCalledWith(
+		expect.stringContaining('Watchman disabled on Android/Termux; file-index periodic reconciliation remains enabled'),
+	)
+	await filesWatcher.stop()
+	expect(mocks.shutdown).not.toHaveBeenCalled()
+})
+
+test.skipIf(isAndroidTermux)('watcher health does not fail behind a busy consumer queue', async () => {
 	const root = await mkdtemp(nodePath.join(tmpdir(), 'watcher-unit-'))
 	cleanups.push(() => rm(root, {recursive: true, force: true}))
 	const home = nodePath.join(root, 'home')
@@ -98,7 +121,7 @@ test('watcher health does not fail behind a busy consumer queue', async () => {
 	expect(unsubscribe).toHaveBeenCalledOnce()
 })
 
-describe('Watchman recovery', () => {
+describe.skipIf(isAndroidTermux)('Watchman recovery', () => {
 	const interval = 5 * 60 * 1000
 	const timeout = 30 * 1000
 

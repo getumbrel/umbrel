@@ -2,6 +2,7 @@ import {z} from 'zod'
 import semver from 'semver'
 
 import {NativeTlsHostnameSuffixesSchema} from './native-tls.ts'
+import {AppRuntimeComponentsSchema} from './runtime-components.ts'
 
 // TODO: this is used outside of the apps module, move it somewhere more appropriate
 export type ProgressStatus = {
@@ -134,6 +135,8 @@ export const AppManifestSchema = z.object({
 		.optional(),
 	folderAccess: z.array(AppManifestFolderAccessSchema).optional(),
 	environment: z.array(AppManifestEnvironmentVariableSchema).optional(),
+	// Optional per-component execution targets for hybrid Android/Termux apps.
+	runtimeComponents: AppRuntimeComponentsSchema.optional(),
 })
 
 export type AppManifest = z.infer<typeof AppManifestSchema>
@@ -163,6 +166,15 @@ export function validateManifest(parsed: unknown): AppManifest {
 		throw new Error('invalid manifest')
 	}
 	parsed.manifestVersion = tryNormalizeVersion(parsed.manifestVersion)
+	if (parsed.runtimeComponents !== undefined) {
+		const runtimeComponents = AppRuntimeComponentsSchema.safeParse(parsed.runtimeComponents)
+		if (!runtimeComponents.success) {
+			throw new Error(
+				`invalid manifest runtimeComponents: ${runtimeComponents.error.issues.map((issue) => issue.message).join('; ')}`,
+			)
+		}
+		parsed.runtimeComponents = runtimeComponents.data
+	}
 	if (parsed.storage !== undefined) {
 		const storage = z
 			.object({dataRoot: z.literal('data')})

@@ -26,6 +26,7 @@ import Auth from './modules/auth/auth.ts'
 import Mcp, {type McpStoreSettings} from './modules/mcp/mcp.ts'
 import Photos, {type PhotoBackupSource, type PhotoBackupSourceRemoval} from './modules/photos/photos.ts'
 import Search from './modules/search/search.ts'
+import {isAndroidTermux, logAndroidTermuxCapabilities} from './platforms/android-termux.ts'
 
 import type {CloudStore} from './modules/files/cloud-types.ts'
 
@@ -245,6 +246,52 @@ export default class Umbreld {
 		this.logger.log(`port:          ${this.port}`)
 		this.logger.log(`logLevel:      ${this.logLevel}`)
 		this.logger.log()
+
+		// Android/Termux runs the original Umbreld HTTP + tRPC server with a
+		// deliberately limited startup profile. Never run UmbrelOS boot hooks,
+		// migrations that can reboot the host, LAN ingress/nftables, or host
+		// service managers against the Android host.
+		if (isAndroidTermux) {
+			logAndroidTermuxCapabilities(this.logger)
+			await fse.ensureDir(this.dataDirectory)
+			if (!(await this.store.get('settings.releaseChannel'))) {
+				await this.store.set('settings.releaseChannel', this.version.includes('-beta') ? 'beta' : 'stable')
+			}
+
+			// Seed the same harmless first-boot defaults that the normal Apps and
+			// AppStore startup paths create. The Android profile intentionally does
+			// not start the Docker app environment or expose host app controls.
+			if ((await this.store.get('apps')) === undefined) await this.store.set('apps', [])
+			if ((await this.store.get('appRepositories')) === undefined)
+				await this.store.set('appRepositories', [UMBREL_APP_STORE_REPO])
+			if ((await this.store.get('torEnabled')) === undefined) await this.store.set('torEnabled', false)
+			if ((await this.store.get('recentlyOpenedApps')) === undefined) await this.store.set('recentlyOpenedApps', [])
+
+			// Files.start() also launches Linux-only services (Samba, mount
+			// watchers and external storage). Create only its harmless directory
+			// roots here so the original Files API can browse its own folders.
+			await Promise.all([...this.files.baseDirectories.values()].map((path) => fse.ensureDir(path)))
+			await fse.ensureDir(`${this.dataDirectory}/trash-meta`)
+
+			await this.auth.start()
+			await this.user.start()
+
+			// Cloud's protection gate is required by read-only dashboard queries.
+			// Start its manager in background mode; this does not start Files,
+			// external mounts, Samba, or Docker.
+			await this.files.cloud.start({background: true}).catch((error) => {
+				this.logger.error('Failed to initialise Cloud compatibility state', error)
+			})
+			// Sync the official app registry, then load installed app records. Apps.start()
+			// skips Docker on Termux and starts only apps with explicit runtimeComponents.
+			await this.appStore.start()
+			await this.apps.start()
+
+			await this.server.start()
+			this.logger.log('Original Umbreld tRPC server started in Android compatibility mode')
+			this.logger.log('Docker apps, host hardware controls, LAN ingress and OS migrations are not started')
+			return
+		}
 
 		// If we've successfully booted then commit to the current OS partition
 		await commitOsPartition(this)

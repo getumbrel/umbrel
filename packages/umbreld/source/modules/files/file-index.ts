@@ -100,6 +100,7 @@ export default class FileIndex {
 	#workerGeneration = 0
 	#workerThreadId?: number
 	#workerReady = false
+	#workerFailureReason?: string
 	#readyWaiter?: ReadyWaiter
 	#launch?: Promise<void>
 	#restartTimer?: ReturnType<typeof setTimeout>
@@ -209,7 +210,9 @@ export default class FileIndex {
 		this.#workerReady = false
 		worker.on('message', (message: FileIndexWorkerOutboundMessage) => this.#handleMessage(worker, generation, message))
 		worker.on('error', (error) => {
-			if (this.#worker === worker && !this.#stopping) this.logger.error('File index worker error', error)
+			if (this.#worker !== worker || this.#stopping) return
+			this.#workerFailureReason = error.message
+			this.logger.error('File index worker error', error)
 		})
 		worker.once('exit', (code) => this.#handleExit(worker, generation, code))
 
@@ -253,6 +256,7 @@ export default class FileIndex {
 		if (this.#worker !== worker || this.#workerGeneration !== generation) return
 		switch (message.type) {
 			case 'ready':
+				this.#workerFailureReason = undefined
 				this.#workerThreadId = message.threadId
 				if (this.#readyWaiter?.generation === generation) {
 					this.#readyWaiter.resolve()
@@ -286,7 +290,10 @@ export default class FileIndex {
 	}
 
 	#handleExit(worker: Worker, generation: number, code: number) {
-		const error = new Error(`File index worker exited with code ${code}`)
+		const reason = this.#workerFailureReason
+		const error = new Error(
+			`File index worker exited with code ${code}${reason ? `: ${reason}` : ''}`,
+		)
 		if (!this.#detachWorker(worker, generation, error)) return
 		if (!this.#stopping) {
 			this.logger.error('File index worker stopped unexpectedly', error)
@@ -322,9 +329,20 @@ export default class FileIndex {
 		}, delay)
 	}
 
-	#request<T>(method: FileIndexRequestMethod, args: unknown[]): Promise<T> {
+	async #request<T>(method: FileIndexRequestMethod, args: unknown[]): Promise<T> {
+		// Files starts the index worker in the background so Umbrel boot does not
+		// wait for a large first scan. Photos can be queried during that window;
+		// wait for the in-flight launch instead of returning a transient
+		// "worker unavailable" error to every early Photos request.
+		if (!this.#workerReady && this.#launch) await this.#launch
 		const worker = this.#worker
-		if (!worker || !this.#workerReady) return Promise.reject(new Error('File index worker is unavailable'))
+		if (!worker || !this.#workerReady) {
+			throw new Error(
+				this.#workerFailureReason
+					? `File index worker is unavailable: ${this.#workerFailureReason}`
+					: 'File index worker is unavailable',
+			)
+		}
 		return this.#requestFor(worker, this.#workerGeneration, method, args) as Promise<T>
 	}
 

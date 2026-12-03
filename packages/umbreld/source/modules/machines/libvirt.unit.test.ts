@@ -371,6 +371,33 @@ describe('machine firewall', () => {
 		execaMock.mock.calls
 			.filter(([called, args]) => called === command && args?.join(' ').startsWith(prefix))
 			.map(([, args]) => args!.join(' '))
+
+	test('skips libvirt network creation on the direct Termux QEMU backend', async () => {
+		const previous = process.env.UMBREL_ANDROID_TERMUX
+		process.env.UMBREL_ANDROID_TERMUX = '1'
+		vi.resetModules()
+		try {
+			const {default: TermuxLibvirt} = await import('./libvirt.ts')
+			const libvirt = new TermuxLibvirt({
+				logger: {createChildLogger: () => ({log: vi.fn(), error: vi.fn()})},
+			} as unknown as Umbreld)
+
+			execaMock.mockClear()
+			await libvirt.reconcileNetwork([])
+			expect(execaMock).not.toHaveBeenCalled()
+			await expect(libvirt.joinLan(definition({networkMode: 'bridged'}))).rejects.toThrow(
+				'[termux-vm-bridged-network-unsupported]',
+			)
+			await expect(libvirt.attachUsbDevice('machine', {bus: 1, device: 2})).rejects.toThrow(
+				'[termux-vm-usb-passthrough-unsupported]',
+			)
+			expect(execaMock).not.toHaveBeenCalled()
+		} finally {
+			if (previous === undefined) delete process.env.UMBREL_ANDROID_TERMUX
+			else process.env.UMBREL_ANDROID_TERMUX = previous
+			vi.resetModules()
+		}
+	})
 	const mockFirewall = ({
 		dockerUser = ['-N DOCKER-USER'],
 		nftDockerUser = '',
