@@ -92,7 +92,9 @@ export function sshLogin(
 			host: '127.0.0.1',
 			port: umbreld.vm.sshPort,
 			username,
-			readyTimeout: 60_000,
+			// The time for the whole login, every way in that is tried included.
+			// Three of them take an emulated Pi most of a minute.
+			readyTimeout: 180_000,
 			authHandler: (methodsLeft, partialSuccess, next) => {
 				if (methodsLeft) offered = methodsLeft
 				attempt++
