@@ -171,6 +171,7 @@ test('suggests that someone unnamed is someone named, unless the two are seen to
 		11: [anna()],
 		12: [anna()],
 		13: [anna()],
+		14: [anna(0.8)],
 	})
 	const person = (name: string) => {
 		database.prepare("INSERT INTO umbrel.photos_people(id, account_id, created_at) VALUES (?, 'owner', 1)").run(name)
@@ -194,6 +195,7 @@ test('suggests that someone unnamed is someone named, unless the two are seen to
 	before(10, 1)
 	before(10, 2)
 	before(11)
+	before(14)
 	// Beside her in a frame: someone else, however alike
 	const beside = person('beside')
 	beside(10, 3)
@@ -209,13 +211,15 @@ test('suggests that someone unnamed is someone named, unless the two are seen to
 	).toEqual([
 		// Her clearest stills, the clearest first
 		{person: {id: 'anna', name: 'Anna'}, candidate: 'again', faces: [id(7), id(5), id(6)]},
-		{person: {id: 'anna', name: 'Anna'}, candidate: 'before', faces: [id(11)]},
+		{person: {id: 'anna', name: 'Anna'}, candidate: 'before', faces: [id(11), id(14)]},
 	])
 
 	// Votes are counted once and kept until either file they are counted from
 	// is written to. In the trash, someone's pictures are nobody's, and back
 	// out of it they are theirs, with the votes as they were (here, where
-	// moving a picture writes to neither).
+	// moving a picture writes to neither). Without it they are in one video and
+	// one picture: too few to be someone, however many frames of the video they
+	// are in.
 	const suggested = () => suggestions(database, 'owner').map(({candidate}) => candidate.id)
 	moveTo('trash', 11)
 	expect(suggested()).toEqual(['again'])

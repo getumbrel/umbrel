@@ -41,10 +41,12 @@ const SAME_PERSON = 0.38
 // and one who has only been seen a few times this much. With little to go on
 // an average is one or two faces, and whoever joins it shapes who it becomes.
 const SAME_NEW_PERSON = 0.46
-// A person is someone seen at least this often, in more than one picture.
-// Everyone seen less is a stranger in the background, kept but not shown.
+// A person is someone seen at least this often, in at least this many
+// pictures. A video is looked at in several frames, and whoever is in a few
+// of them has still only been seen once. Everyone seen less is a stranger in
+// the background, kept but not shown.
 const MIN_FACES = 3
-const MIN_ITEMS = 2
+const MIN_ITEMS = 3
 // What the detector is this unsure of, or finds this small, is too often not
 // a face or too little of one to tell whose: it belongs to nobody
 const MIN_FACE_SCORE = 0.6
