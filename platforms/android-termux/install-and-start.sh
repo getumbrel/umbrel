@@ -100,6 +100,7 @@ mkdir -p "$MOBY_ROOT/dist" "$ENGINE_ROOT"
   GOOS=android GOARCH=arm64 CGO_ENABLED=0 GOWORK=off GOTOOLCHAIN=local go build -trimpath -o "$MOBY_ROOT/dist/termux-compose" ./cmd/termux-compose
 )
 chmod 755 "$MOBY_ROOT/dist/termux-engine" "$MOBY_ROOT/dist/termux-compose"
+install -m 0755 "$MOBY_ROOT/dist/termux-compose" "$PREFIX/bin/termux-compose"
 say "Moby ARM64 compilado: termux-engine e termux-compose."
 
 say "Verificando dependências do Umbrel..."
