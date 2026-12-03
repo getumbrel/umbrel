@@ -466,17 +466,20 @@ test('does not dispatch public work until worker initialization completes', asyn
 
 	const starting = index.start()
 	await vi.waitFor(() => expect(worker.messages).toContainEqual(expect.objectContaining({method: 'setRoots'})))
-	await expect(index.searchCandidates('/Home', 'photo', 10)).rejects.toThrow('File index worker is unavailable')
-	await expect(index.recentCandidates('/Home', 10)).rejects.toThrow('File index worker is unavailable')
+	const search = index.searchCandidates('/Home', 'photo', 10)
+	const recent = index.recentCandidates('/Home', 10)
+	const thumbnail = index.ensureThumbnail('/data/photo.jpg')
 	await expect(index.directorySizes(['/Home'])).resolves.toStrictEqual([])
 	await expect(index.movePathRequired('/home/source', '/home/destination')).rejects.toThrow('[file-index-unavailable]')
-	await expect(index.ensureThumbnail('/data/photo.jpg')).rejects.toThrow('File index worker is unavailable')
 	await expect(index.getExistingThumbnail('/data/photo.jpg')).resolves.toBeUndefined()
 	index.scheduleFullReconciliation('boot-race')
 	expect(worker.messages.some((message) => message.type === 'request' && message.method === 'searchCandidates')).toBe(
 		false,
 	)
 	expect(worker.messages.some((message) => message.type === 'request' && message.method === 'recentCandidates')).toBe(
+		false,
+	)
+	expect(worker.messages.some((message) => message.type === 'request' && message.method === 'ensureThumbnail')).toBe(
 		false,
 	)
 	expect(worker.messages.some((message) => message.type === 'request' && message.method === 'directorySizes')).toBe(
@@ -486,8 +489,9 @@ test('does not dispatch public work until worker initialization completes', asyn
 
 	worker.release('setRoots')
 	await starting
-	await expect(index.searchCandidates('/Home', 'photo', 10)).resolves.toStrictEqual([])
-	await expect(index.recentCandidates('/Home', 10)).resolves.toStrictEqual([])
+	await expect(search).resolves.toStrictEqual([])
+	await expect(recent).resolves.toStrictEqual([])
+	await expect(thumbnail).resolves.toBeUndefined()
 })
 
 test('stops without waiting for a worker stalled during boot', async () => {
