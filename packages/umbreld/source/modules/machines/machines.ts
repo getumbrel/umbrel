@@ -2025,10 +2025,10 @@ export default class Machines {
 		const commandOptions = signal
 			? installCommandOptions(signal, MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS)
 			: {timeout: MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS}
-		const {stdout: passwordHash} = await execa('mkpasswd', ['--method=sha-512', '--stdin'], {
-			...commandOptions,
-			input: password,
-		})
+		const androidTermux = process.env.UMBREL_ANDROID_TERMUX === '1'
+		const {stdout: passwordHash} = androidTermux
+			? await execa('openssl', ['passwd', '-6', '-stdin'], {...commandOptions, input: password})
+			: await execa('mkpasswd', ['--method=sha-512', '--stdin'], {...commandOptions, input: password})
 		const seedDirectory = nodePath.join(directory, 'media')
 		await fse.ensureDir(seedDirectory)
 		const userData = renderCloudInitUserData(definition.username!, passwordHash.trim(), provisioning, completionUrl)
