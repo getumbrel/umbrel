@@ -56,6 +56,10 @@ sync_repo(){
     return
   fi
   [[ "$(git -C "$dir" remote get-url origin)" == "$url" ]] || fail "O remoto de $label é diferente do esperado. Nenhum arquivo foi substituído."
+  if [[ "$(git -C "$dir" config --get core.sparseCheckout 2>/dev/null || true)" == "true" ]]; then
+    say "Convertendo o checkout parcial de $label em repositório completo..."
+    git -C "$dir" sparse-checkout disable
+  fi
   if [[ -n "$(git -C "$dir" status --porcelain)" ]]; then
     say "Guardando temporariamente alterações locais de $label..."
     git -C "$dir" stash push -m "umbrel-mobile-installer-backup-$(date +%Y%m%d-%H%M%S)" -- .
