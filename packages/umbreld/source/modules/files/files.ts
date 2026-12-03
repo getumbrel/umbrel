@@ -31,6 +31,7 @@ import {copyWithProgress} from '../utilities/copy-with-progress.ts'
 import getLiveDirectorySize from '../utilities/get-directory-size.ts'
 
 import {getDiskUsageByPath} from '../system/system.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 
 import Watcher from './watcher.ts'
 import Recents from './recents.ts'
@@ -200,6 +201,9 @@ export default class Files {
 			logger: umbreld.logger.createChildLogger('files:file-index'),
 			hiddenFiles: this.hiddenFiles,
 			hiddenExtensions: this.hiddenExtensions,
+			// Without Watchman on Termux, reconcile more often so Photos and file
+			// listings discover changes without waiting for the desktop default.
+			reconciliationIntervalMs: isAndroidTermux ? 5 * 60 * 1000 : undefined,
 			release: umbreld.version,
 			onPhotosChange: (accountIds) => this.#umbreld.eventBus.emit('photos:change', {accountIds}),
 			onPhotosIndexingProgress: (progress) => {
