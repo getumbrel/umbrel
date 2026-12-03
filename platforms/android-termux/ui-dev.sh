@@ -60,6 +60,17 @@ if [[ "${UMBREL_USE_REAL_BACKEND:-0}" == "1" ]]; then
   fi
 
   (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import.meta.resolve('arg')" >/dev/null 2>&1) || fail "O pacote 'arg' continua indisponível após a instalação. Verifique packages/umbreld/node_modules."
+
+  # better-sqlite3 is required by Umbrel Photos' file-index worker. npm 12
+  # blocks native install scripts unless explicitly allowed, so build this
+  # dependency on-device when its Android/ARM64 binding is missing.
+  if ! (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import DB from 'better-sqlite3'; const db=new DB(':memory:'); db.close()" >/dev/null 2>&1); then
+    say "Compilando better-sqlite3 para Android ARM64 (necessário para o índice do Photos)..."
+    [[ -d "$PREFIX/include/node" ]] || fail "Headers do Node não encontrados em $PREFIX/include/node. Reinstale nodejs-lts pelo pkg."
+    (cd "$ROOT/packages/umbreld" && npm_config_nodedir="$PREFIX" npm rebuild better-sqlite3 --build-from-source --foreground-scripts --allow-scripts=better-sqlite3) || fail "Não foi possível compilar better-sqlite3 neste Android. O Photos continuará desativado; veja o erro de compilação acima."
+    (cd "$ROOT/packages/umbreld" && node --input-type=module -e "import DB from 'better-sqlite3'; const db=new DB(':memory:'); db.close()") || fail "better-sqlite3 foi compilado, mas não carrega no Node/Android."
+    say "better-sqlite3 compilado e carregando corretamente."
+  fi
   say "Iniciando o backend ORIGINAL do Umbreld em modo Android..."
   # The mobile frontend runs as Vite on port 3000. Tell Umbreld to proxy
   # dashboard requests to it instead of looking for a bundled UI under
