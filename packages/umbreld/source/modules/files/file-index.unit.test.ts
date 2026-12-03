@@ -139,6 +139,36 @@ async function candidateNames(index: FileIndex, query: string, maxResults = 100)
 	return (await index.searchCandidates('/Home', query, maxResults)).map(({name}) => name).sort()
 }
 
+test('includes direct Android phone media roots in Photos and deduplicates identical files', async () => {
+	const {index, root, rootDirectory, homeDirectory} = await fixture()
+	const phoneDirectory = nodePath.join(rootDirectory, 'phone', 'DCIM')
+	await fse.ensureDir(phoneDirectory)
+	await Promise.all([
+		writeFile(nodePath.join(homeDirectory, 'home-only.jpg'), 'home-only'),
+		writeFile(nodePath.join(homeDirectory, 'duplicate-home.jpg'), 'same-bytes'),
+		writeFile(nodePath.join(phoneDirectory, 'camera-only.jpg'), 'camera-only'),
+		writeFile(nodePath.join(phoneDirectory, 'duplicate-phone.jpg'), 'same-bytes'),
+	])
+	const phoneRoot: FileIndexRoot = {
+		virtualPath: '/Phone/DCIM',
+		systemPath: phoneDirectory,
+		ownerId: 'owner',
+		kind: 'home',
+		searchEnabled: true,
+	}
+	await index.setRoots([root, phoneRoot])
+	await index.reconcileRoot('/Home', 'phone-media-test')
+	await index.reconcileRoot('/Phone/DCIM', 'phone-media-test')
+	await index.initializePhotos('owner')
+	index.startBackgroundReconciliation()
+	await pRetry(async () => expect(await index.photosIndexingState('owner')).toMatchObject({phase: 'ready'}), {
+		retries: 200,
+		minTimeout: 10,
+		maxTimeout: 20,
+	})
+	await expect(index.photosListItems('owner', {}, undefined, 10)).resolves.toMatchObject({total: 3})
+})
+
 test('uses one durable Umbrel database and a separate disposable file index', async () => {
 	const {index, dataDirectory} = await fixture()
 	expect(index.databasePath).toBe(nodePath.join(dataDirectory, 'file-index', 'index.db'))
