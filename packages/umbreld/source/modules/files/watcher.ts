@@ -7,6 +7,7 @@ import PQueue from 'p-queue'
 
 import type Umbreld from '../../index.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import Watchman, {
 	WatchmanFreshInstanceError,
 	WatchmanSubscriptionLostError,
@@ -86,6 +87,14 @@ export default class Watcher {
 		this.logger.log('Starting files watcher')
 		this.#started = true
 		this.#eventDispatchQueue.start()
+
+		// Termux does not ship Watchman or systemd. The file index performs
+		// periodic reconciliation on Android instead of repeatedly trying to
+		// launch an unavailable daemon.
+		if (isAndroidTermux) {
+			this.logger.log('Watchman disabled on Android/Termux; file-index periodic reconciliation remains enabled')
+			return
+		}
 
 		// Set system inotify limits
 		// https://facebook.github.io/watchman/docs/install#linux-inotify-limits
@@ -376,6 +385,7 @@ export default class Watcher {
 	}
 
 	async #shutdownWatchman() {
+		if (isAndroidTermux) return
 		this.logger.log('Shutting down watchman server')
 		const result = await $({
 			timeout: 5000,
