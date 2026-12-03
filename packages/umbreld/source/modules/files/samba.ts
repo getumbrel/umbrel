@@ -6,6 +6,7 @@ import {$} from 'execa'
 import PQueue from 'p-queue'
 
 import randomToken from '../utilities/random-token.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 
 import type Umbreld from '../../index.ts'
 import type {FileChangeEvent} from './watcher.ts'
@@ -116,6 +117,10 @@ export default class Samba {
 	}
 
 	async start() {
+		if (isAndroidTermux) {
+			this.logger.log('Skipping Samba on Android/Termux: systemd and host Samba services are unavailable')
+			return
+		}
 		this.logger.log('Starting samba')
 
 		// Recreate local identities and passdb entries after an OS update, and
@@ -137,6 +142,7 @@ export default class Samba {
 	}
 
 	async stop() {
+		if (isAndroidTermux) return
 		this.logger.log('Stopping samba')
 		this.#removeFileChangeListener?.()
 		await this.#appDirectories.stop()
