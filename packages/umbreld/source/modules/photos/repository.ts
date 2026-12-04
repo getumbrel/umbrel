@@ -1027,7 +1027,7 @@ export default class PhotosRepository {
 			})
 		}
 
-		for (const term of filter.query?.replaceAll('\0', '').normalize('NFC').trim().split(/\s+/).filter(Boolean) ?? []) {
+		for (const term of searchTerms(filter.query)) {
 			if (Array.from(term).length < 3) continue
 			const expression = ftsTrigramExpression(term)
 			queries.push({
@@ -1319,7 +1319,16 @@ export default class PhotosRepository {
 		this.#ensureSource(database, accountId)
 		this.syncPendingChanges(database)
 		const filter = {...request.filter, ...(request.placeIds?.length ? {placeIds: request.placeIds} : {})}
-		const named = this.listItems(database, accountId, {...filter, query: request.text}, undefined, request.limit)
+		// A name is looked up by the words of three characters or more: the
+		// index of names holds nothing shorter, and a shorter word is found only
+		// by reading every name in the library. With none that long, what was
+		// typed is found by what is in the photos alone.
+		const terms = searchTerms(request.text)
+		const words = terms.filter((term) => Array.from(term).length >= 3)
+		const named =
+			terms.length && !words.length
+				? {items: []}
+				: this.listItems(database, accountId, {...filter, query: words.join(' ')}, undefined, request.limit)
 		const where = filterQuery({...filter, query: undefined})
 		const rows = database
 			.prepare(
@@ -2584,7 +2593,7 @@ function filterQuery(filter: PhotoFilter): Query {
 		)
 		parameters.push(...places.parameters)
 	}
-	const terms = filter.query?.replaceAll('\0', '').normalize('NFC').trim().split(/\s+/).filter(Boolean) ?? []
+	const terms = searchTerms(filter.query)
 	for (const term of terms) {
 		if (Array.from(term).length >= 3) {
 			clauses.push(
@@ -2613,6 +2622,11 @@ function filterQuery(filter: PhotoFilter): Query {
 		}
 	}
 	return {sql: clauses.join(' AND '), parameters}
+}
+
+// The words of what was typed
+function searchTerms(text: string | undefined) {
+	return text?.replaceAll('\0', '').normalize('NFC').trim().split(/\s+/).filter(Boolean) ?? []
 }
 
 function isSimpleFilter(filter: PhotoFilter) {

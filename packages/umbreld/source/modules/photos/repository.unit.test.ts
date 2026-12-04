@@ -303,6 +303,15 @@ test('a search of Photos finds a photo by its name where nothing the models made
 		const found = repository.search(database, 'owner', {type: 'query', text: 'beach', scope: 'photos', limit: 10})
 		expect(found.map(({path}) => path)).toEqual(['/Home/beach.jpg'])
 		expect(repository.search(database, 'owner', {type: 'insights', path: '/Home/beach.jpg'})).toEqual({})
+
+		// Only by the words long enough to be looked up: a shorter one finds
+		// nothing by itself, and next to a longer one is not looked for
+		const paths = (text: string) =>
+			repository.search(database, 'owner', {type: 'query', text, scope: 'photos', limit: 10}).map(({path}) => path)
+		expect(paths('be')).toEqual([])
+		expect(paths('at beach')).toEqual(['/Home/beach.jpg'])
+		// With nothing typed, everything in the view as Photos lists it
+		expect(paths('')).toEqual(['/Home/forest.jpg', '/Home/beach.jpg'])
 	} finally {
 		durable.close()
 		database.close()
