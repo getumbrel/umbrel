@@ -18,7 +18,8 @@ describe('SSH settings in the dashboard', () => {
 	let failed = false
 	const key = createSshKey('satoshi@laptop')
 
-	const sshAccess = () => page.getByRole('switch', {name: 'SSH access'})
+	// The page's one switch, named by the title and description beside it
+	const sshAccess = () => page.getByRole('switch', {name: /Connect from another computer/})
 	const passwordLogin = () => page.getByRole('switch', {name: 'Password login'})
 	const publicKey = () => page.getByRole('textbox', {name: 'Public key'})
 
@@ -55,7 +56,7 @@ describe('SSH settings in the dashboard', () => {
 		await page.waitForURL('http://127.0.0.1/')
 
 		await page.goto('http://127.0.0.1/settings/advanced')
-		const ssh = page.getByRole('button', {name: /Log in to umbrelOS from another computer/})
+		const ssh = page.getByRole('button', {name: /Connect from another computer/})
 		await ssh.getByText('Off', {exact: true}).waitFor()
 
 		await ssh.click()
@@ -67,9 +68,9 @@ describe('SSH settings in the dashboard', () => {
 	test('turning SSH on starts it, with nothing let in yet', async () => {
 		await sshAccess().click()
 
-		// The command to log in with, and that there is no way to yet
-		await page.locator('input[value="ssh umbrel@umbrel.local"]').waitFor()
-		await page.getByText('Nothing can log in yet').waitFor()
+		// That there is no way to log in yet, in place of the command to log in with
+		await page.getByText('No one can log in yet').waitFor()
+		expect(await page.getByText('ssh umbrel@umbrel.local').count()).toBe(0)
 		expect(await passwordLogin().isChecked()).toBe(false)
 
 		const login = await sshLoginWhenListening(umbreld, [{password}])
@@ -97,14 +98,16 @@ describe('SSH settings in the dashboard', () => {
 		const {authorizedKeys} = await umbreld.client.system.getSshSettings.query()
 		expect(authorizedKeys).toHaveLength(1)
 		await page.getByText(authorizedKeys[0].fingerprint).waitFor()
-		await page.getByText('Nothing can log in yet').waitFor({state: 'detached'})
+		// With a way in, the command to log in with takes its place
+		await page.getByText('No one can log in yet').waitFor({state: 'detached'})
+		await page.getByText('ssh umbrel@umbrel.local').waitFor()
 
 		const login = await sshLoginWhenListening(umbreld, [{password}, {key: key.private}])
 		expect(login.accepted).toBe(1)
 	})
 
-	test('password login is marked as not recommended, and lets the password in', async () => {
-		await page.getByText('Not recommended').waitFor()
+	test('password login is marked as less secure, and lets the password in', async () => {
+		await page.getByText("It's less secure").waitFor()
 		await passwordLogin().click()
 
 		// The key gets in until the password does, so no login is ever turned away
@@ -131,7 +134,8 @@ describe('SSH settings in the dashboard', () => {
 		await sshAccess().click()
 
 		await expect.poll(() => sshIsListening(umbreld), {timeout: 30_000}).toBe(false)
-		await page.getByText('Nothing can log in to umbrelOS over SSH').waitFor()
+		// Everything that came with turning it on goes with it
+		await page.getByRole('button', {name: 'Add an SSH key'}).waitFor({state: 'detached'})
 		expect(await umbreld.client.system.getSshSettings.query()).toMatchObject({enabled: false})
 	})
 })

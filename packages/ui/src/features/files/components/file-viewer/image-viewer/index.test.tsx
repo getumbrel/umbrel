@@ -90,6 +90,10 @@ test('an SVG held in memory is shown from a data: URL, never from its object URL
 		blob: new Blob(['<svg/>']),
 		url: 'blob:test/1',
 	})
-	expect(container.querySelector('img')?.getAttribute('src')).toBe(`data:image/svg+xml;base64,${btoa('<svg/>')}`)
+	// A FileReader reads it, which can take longer than a turn on a busy machine
+	await vi.waitFor(async () => {
+		await act(async () => {})
+		expect(container.querySelector('img')?.getAttribute('src')).toBe(`data:image/svg+xml;base64,${btoa('<svg/>')}`)
+	})
 	await unmount()
 })
