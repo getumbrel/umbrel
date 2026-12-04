@@ -13,7 +13,8 @@ export type RouteParameters = {
 // it (see useOnlyMine). It narrows every view of the library as a whole, and
 // not an album, which is what was put in it whoever by, nor a source, which
 // is whose photos they are already, nor a person, who is counted and shown
-// on People by every photo they are in. The same whether the route names
+// on People by every photo they are in, nor Hidden, which is what the account
+// itself put away and is always all of it. The same whether the route names
 // the album or source or a search does.
 export function composeRouteFilter(
 	{section, sourceId, albumId, personId}: RouteParameters,
@@ -21,7 +22,13 @@ export function composeRouteFilter(
 	mapBounds?: MapBounds,
 	onlyMine = false,
 ): ItemFilter {
-	const whole = !albumId && !sourceId && !personId && !searchFilter.albumIds?.length && !searchFilter.sourceIds?.length
+	const whole =
+		!albumId &&
+		!sourceId &&
+		!personId &&
+		section !== 'hidden' &&
+		!searchFilter.albumIds?.length &&
+		!searchFilter.sourceIds?.length
 	const fixed: ItemFilter = {
 		...(onlyMine && whole ? {mine: true} : {}),
 		...(isFilterSection(section) ? SECTION_FILTERS[section] : {}),
@@ -49,6 +56,7 @@ export function isWholeLibrary(filter: ItemFilter) {
 		filter.subKind === undefined &&
 		filter.favorite === undefined &&
 		!filter.deleted &&
+		!filter.hidden &&
 		!filter.sourceIds?.length &&
 		!filter.albumIds?.length &&
 		!filter.personIds?.length &&

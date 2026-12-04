@@ -46,7 +46,7 @@ import {tw} from '@/utils/tw'
 // page's own controls there but an album's Share (see SharePill).
 export function useViewPeople() {
 	const {albumId, sourceId, personId} = useParams()
-	const {isTimeline, isMap} = useBarRoute()
+	const {isTimeline, isMap, inHidden} = useBarRoute()
 	const me = useMe()
 	const {data: albums} = useAlbums({enabled: Boolean(albumId)})
 	const sharers = useSharers()
@@ -58,8 +58,9 @@ export function useViewPeople() {
 		return album.sharedWith.length > 0 ? ({kind: 'own', album} as const) : undefined
 	}
 	// A source is one account's photos already, a person is shown by every
-	// photo they are in, and Deleted is only ever one's own
-	if (sourceId || personId) return undefined
+	// photo they are in, and Deleted is only ever one's own. Hidden is what
+	// the account itself put away, whoever's it is, and is always all of it.
+	if (sourceId || personId || inHidden) return undefined
 	return (isTimeline || isMap) && sharers.length > 0 ? ({kind: 'library', me, sharers} as const) : undefined
 }
 

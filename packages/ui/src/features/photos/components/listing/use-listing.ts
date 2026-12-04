@@ -1,11 +1,12 @@
 import {useCallback, useEffect, useMemo, useRef} from 'react'
 import {useLocation, useParams} from 'react-router-dom'
 
+import {usePhotosHidden} from '@/features/photos/components/hidden-context'
 import {isWholeLibrary} from '@/features/photos/components/listing/route-filter'
 import {planSearch, type SearchChip, type SearchPlan} from '@/features/photos/components/search/plan'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {sectionPath} from '@/features/photos/constants'
-import {useItems, type Item, type ItemFilter} from '@/features/photos/hooks/use-items'
+import {listKey, useItems, type Item, type ItemFilter} from '@/features/photos/hooks/use-items'
 import {useLibraryStatus} from '@/features/photos/hooks/use-library'
 import {useSmartSearch} from '@/features/photos/hooks/use-search'
 import {useOnlyMine} from '@/features/photos/hooks/use-sharing'
@@ -28,6 +29,10 @@ const NO_SNIPPETS: ReadonlyMap<string, SearchSnippetText> = new Map()
 export function useSearchPlan(): SearchPlan {
 	const {section, sourceId, albumId, personId} = useParams()
 	const {search, mapArea} = usePhotosView()
+	// Hidden narrowed to one of the people always hidden is their photos in it,
+	// as a person's page is their photos in the library
+	const {person: hiddenPerson} = usePhotosHidden()
+	const narrowedTo = personId ?? (section === 'hidden' ? hiddenPerson : undefined)
 	const smart = useSmartSearch()
 	// Only on the map: the page come to from it renders once before the map
 	// has taken its area away
@@ -37,14 +42,14 @@ export function useSearchPlan(): SearchPlan {
 	return useMemo(
 		() =>
 			planSearch({
-				route: {section, sourceId, albumId, personId},
+				route: {section, sourceId, albumId, personId: narrowedTo},
 				text: search.appliedText,
 				tokens: search.tokens,
 				smart,
 				map: onMap ? {bounds: mapBounds} : undefined,
 				onlyMine,
 			}),
-		[section, sourceId, albumId, personId, search.appliedText, search.tokens, smart, onMap, mapBounds, onlyMine],
+		[section, sourceId, albumId, narrowedTo, search.appliedText, search.tokens, smart, onMap, mapBounds, onlyMine],
 	)
 }
 
@@ -54,6 +59,12 @@ export function useRouteFilter(): ItemFilter {
 	const plan = useSearchPlan()
 	return plan.mode === 'timeline' ? plan.filter : plan.fallback
 }
+
+// What names Hidden's list whoever it is narrowed to. Hidden narrowed to one of
+// the people always hidden, or given back whole, is the same photos, fewer or
+// more: one list to the grid, whose tiles that stay keep their place on the
+// way (see Timeline), and never a spinner between the two.
+export const hiddenListKey = (filter: ItemFilter) => listKey({...filter, personIds: undefined})
 
 export type Listing = {
 	// 'timeline': newest first, date headers, pages. 'ranked': a search's
@@ -115,7 +126,9 @@ export function holdsRankedAnswer(previous: string, next: string) {
 export function useListing({enabled = true, owner = false}: {enabled?: boolean; owner?: boolean} = {}): Listing {
 	const plan = useSearchPlan()
 	const {search} = usePhotosView()
-	const wantsRanked = plan.mode === 'ranked'
+	// Hidden is searched only while it is unlocked, as its list is asked for (see useItems)
+	const {unlocked} = usePhotosHidden()
+	const wantsRanked = plan.mode === 'ranked' && (!plan.filter.hidden || unlocked)
 	const rankedInput = wantsRanked
 		? {query: plan.query, scope: 'photos' as const, limit: RANKED_LIMIT, filter: plan.filter, placeIds: plan.placeIds}
 		: {query: '', scope: 'photos' as const, limit: RANKED_LIMIT}
@@ -152,7 +165,15 @@ export function useListing({enabled = true, owner = false}: {enabled?: boolean; 
 	// an answer: a later page or a refresh that fails leaves the one on screen.
 	const ranked = wantsRanked && !rankedQuery.isLoadingError
 	const filter = wantsRanked ? plan.fallback : plan.filter
-	const list = useItems(filter, {enabled: enabled && !ranked, keepPrevious: search.active, owner})
+	// Hidden being narrowed keeps what it showed until the fewer are in (see hiddenListKey)
+	const searching = search.active
+	const holds = useCallback(
+		(previous: ItemFilter) =>
+			searching ||
+			(filter.hidden === true && previous.hidden === true && hiddenListKey(previous) === hiddenListKey(filter)),
+		[searching, filter],
+	)
+	const list = useItems(filter, {enabled: enabled && !ranked, keepPrevious: holds, owner})
 
 	const pages = rankedQuery.data?.pages
 	// What the search understood and how much it found are the same on every page

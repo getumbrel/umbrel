@@ -457,6 +457,86 @@ test('a favourite is one’s own, of one’s own or of what is shared', async ()
 	expect(f.repository.summary(f.database, 'alice').counts.favorites).toBe(0)
 })
 
+test('what is hidden is shared with no one, and what is shared is hidden for oneself alone', async () => {
+	const f = await device(['alice', 'bob', 'carol'])
+	f.add('alice', 1, 2, 3)
+	f.share('alice', {type: 'shareLibrary', accountId: 'bob'})
+	const trip = f.album('alice', 'Trip', 1, 2)
+	f.share('alice', {type: 'shareAlbum', albumId: trip, accountId: 'carol'})
+	expect(f.library('bob')).toEqual(['1@alice', '2@alice', '3@alice'])
+	expect(f.library('carol')).toEqual(['1@alice', '2@alice'])
+
+	// Alice hides one: it leaves everyone she shared it with, however she did
+	expect(f.repository.setHidden(f.database, 'alice', [id(1)], true)).toBe(1)
+	expect(f.library('alice')).toEqual(['2', '3'])
+	expect(f.library('alice', {hidden: true})).toEqual(['1'])
+	expect(f.library('bob')).toEqual(['2@alice', '3@alice'])
+	expect(f.library('bob', {hidden: true})).toEqual([])
+	expect(f.library('carol')).toEqual(['2@alice'])
+	expect(f.library('carol', {albumIds: [trip]})).toEqual(['2@alice'])
+	expect(f.repository.listAlbums(f.database, 'carol')[0]!.count).toBe(1)
+	// ... who can no longer read it, even with Hidden open, and have nothing hidden
+	expect(f.repository.resolveItems(f.database, 'bob', [id(1)], true)).toEqual([])
+	expect(f.repository.hasHidden(f.database, 'bob')).toBe(false)
+	expect(
+		f.database.prepare('SELECT COUNT(*) FROM photos_library_items WHERE content_hash = ?').pluck().get(hash(1)),
+	).toBe(1)
+
+	// Brought back, it is where it was for everyone
+	expect(f.repository.setHidden(f.database, 'alice', [id(1)], false)).toBe(1)
+	expect(f.library('bob')).toEqual(['1@alice', '2@alice', '3@alice'])
+	expect(f.library('carol', {albumIds: [trip]})).toEqual(['1@alice', '2@alice'])
+
+	// Bob hides one of Alice's for himself: it is still hers, and still Carol's
+	expect(f.repository.setHidden(f.database, 'bob', [id(2)], true)).toBe(1)
+	expect(f.library('bob')).toEqual(['1@alice', '3@alice'])
+	expect(f.library('bob', {hidden: true})).toEqual(['2@alice'])
+	expect(f.repository.hasHidden(f.database, 'bob')).toBe(true)
+	expect(f.repository.hasHidden(f.database, 'alice')).toBe(false)
+	expect(f.library('alice')).toEqual(['1', '2', '3'])
+	expect(f.library('carol')).toEqual(['1@alice', '2@alice'])
+	expect(f.repository.summary(f.database, 'bob').counts).toMatchObject({items: 2, shared: 2})
+	// … nor does her source count it for him: nothing says how much is hidden
+	expect(f.repository.listSources(f.database, 'bob').find(({type}) => type === 'account')!.stats.photos).toBe(2)
+	// Its file is his to read only with Hidden open, and as hers
+	expect(f.repository.resolveItems(f.database, 'bob', [id(2)])).toEqual([])
+	expect(f.repository.resolveItems(f.database, 'bob', [id(2)], true)[0]!.owner!.accountId).toBe('alice')
+	// It stays hidden for him while what she shares is worked out again
+	f.add('alice', 4)
+	expect(f.library('bob')).toEqual(['1@alice', '3@alice', '4@alice'])
+	expect(f.library('bob', {hidden: true})).toEqual(['2@alice'])
+	expect(f.repository.setHidden(f.database, 'bob', [id(2)], false)).toBe(1)
+	expect(f.library('bob')).toEqual(['1@alice', '2@alice', '3@alice', '4@alice'])
+})
+
+test('what someone hides is no longer passed on by them', async () => {
+	const f = await device(['alice', 'bob', 'carol'])
+	f.add('alice', 1)
+	f.add('carol', 2)
+	const trip = f.album('alice', 'Trip', 1)
+	f.share('alice', {type: 'shareAlbum', albumId: trip, accountId: 'bob'})
+	const picks = f.album('bob', 'Picks', 1)
+	f.share('bob', {type: 'shareAlbum', albumId: picks, accountId: 'carol'})
+	expect(f.library('carol')).toEqual(['1@bob', '2'])
+
+	// Bob hides what he passed on: Carol loses it, Alice does not
+	expect(f.repository.setHidden(f.database, 'bob', [id(1)], true)).toBe(1)
+	expect(f.library('carol')).toEqual(['2'])
+	expect(f.library('carol', {albumIds: [picks]})).toEqual([])
+	expect(f.library('alice')).toEqual(['1'])
+	expect(f.repository.setHidden(f.database, 'bob', [id(1)], false)).toBe(1)
+	expect(f.library('carol', {albumIds: [picks]})).toEqual(['1@bob'])
+
+	// What two people have copies of leaves the album for the one who did not
+	// add it once whoever added it hides theirs
+	f.add('bob', 2)
+	f.repository.addAlbumItems(f.database, 'bob', picks, [id(2)])
+	expect(f.library('carol', {albumIds: [picks]})).toEqual(['1@bob', '2'])
+	expect(f.repository.setHidden(f.database, 'bob', [id(2)], true)).toBe(1)
+	expect(f.library('carol', {albumIds: [picks]})).toEqual(['1@bob'])
+	expect(f.library('carol')).toEqual(['1@bob', '2'])
+})
+
 test('each account sharing with one is a source of theirs', async () => {
 	const f = await device(['alice', 'bob', 'carol'])
 	f.add('alice', 1, 2)

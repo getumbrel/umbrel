@@ -676,6 +676,43 @@ export const fileIndexMigrations: FileIndexMigration[] = [
 			database.exec(photosSharedReadModelSchema + photosReadModelDirtySharesSchema)
 		},
 	},
+	{
+		version: 30,
+		up: (database) => {
+			// Hidden (see ../../photos/migrations.ts v15), as the library reads it.
+			// Every read of the library asks for what is hidden or what isn't, so
+			// the column leads the indexes right after the root: a timeline is
+			// still walked in order and counted from the index alone. Whose each
+			// row is still ends them (see v29). Nothing is hidden before this, so
+			// every row starts visible.
+			database.exec(`
+				ALTER TABLE photos_library_items ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;
+
+				DROP INDEX photos_library_items_favorite;
+				DROP INDEX photos_library_items_kind;
+				DROP INDEX photos_library_items_subkind;
+				DROP INDEX photos_library_items_summary;
+				DROP INDEX photos_library_items_timeline;
+
+				CREATE INDEX photos_library_items_favorite ON photos_library_items(
+					account_id, root_kind, is_hidden, is_favorite, logical_taken_at DESC, id, shared_owner_id
+				);
+				CREATE INDEX photos_library_items_kind ON photos_library_items(
+					account_id, root_kind, is_hidden, kind, logical_taken_at DESC, id, shared_owner_id
+				);
+				CREATE INDEX photos_library_items_subkind ON photos_library_items(
+					account_id, root_kind, is_hidden, logical_sub_kind, logical_taken_at DESC, id, shared_owner_id
+				);
+				CREATE INDEX photos_library_items_summary ON photos_library_items(
+					account_id, root_kind, is_hidden, logical_sub_kind, kind, is_favorite, size, logical_taken_at, content_hash,
+					shared_owner_id
+				);
+				CREATE INDEX photos_library_items_timeline ON photos_library_items(
+					account_id, root_kind, is_hidden, logical_taken_at DESC, id, shared_owner_id
+				);
+			`)
+		},
+	},
 ]
 
 export const FILE_INDEX_SCHEMA_VERSION = fileIndexMigrations.at(-1)?.version ?? 0

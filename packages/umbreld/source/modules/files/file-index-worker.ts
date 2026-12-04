@@ -309,24 +309,34 @@ async function request(method: FileIndexRequestMethod, args: unknown[]) {
 		case 'photosMapPoints':
 			return index.photosMapPoints(stringArg(args), objectArg<PhotoFilter>(args, 1))
 		case 'photosGetItem':
-			return index.photosGetItem(stringArg(args), stringArg(args, 1), booleanArg(args, 2))
+			return index.photosGetItem(stringArg(args), stringArg(args, 1), booleanArg(args, 2), booleanArg(args, 3))
 		case 'photosNeighbors':
 			return index.photosNeighbors(stringArg(args), stringArg(args, 1), objectArg<PhotoFilter>(args, 2))
 		case 'photosSetFavorite':
 			return index.photosSetFavorite(stringArg(args), stringsArg(args, 1), booleanArg(args, 2))
+		case 'photosSetHidden':
+			return index.photosSetHidden(stringArg(args), stringsArg(args, 1), booleanArg(args, 2))
+		case 'photosHasHidden':
+			return index.photosHasHidden(stringArg(args))
 		case 'photosResolveItems':
-			return index.photosResolveItems(stringArg(args), stringsArg(args, 1))
+			return index.photosResolveItems(stringArg(args), stringsArg(args, 1), booleanArg(args, 2))
 		case 'photosResolveItemFiles': {
 			const rootKind = stringArg(args, 2)
 			if (rootKind !== 'home' && rootKind !== 'trash') throw new TypeError('Expected a Photos root kind')
 			return index.photosResolveItemFiles(stringArg(args), optionalStringsArg(args, 1), rootKind)
 		}
 		case 'photosResolveLiveCompanion':
-			return index.photosResolveLiveCompanion(stringArg(args), stringArg(args, 1))
+			return index.photosResolveLiveCompanion(stringArg(args), stringArg(args, 1), booleanArg(args, 2))
 		case 'photosListAlbums':
 			return index.photosListAlbums(stringArg(args))
 		case 'photosListPeople':
 			return index.photosListPeople(stringArg(args), booleanArg(args, 1))
+		case 'photosListHiddenPeople':
+			return index.photosListHiddenPeople(stringArg(args))
+		case 'photosCountPeoplePhotos':
+			return index.photosCountPeoplePhotos(stringArg(args), stringsArg(args, 1), booleanArg(args, 2))
+		case 'photosSetPeoplePhotosHidden':
+			return index.photosSetPeoplePhotosHidden(stringArg(args), stringsArg(args, 1), booleanArg(args, 2))
 		case 'photosListPersonSuggestions':
 			return index.photosListPersonSuggestions(stringArg(args))
 		case 'photosChangePeople':

@@ -35,6 +35,7 @@ test('creates and idempotently migrates the durable Photos schema', () => {
 		'imported_at',
 		'source_created_at',
 		'effective_taken_at',
+		'is_hidden',
 	])
 	expect(
 		database.prepare("SELECT name FROM sqlite_schema WHERE name = 'photos_deletion_targets'").get(),
@@ -56,6 +57,8 @@ test('creates and idempotently migrates the durable Photos schema', () => {
 		{module: PHOTOS_MIGRATION_MODULE, version: 12},
 		{module: PHOTOS_MIGRATION_MODULE, version: 13},
 		{module: PHOTOS_MIGRATION_MODULE, version: 14},
+		{module: PHOTOS_MIGRATION_MODULE, version: 15},
+		{module: PHOTOS_MIGRATION_MODULE, version: 16},
 	])
 	expect(
 		database
@@ -288,6 +291,8 @@ test('migrates v3 by discarding derived Live Photo pairs without touching backup
 		{version: 12},
 		{version: 13},
 		{version: 14},
+		{version: 15},
+		{version: 16},
 	])
 	expect(
 		database
@@ -359,6 +364,7 @@ test('migrates staging v4 by adding managed backup presentation metadata', () =>
 		'imported_at',
 		'source_created_at',
 		'effective_taken_at',
+		'is_hidden',
 	])
 	expect(
 		database
@@ -397,6 +403,8 @@ test('migrates staging v4 by adding managed backup presentation metadata', () =>
 		{version: 12},
 		{version: 13},
 		{version: 14},
+		{version: 15},
+		{version: 16},
 	])
 	database.close()
 })
@@ -502,6 +510,8 @@ test('keeps Photos migration versions independent from other umbrel.db modules',
 		{module: PHOTOS_MIGRATION_MODULE, version: 12},
 		{module: PHOTOS_MIGRATION_MODULE, version: 13},
 		{module: PHOTOS_MIGRATION_MODULE, version: 14},
+		{module: PHOTOS_MIGRATION_MODULE, version: 15},
+		{module: PHOTOS_MIGRATION_MODULE, version: 16},
 	])
 	database.close()
 })
@@ -660,6 +670,31 @@ test('upgrades v10 backup receipts with no cloud identity', () => {
 	} finally {
 		database.close()
 	}
+})
+
+test('journals a change to what is hidden for the read model, as it does a favorite', () => {
+	const database = new BetterSqlite3(':memory:')
+	migratePhotos(database)
+	const hash = Buffer.alloc(32, 7)
+	database
+		.prepare(
+			`INSERT INTO photos_sources(id, account_id, type, name, created_at) VALUES ('umbrel:owner', 'owner', 'umbrel', 'Umbrel', 1)`,
+		)
+		.run()
+	database
+		.prepare(
+			`INSERT INTO photos_content_state(account_id, content_hash, source_id, is_favorite, imported_at)
+			VALUES ('owner', ?, 'umbrel:owner', 0, 1)`,
+		)
+		.run(hash)
+	expect(database.prepare('SELECT is_hidden FROM photos_content_state').get()).toStrictEqual({is_hidden: 0})
+	database.exec('DELETE FROM photos_read_model_dirty_contents')
+	database.prepare('UPDATE photos_content_state SET is_hidden = 1').run()
+	expect(database.prepare('SELECT account_id, content_hash FROM photos_read_model_dirty_contents').all()).toStrictEqual(
+		[{account_id: 'owner', content_hash: hash}],
+	)
+	expect(() => database.prepare('UPDATE photos_content_state SET is_hidden = 2').run()).toThrow()
+	database.close()
 })
 
 test('upgrades v12 faces to keep how clear each is, copied from the faces where they can be read', async () => {

@@ -2,7 +2,7 @@ import {TRPCError} from '@trpc/server'
 import z from 'zod'
 
 import type {Principal} from '../auth/auth.ts'
-import {filterSchema as photoFilterSchema} from '../photos/routes.ts'
+import {lockedOut, filterSchema as photoFilterSchema} from '../photos/routes.ts'
 import {privateProcedure, privateProcedureWithMembers, router} from '../server/trpc/trpc.ts'
 
 import {SEARCH_SCOPES} from './types.ts'
@@ -30,7 +30,9 @@ export default router({
 					// Where a page starts: the `nextCursor` of the page before it
 					cursor: z.number().int().min(0).max(100_000).optional(),
 					// The Photos view being searched, exactly as photos.items.list
-					// takes it, less `query`: the search text is the query here
+					// takes it, less `query` (the search text is the query here).
+					// Hidden is searched only while it is open for the session, and
+					// nothing else a search looks in has anything hidden.
 					filter: photoFilterSchema.omit({query: true}).optional(),
 					// The places the search is narrowed to, by the ids a response
 					// names the places it understood by
@@ -38,7 +40,16 @@ export default router({
 				})
 				.refine(({scope, filter}) => scope === 'photos' || !filter, 'Only the photos scope takes a Photos view'),
 		)
-		.query(({ctx, input}) => ctx.umbreld.search.query(accountId(ctx), input.query, input)),
+		.query(async ({ctx, input}) => {
+			if (input.filter?.hidden) {
+				try {
+					ctx.umbreld.photos.requireHiddenOpen(ctx.principal!, input.filter)
+				} catch (error) {
+					lockedOut(error)
+				}
+			}
+			return ctx.umbreld.search.query(accountId(ctx), input.query, input)
+		}),
 
 	// Whether the models read the library, and how far along each kind of
 	// work on it is. Turning it off or on is the owner's to do.
@@ -77,5 +88,10 @@ export default router({
 	// Exactly one of `path` (a virtual Files path) or `photoId`
 	insights: privateProcedureWithMembers
 		.input(z.union([z.object({path: text}), z.object({photoId: z.string().regex(/^[a-f0-9]{64}$/)})]))
-		.query(({ctx, input}) => ctx.umbreld.search.insights(accountId(ctx), input)),
+		.query(async ({ctx, input}) => {
+			// A photo is asked about as Photos would show it: a hidden one only
+			// with Hidden open (Files paths are Files' to authorize)
+			if ('photoId' in input && !(await ctx.umbreld.photos.resolveItem(ctx.principal!, input.photoId))) return {}
+			return ctx.umbreld.search.insights(accountId(ctx), input)
+		}),
 })

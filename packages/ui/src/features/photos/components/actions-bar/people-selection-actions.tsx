@@ -1,4 +1,4 @@
-import {Check, EyeOff, Merge} from 'lucide-react'
+import {Check, Merge, UserRoundMinus} from 'lucide-react'
 import {useTranslation} from 'react-i18next'
 
 import {PillButton} from '@/components/ui/edge-controls'
@@ -11,9 +11,13 @@ import {useBreakpoint} from '@/utils/tw'
 
 // What the actions bar offers while people are selected on the People page:
 // merge them into one — the same person recognised more than once — or hide
-// them. A merge asks first (see confirmMerge) and shows who remains: the one
-// with a name, else whoever is in the most photos; of several with names,
-// whichever the user says.
+// them from People. A merge asks first (see confirmMerge) and shows who
+// remains: the one with a name, else whoever is in the most photos; of
+// several with names, whichever the user says.
+//
+// Hiding someone's photos is not offered here. It takes a person out of the
+// library and goes on doing so, which is decided about one person, looking at
+// them (see usePersonMenu), not about a handful ticked on the way past.
 export function PeopleSelectionActions() {
 	const {t} = useTranslation()
 	const breakpoint = useBreakpoint()
@@ -55,7 +59,8 @@ export function PeopleSelectionActions() {
 				{phone ? null : t('photos-people.merge')}
 			</PillButton>
 			<PillButton
-				icon={EyeOff}
+				// A person's glyph, not the crossed eye: that one is Hidden's, where photos go
+				icon={UserRoundMinus}
 				disabled={selected.length === 0}
 				onClick={hide}
 				aria-label={phone ? t('photos-people.hide') : undefined}

@@ -3997,6 +3997,68 @@ test("never matches another phone's bytes or a library copy, so each backup keep
 	await expect(index.photosBackupSourceContentLocations('owner', newPhone, downloaded)).resolves.toStrictEqual([])
 })
 
+test('hides items through the index worker and keeps them hidden across a restart', async () => {
+	const secretHash = Buffer.alloc(32, 0xc2)
+	const runtime = {
+		availableParallelism: 1,
+		hashFile: async (systemPath: string) =>
+			nodePath.basename(systemPath) === 'kept.jpg' ? Buffer.alloc(32, 0xc1) : secretHash,
+		generateThumbnail: async (_source: string, destination: string) => fse.outputFile(destination, 'thumbnail'),
+		extractMediaMetadata: async (systemPath: string) => ({
+			kind: 'photo' as const,
+			takenAt: nodePath.basename(systemPath) === 'kept.jpg' ? 1_000 : 2_000,
+			createdAt: 500,
+			width: 100,
+			height: 50,
+		}),
+	}
+	const {index, root, homeDirectory, dataDirectory} = await fixture(undefined, {enrichmentRuntime: runtime})
+	await Promise.all([
+		writeFile(nodePath.join(homeDirectory, 'kept.jpg'), 'kept'),
+		writeFile(nodePath.join(homeDirectory, 'secret.jpg'), 'secret'),
+	])
+	await index.reconcileRoot('/Home', 'hidden-initial')
+	await index.initializePhotos('owner')
+	index.startBackgroundReconciliation()
+	await pRetry(async () => expect(await index.photosIndexingState('owner')).toMatchObject({phase: 'ready'}), {
+		retries: 200,
+		minTimeout: 10,
+		maxTimeout: 20,
+	})
+	const secret = secretHash.toString('hex')
+	await expect(index.photosHasHidden('owner')).resolves.toBe(false)
+	await expect(index.photosSetHidden('owner', [secret], true)).resolves.toBe(1)
+
+	for (const reader of [index, undefined]) {
+		let current = reader
+		if (!current) {
+			await index.stop()
+			current = new FileIndex({dataDirectory, logger, isHidden: () => false, enrichmentRuntime: runtime})
+			indexes.push(current)
+			await current.start()
+			await current.setRoots([root])
+		}
+		await expect(current.photosHasHidden('owner')).resolves.toBe(true)
+		await expect(current.photosListItems('owner', {}, undefined, 10)).resolves.toMatchObject({total: 1})
+		await expect(current.photosListItems('owner', {hidden: true}, undefined, 10)).resolves.toMatchObject({
+			total: 1,
+			items: [expect.objectContaining({id: secret})],
+		})
+		await expect(current.photosSummary('owner')).resolves.toMatchObject({counts: {items: 1, photos: 1}})
+		await expect(current.photosGetItem('owner', secret)).resolves.toBeUndefined()
+		await expect(current.photosGetItem('owner', secret, false, true)).resolves.toMatchObject({id: secret})
+		await expect(current.photosResolveItems('owner', [secret])).resolves.toStrictEqual([])
+		await expect(current.photosResolveItems('owner', [secret], true)).resolves.toMatchObject([
+			{path: '/Home/secret.jpg'},
+		])
+		await expect(current.photosResolveLiveCompanion('owner', secret, true)).resolves.toBeUndefined()
+		// The people in what is hidden, and their photos: nobody, with no faces found
+		await expect(current.photosListHiddenPeople('owner')).resolves.toEqual([])
+		await expect(current.photosCountPeoplePhotos('owner', ['anna'], true)).resolves.toEqual({count: 0, kept: 0})
+		await expect(current.photosSetPeoplePhotosHidden('owner', ['anna'], true)).resolves.toBe(0)
+	}
+})
+
 test("counts the items removing a phone's backup moves to Trash, agreeing with the files it moves", async () => {
 	const enrichmentRuntime = {
 		hashFile: async (path: string) => blake3Of(await fse.readFile(path, 'utf8')),
@@ -4022,12 +4084,16 @@ test("counts the items removing a phone's backup moves to Trash, agreeing with t
 		maxTimeout: 20,
 	})
 
-	await expect(index.photosSourceRemovalItemCount('owner', oldPhone)).resolves.toBe(1)
+	// Of its three items, only b is nowhere else
+	await expect(index.photosSourceRemovalItemCount('owner', oldPhone)).resolves.toStrictEqual({items: 3, trashed: 1})
 	await expect(index.photosSourceRemovalFiles('owner', oldPhone)).resolves.toMatchObject([
 		{path: '/Home/Photos/iPhone/bb/b.heic'},
 	])
-	await expect(index.photosSourceRemovalItemCount('owner', newPhone)).resolves.toBe(0)
-	await expect(index.photosSourceRemovalItemCount('someone-else', oldPhone)).resolves.toBe(0)
+	await expect(index.photosSourceRemovalItemCount('owner', newPhone)).resolves.toStrictEqual({items: 1, trashed: 0})
+	await expect(index.photosSourceRemovalItemCount('someone-else', oldPhone)).resolves.toStrictEqual({
+		items: 0,
+		trashed: 0,
+	})
 })
 
 test('matches receipts by cloud identifier and role, and only while the asset has one version', async () => {

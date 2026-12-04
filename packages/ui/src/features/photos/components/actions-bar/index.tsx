@@ -1,18 +1,21 @@
 import {CircleCheck, Plus} from 'lucide-react'
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react'
-import {useState} from 'react'
+import {useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {HiMenuAlt2} from 'react-icons/hi'
 import {TbLoader} from 'react-icons/tb'
 import {useNavigate, useParams} from 'react-router-dom'
 
 import {CountText} from '@/components/ui/count-text'
-import {FilterPills, PillButton} from '@/components/ui/edge-controls'
+import {PillButton} from '@/components/ui/edge-controls'
 import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
 import {DeletedActions} from '@/features/photos/components/actions-bar/deleted-actions'
+import {Grouping, GroupingPills} from '@/features/photos/components/actions-bar/grouping'
+import {HiddenActions, StopHidingAction, useNarrowedTo} from '@/features/photos/components/actions-bar/hidden-actions'
 import {LevelMenu} from '@/features/photos/components/actions-bar/level-menu'
 import {MapControls} from '@/features/photos/components/actions-bar/map-controls'
 import {MobileActions, SelectGlyph} from '@/features/photos/components/actions-bar/mobile-actions'
+import {useNarrowedRoom} from '@/features/photos/components/actions-bar/narrowed-room'
 import {PeopleSelectionActions} from '@/features/photos/components/actions-bar/people-selection-actions'
 import {PickingActions} from '@/features/photos/components/actions-bar/picking-actions'
 import {SelectionActions} from '@/features/photos/components/actions-bar/selection-actions'
@@ -20,7 +23,6 @@ import {SharePill, useSharePill} from '@/features/photos/components/actions-bar/
 import {titleShadowClass} from '@/features/photos/components/actions-bar/title-shadow'
 import {UploadButton} from '@/features/photos/components/actions-bar/upload-button'
 import {useBarRoute} from '@/features/photos/components/actions-bar/use-bar-route'
-import {useGrouping} from '@/features/photos/components/actions-bar/use-grouping'
 import {useViewEmpty} from '@/features/photos/components/actions-bar/use-view-empty'
 import {ViewLine} from '@/features/photos/components/actions-bar/view-line'
 import {ZoomSlider} from '@/features/photos/components/actions-bar/zoom-slider'
@@ -51,7 +53,11 @@ import {tw} from '@/utils/tw'
 // only what every page has, search. A ranked search's results have no dates
 // to group by, so the grouping steps aside while one is up. Zoom and search live in the view
 // context so the listing reacts to them. Deleted additionally offers a
-// media-only permanent purge of Trash. On phones the page's controls sit
+// media-only permanent purge of Trash. Hidden, unlocked, is a timeline with
+// a Lock where the others have Upload, and searches what is hidden. Locked,
+// it has nothing but its name; narrowed to one of the hidden people, it has
+// the way to stop hiding their photos too, and makes the room for it (see
+// useNarrowedRoom). On phones the page's controls sit
 // in the title row instead (MobileActions), leaving this row to the date. A
 // tablet has the width for one row, as a desktop does: the bar comes up
 // beside "Photos" and carries those same few buttons itself, and its search
@@ -154,7 +160,7 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 		animate: 'animate',
 		exit: 'exit',
 	})
-	const {collection, isSources, isMap, inDeleted, hasGrid, isTimeline} = useBarRoute()
+	const {collection, isSources, isMap, inDeleted, inHidden, hasGrid, isTimeline} = useBarRoute()
 	// Nobody to select on an empty People page
 	const hasPeople = usePeople({enabled: collection === 'people'}).people.length > 0
 	// … and no second "Create album" over the one the empty Albums page offers
@@ -172,10 +178,20 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 	const grouped = sized && !ranked && !(levels.here && !levels.applies)
 	const timelineFace = isTimeline && !selection.coveringFor && !selection.pickingFor && !selection.selecting
 	const createAlbum = () => navigate(linkToDialog('photos-create-album'))
+	// For the selection's actions, which keep their labels where the bar has the room
+	const bar = useRef<HTMLElement>(null)
 	const addSource = () => navigate(linkToDialog('photos-add-source'))
+	// Hidden narrowed to one of the hidden people has more to hold in the
+	// desktop bar than at rest, and what was there gives it the room
+	const narrowedTo = useNarrowedTo()
+	const {room, sizer} = useNarrowedRoom(
+		bar,
+		inHidden && isTimeline && narrowedTo !== undefined && !isMobile && !isTablet,
+	)
 
 	return (
 		<nav
+			ref={bar}
 			// The lg pull-up puts the bar in the sheet close button's row; xl's
 			// wider sheet padding clears the × on its own, lg needs the padding.
 			// A phone on its side has no title row, so this is the top row there.
@@ -199,6 +215,8 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 					'lg:-mt-[86px] lg:h-11 lg:pr-5 xl:pr-0 tablet:-mt-14 tablet:ml-[184px] tablet:w-auto tablet:max-md:pr-9 tablet:md:pr-2',
 			)}
 			aria-label={t('photos-actions.navigation')}
+			// (How wide the line under the date may have their name: see ViewLine)
+			style={inHidden ? ({'--umbrel-photos-narrowed-name': `${room.name}px`} as React.CSSProperties) : undefined}
 		>
 			{onOpenSidebar && (
 				<button
@@ -313,7 +331,11 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 						</motion.div>
 					) : selection.selecting ? (
 						<motion.div key='selection' className='flex items-center gap-2' {...faceProps(pillsRoll)}>
-							{collection === 'people' ? <PeopleSelectionActions /> : <SelectionActions inDeleted={inDeleted} />}
+							{collection === 'people' ? (
+								<PeopleSelectionActions />
+							) : (
+								<SelectionActions inDeleted={inDeleted} inHidden={inHidden} bar={bar} />
+							)}
 						</motion.div>
 					) : searchingHere ? (
 						<motion.div key='search' className='flex w-full min-w-0 items-center' {...faceProps(pillsRoll)}>
@@ -354,6 +376,15 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 									<SharePill album={sharePill} className={pinchZooms ? 'h-9 md:h-11 phone-side:h-11' : undefined} />
 								)}
 								{sized && !pinchZooms && <ZoomSlider showTrack={!sharePill} />}
+								{/* A phone's title row has no room for it: it comes here, beside the date, with its word.
+								    Where the page's other controls are in this row too (see MobileActions) it is a glyph
+								    among theirs. */}
+								{inHidden && !searchEngaged && (
+									<>
+										<StopHidingAction className='phone-side:hidden tablet:hidden' />
+										<StopHidingAction iconOnly className='hidden phone-side:grid tablet:grid' />
+									</>
+								)}
 								{/* While a search is on, the title row is back with its field */}
 								{!searchEngaged && (
 									<MobileActions gridSelect={false} className='hidden shrink-0 phone-side:flex tablet:flex' />
@@ -365,7 +396,7 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 								    its tiles go together — and everything returns when the
 								    search is cleared */}
 								<CollapseAside hidden={searchEngaged}>
-									{grouped && !sharePill && <GroupingPills />}
+									{grouped && !sharePill && (inHidden ? <Grouping folded={room.level >= 1} /> : <GroupingPills />)}
 									{/* Beside an album's Share, where the bar holds them whole */}
 									{grouped && sharePill && (
 										<>
@@ -394,7 +425,7 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 								</CollapseAside>
 								{isTimeline && (
 									<>
-										{sized && !pinchZooms && <ZoomSlider showTrack={!sharePill} />}
+										{sized && !pinchZooms && <ZoomSlider folded={room.level >= 2} showTrack={!sharePill} />}
 										<CollapseAside hidden={searchEngaged} className='shrink-0'>
 											<SharePill album={sharePill} />
 											{/* The empty screen has its own Add items and Upload */}
@@ -403,10 +434,15 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 													{t('photos-album.add')}
 												</PillButton>
 											)}
-											{/* A person's page is made by recognition, not by uploading into it */}
-											{sourceId ? (
+											{inHidden ? (
+												<>
+													<StopHidingAction iconOnly={room.level >= 5} />
+													<HiddenActions iconOnly={room.level >= 6} />
+												</>
+											) : sourceId ? (
 												<SourceActions sourceId={sourceId} />
-											) : personId || empty.emptyScreen ? null : (
+											) : /* A person's page is made by recognition, not by uploading into it */
+											personId || empty.emptyScreen ? null : (
 												<UploadButton iconOnly={Boolean(sharePill)} />
 											)}
 										</CollapseAside>
@@ -416,12 +452,13 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 								{isMap && mapControls && <MapControls controls={mapControls} />}
 								{/* Phones search from the title row (MobileSearch); mounting this
 								    too would portal a second suggestion panel over it */}
-								{!isMobile && <SearchPill />}
+								{!isMobile && (!inHidden || isTimeline) && <SearchPill rest={room.search} />}
 							</div>
 						</motion.div>
 					)}
 				</AnimatePresence>
 			</div>
+			{sizer}
 		</nav>
 	)
 }
@@ -430,7 +467,11 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 // width to zero under a fading clip — and returns when it is cleared. The
 // collapsed negative margin swallows one flex gap, so the neighbours close
 // ranks to their usual spacing rather than leaving a double gap around a
-// zero-width box.
+// zero-width box. The clip stands 3px clear of the controls at the sides, and
+// as far above and below as the bar's own does, or it would cut the focus
+// ring of whichever of them the keyboard is on: the margins take that room
+// back (and, collapsed, the 6px the padding keeps of a box with no width).
+const RING = 3
 function CollapseAside({
 	hidden,
 	className,
@@ -440,34 +481,18 @@ function CollapseAside({
 	className?: string
 	children: React.ReactNode
 }) {
+	// (Without motion wanted it is there or it is not)
+	const reduceMotion = useReducedMotion() ?? false
 	return (
 		<motion.div
-			className={cn('flex items-center gap-2 overflow-hidden', className)}
+			className={cn('-my-1.5 -me-[3px] flex items-center gap-2 overflow-hidden px-[3px] py-1.5', className)}
 			initial={false}
-			animate={hidden ? {width: 0, opacity: 0, marginLeft: -8} : {width: 'auto', opacity: 1, marginLeft: 0}}
-			transition={ROLL}
+			animate={hidden ? {width: 0, opacity: 0, marginLeft: -8 - RING} : {width: 'auto', opacity: 1, marginLeft: -RING}}
+			transition={reduceMotion ? {duration: 0} : ROLL}
 			inert={hidden || undefined}
 		>
 			{children}
 		</motion.div>
-	)
-}
-
-// Years / months / days, as three pills (see useGrouping)
-function GroupingPills() {
-	const {t} = useTranslation()
-	const {value, pick, label} = useGrouping()
-	return (
-		<FilterPills
-			value={value}
-			onValueChange={pick}
-			ariaLabel={label}
-			tabs={[
-				{id: 'days', label: t('photos-actions.zoom.days')},
-				{id: 'months', label: t('photos-actions.zoom.months')},
-				{id: 'years', label: t('photos-actions.zoom.years')},
-			]}
-		/>
 	)
 }
 

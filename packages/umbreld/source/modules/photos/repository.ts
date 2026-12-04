@@ -17,8 +17,11 @@ import {foldSearchName} from '../files/file-index/migrations.ts'
 import {floorToTenthPercent} from '../utilities/progress.ts'
 import PhotosIndexingStatus from './indexing-status.ts'
 import {
+	contentsOfPeople,
 	dismissSuggestion,
 	facesAvailable,
+	keptHidden,
+	listHiddenPeople,
 	listPeople,
 	mergePeople,
 	PeopleAssigner,
@@ -26,7 +29,9 @@ import {
 	removePersonContents,
 	renamePerson,
 	setPersonCover,
+	setPeopleHidePhotos,
 	setPersonHidden,
+	stopHidingPhotos,
 	suggestions,
 	type PeopleChange,
 } from './people.ts'
@@ -158,11 +163,11 @@ const inAlbum = (album: string, account = '?') => `(${album}.account_id = ${acco
 	SELECT 1 FROM umbrel.photos_album_members AS album_member
 	WHERE album_member.album_id = ${album}.id AND album_member.account_id = ${account}))`
 // What is in an album, of what an account's library holds: what someone in
-// it added (as `added`) and can still see themselves
+// it added (as `added`) and can still see themselves, outside Hidden
 const addedItemVisible = (account: string) => `(added.added_by = ${account} OR EXISTS (
 	SELECT 1 FROM photos_library_items AS theirs INDEXED BY photos_library_items_key
 	WHERE theirs.account_id = added.added_by AND theirs.content_hash = added.content_hash
-		AND theirs.root_kind = 'home'))`
+		AND theirs.root_kind = 'home' AND theirs.is_hidden = 0))`
 
 export default class PhotosRepository {
 	#readModel = new PhotosReadModel()
@@ -879,19 +884,28 @@ export default class PhotosRepository {
 		}))
 	}
 
-	// How many Photos items removing a source with its items moves to Trash,
-	// counted as the library counts a source's items
+	// What removing a source asks about: how many Photos items it has, and how
+	// many of them removing it with its items moves to Trash, counted as the
+	// library counts a source's items. Hidden ones too, unlike the source's
+	// stats: they go to Trash with the rest.
 	sourceRemovalItemCount(database: Database, accountId: string, sourceId: string) {
 		this.syncPendingChanges(database)
-		const {count} = database
+		const {items, trashed} = database
 			.prepare(
 				`${PHOTO_LIBRARY_CTE}, ${SOURCE_EXCLUSIVE_RESOURCES_CTE}
-				SELECT COUNT(*) AS count FROM logical_items AS item
-				WHERE item.root_kind = 'home' AND item.kind IN ('photo', 'video')
-					AND item.content_hash IN (SELECT content_hash FROM exclusive_resources)`,
+				SELECT (
+					SELECT COUNT(*) FROM logical_items AS item
+					WHERE item.root_kind = 'home' AND item.content_hash IN (
+						SELECT content_hash FROM authorized_locations WHERE source_id = ?
+					)
+				) AS items, (
+					SELECT COUNT(*) FROM logical_items AS item
+					WHERE item.root_kind = 'home' AND item.kind IN ('photo', 'video')
+						AND item.content_hash IN (SELECT content_hash FROM exclusive_resources)
+				) AS trashed`,
 			)
-			.get(accountId, accountId, sourceId) as {count: number}
-		return Number(count)
+			.get(accountId, accountId, sourceId, sourceId) as {items: number; trashed: number}
+		return {items: Number(items), trashed: Number(trashed)}
 	}
 
 	attachContentHash(database: Database, entryId: number, hash: Buffer) {
@@ -1182,14 +1196,34 @@ export default class PhotosRepository {
 		}
 		// Which place a text names is for the index to say, of the places here
 		if (request.type === 'place') return undefined
-		// Everyone the account has named and not hidden
+		// Everyone the account has named and not hidden who is in what is
+		// searched: in the library, or with `hidden` in Hidden. A name that is
+		// only in Hidden means nothing to a search of the library, which would
+		// otherwise say that it is someone's.
 		if (request.type === 'people') {
+			this.#ensureSource(database, accountId)
+			this.syncPendingChanges(database)
 			return database
 				.prepare(
-					`SELECT id, name FROM umbrel.photos_people
-					WHERE account_id = ? AND name IS NOT NULL AND name != '' AND is_hidden = 0`,
+					request.hidden
+						? `SELECT id, name FROM umbrel.photos_people
+							WHERE account_id = ? AND name IS NOT NULL AND name != '' AND (is_hidden = 0 OR hides_photos = 1)
+								AND id IN (
+									SELECT assigned.person_id FROM photos_library_items AS item
+									CROSS JOIN umbrel.photos_faces AS assigned ON assigned.account_id = item.account_id
+										AND assigned.content_hash = item.content_hash
+									WHERE item.account_id = ? AND item.root_kind = 'home' AND item.is_hidden = 1
+								)`
+						: `SELECT id, name FROM umbrel.photos_people AS person
+							WHERE account_id = ? AND name IS NOT NULL AND name != '' AND is_hidden = 0
+								AND EXISTS (
+									SELECT 1 FROM umbrel.photos_faces AS assigned
+									CROSS JOIN photos_library_items AS item ON item.account_id = assigned.account_id
+										AND item.content_hash = assigned.content_hash AND item.root_kind = 'home' AND item.is_hidden = 0
+									WHERE assigned.person_id = person.id
+								)`,
 				)
-				.all(accountId) as Array<{id: string; name: string}>
+				.all(...(request.hidden ? [accountId, accountId] : [accountId])) as Array<{id: string; name: string}>
 		}
 		// Every place something in the account's library was taken in. Read
 		// from the library's own rows, so it takes as long as the account has
@@ -1203,9 +1237,9 @@ export default class PhotosRepository {
 					`SELECT DISTINCT place.place_city AS city, place.place_region AS region, place.place_country AS country
 					FROM photos_library_items AS item
 					JOIN media_metadata AS place ON place.content_id = item.content_id
-					WHERE item.account_id = ? AND place.place_country IS NOT NULL`,
+					WHERE item.account_id = ? AND item.is_hidden = ? AND place.place_country IS NOT NULL`,
 				)
-				.all(accountId)
+				.all(accountId, Number(request.hidden === true))
 				.map(
 					(place) => Object.fromEntries(Object.entries(place as Place).filter(([, value]) => value !== null)) as Place,
 				)
@@ -1252,11 +1286,12 @@ export default class PhotosRepository {
 		}
 		// A view of Photos that is not the whole library is searched for what
 		// is like what was typed only among what it holds: an album's photos
-		// are all compared, however large the library around them
+		// are all compared, however large the library around them. So is
+		// Hidden, or the library's closest matches would crowd out its own.
 		let only: Buffer[] | undefined
 		if (request.scope === 'photos' && request.embedding) {
 			const view = {...request.filter, ...(request.placeIds?.length ? {placeIds: request.placeIds} : {})}
-			if (!isSimpleFilter({...view, query: undefined})) {
+			if (view.hidden || !isSimpleFilter({...view, query: undefined})) {
 				this.#ensureSource(database, accountId)
 				this.syncPendingChanges(database)
 				const held = filterQuery({...view, query: undefined})
@@ -1301,7 +1336,8 @@ export default class PhotosRepository {
 				const items = database
 					.prepare(
 						`${PHOTO_LIBRARY_CTE} ${ITEM_SELECT} FROM logical_items
-						WHERE content_hash IN (SELECT unhex(value) FROM json_each(?)) AND root_kind = 'home'`,
+						WHERE content_hash IN (SELECT unhex(value) FROM json_each(?)) AND root_kind = 'home'
+							AND is_hidden = 0`,
 					)
 					.all(accountId, found) as ItemRow[]
 				photos = new Map(items.map((row) => [row.id, item(row)]))
@@ -1468,7 +1504,15 @@ export default class PhotosRepository {
 		return points.slice(0, offset)
 	}
 
-	getItem(database: Database, accountId: string, id: string, deleted = false): PhotoItemDetail | undefined {
+	// By id, as everywhere an item is looked up by one: only what is hidden is
+	// left out unless `includeHidden`, which is for a session that has Hidden open
+	getItem(
+		database: Database,
+		accountId: string,
+		id: string,
+		deleted = false,
+		includeHidden = false,
+	): PhotoItemDetail | undefined {
 		const hash = idToHash(id)
 		if (!hash) return
 		this.#ensureSource(database, accountId)
@@ -1494,8 +1538,9 @@ export default class PhotosRepository {
 				camera_make, camera_model, lens, focal_length, aperture, exposure,
 				iso, latitude, longitude, altitude, user_comment
 				FROM logical_items
-				WHERE content_hash IN (SELECT content_hash FROM requested_hashes) AND root_kind = ?`,
-		).get(hash, accountId, deleted ? 'trash' : 'home') as ItemDetailRow | undefined
+				WHERE content_hash IN (SELECT content_hash FROM requested_hashes) AND root_kind = ?
+					AND (? OR is_hidden = 0)`,
+		).get(hash, accountId, deleted ? 'trash' : 'home', Number(includeHidden)) as ItemDetailRow | undefined
 		if (!row) return
 		const albums = database
 			.prepare(
@@ -1511,11 +1556,16 @@ export default class PhotosRepository {
 
 	// People (see people.ts). The faces of contents the models have just looked
 	// at are given to people here, for every account with the content;
-	// resolves to the accounts whose people changed.
+	// resolves to the accounts whose people changed, and to those whose library
+	// did: what someone is in whose photos are hidden is hidden as it is placed.
 	assignFaces(database: Database, hashes: Buffer[]) {
-		if (!facesAvailable(database)) return []
+		if (!facesAvailable(database)) return {people: [], library: []}
 		this.syncPendingChanges(database)
-		return this.#people.assign(database, hashes)
+		const {changed, toHide} = this.#people.assign(database, hashes)
+		const library = [...toHide].flatMap(([accountId, hashes]) =>
+			this.#setContentsHidden(database, accountId, hashes, true) ? [accountId] : [],
+		)
+		return {people: changed, library}
 	}
 
 	// After a write that did not happen, what was remembered of people is not so
@@ -1535,6 +1585,14 @@ export default class PhotosRepository {
 		this.#ensureSource(database, accountId)
 		this.syncPendingChanges(database)
 		return listPeople(database, accountId, hidden)
+	}
+
+	// The people in what is hidden (see people.ts)
+	listHiddenPeople(database: Database, accountId: string) {
+		if (!facesAvailable(database)) return []
+		this.#ensureSource(database, accountId)
+		this.syncPendingChanges(database)
+		return listHiddenPeople(database, accountId)
 	}
 
 	listPersonSuggestions(database: Database, accountId: string) {
@@ -1557,12 +1615,25 @@ export default class PhotosRepository {
 			case 'dismissSuggestion':
 				return dismissSuggestion(database, accountId, change.id, change.candidateId)
 			case 'merge':
-				this.#people.forget(accountId)
-				return mergePeople(database, accountId, change.into, change.ids)
+				return this.#mergePeople(database, accountId, change.into, change.ids)
 			case 'removeItems':
 				this.#people.forget(accountId)
 				return removePersonContents(database, accountId, change.id, hashes(change.itemIds)) > 0
 		}
+	}
+
+	// Whoever is merged into someone whose photos are hidden is hidden with them
+	#mergePeople(database: Database, accountId: string, into: string, ids: string[]) {
+		this.#people.forget(accountId)
+		this.syncPendingChanges(database)
+		const hides = database
+			.prepare('SELECT hides_photos FROM umbrel.photos_people WHERE id = ? AND account_id = ?')
+			.pluck()
+			.get(into, accountId)
+		const joining = hides ? contentsOfPeople(database, accountId, ids) : []
+		if (!mergePeople(database, accountId, into, ids)) return false
+		this.#setContentsHidden(database, accountId, joining, true)
+		return true
 	}
 
 	neighbors(database: Database, accountId: string, id: string, filter: PhotoFilter) {
@@ -1626,7 +1697,7 @@ export default class PhotosRepository {
 				`${PHOTO_LIBRARY_CTE},
 			library_items AS NOT MATERIALIZED (
 				SELECT content_hash, root_kind, is_favorite, kind, size, logical_sub_kind, logical_taken_at, shared_owner_id
-				FROM logical_items
+				FROM logical_items WHERE is_hidden = 0
 			),
 			summary_items AS NOT MATERIALIZED (
 				SELECT * FROM library_items ${mine ? 'WHERE shared_owner_id IS NULL' : ''}
@@ -1716,11 +1787,103 @@ export default class PhotosRepository {
 		return changes
 	}
 
-	// Where each item's file is, to read it. One that someone else shares is
+	// Hides items, or brings them back to the library. Kept with favorites by
+	// content hash, so every copy of the same bytes is hidden together, and so
+	// is a copy that turns up later. In Trash nothing is hidden (see
+	// library-sql.ts): there the read model's rows stay as they are.
+	setHidden(database: Database, accountId: string, ids: string[], hidden: boolean): number {
+		if (!database.inTransaction)
+			return database.transaction(() => this.setHidden(database, accountId, ids, hidden)).immediate()
+		const hashes = this.#accessibleHashes(database, accountId, ids)
+		const changes = this.#setContentsHidden(database, accountId, hashes, hidden)
+		if (!hidden) stopHidingPhotos(database, accountId, hashes)
+		return changes
+	}
+
+	// Hides everything these people are in, and whatever they are recognised in
+	// from now on (see assignFaces). Or brings it back, all of it, hidden with
+	// them or on its own, but for what someone else is in whose photos stay
+	// hidden. What is in Trash goes with it: restored, it is where it belongs.
+	setPeoplePhotosHidden(database: Database, accountId: string, ids: string[], hidden: boolean): number {
+		if (!database.inTransaction)
+			return database.transaction(() => this.setPeoplePhotosHidden(database, accountId, ids, hidden)).immediate()
+		this.#ensureSource(database, accountId)
+		this.syncPendingChanges(database)
+		setPeopleHidePhotos(database, accountId, ids, hidden)
+		const hashes = contentsOfPeople(database, accountId, ids)
+		const kept = hidden ? undefined : keptHidden(database, accountId, hashes, ids)
+		return this.#setContentsHidden(
+			database,
+			accountId,
+			kept ? hashes.filter((hash) => !kept.has(hash.toString('hex'))) : hashes,
+			hidden,
+		)
+	}
+
+	// What setPeoplePhotosHidden would move: how many items, and how many would
+	// stay hidden for someone else's sake
+	countPeoplePhotos(database: Database, accountId: string, ids: string[], hidden: boolean) {
+		this.#ensureSource(database, accountId)
+		this.syncPendingChanges(database)
+		const hashes = contentsOfPeople(database, accountId, ids, Number(!hidden))
+		const kept = hidden ? 0 : keptHidden(database, accountId, hashes, ids).size
+		return {count: hashes.length - kept, kept}
+	}
+
+	#setContentsHidden(database: Database, accountId: string, hashes: Buffer[], hidden: boolean) {
+		const known = database
+			.prepare('SELECT 1 FROM umbrel.photos_content_state WHERE account_id = ? AND content_hash = ?')
+			.pluck()
+		const added = hashes.filter(
+			(hash) => !known.get(accountId, hash) && this.#ensureContentState(database, accountId, hash),
+		)
+		this.#refreshEffectiveTakenAt(database, accountId, added)
+		const setState = database.prepare(
+			`UPDATE umbrel.photos_content_state SET is_hidden = ?
+			WHERE account_id = ? AND content_hash = ? AND is_hidden IS NOT ?`,
+		)
+		const setItem = database.prepare(
+			"UPDATE photos_library_items SET is_hidden = ? WHERE account_id = ? AND content_hash = ? AND root_kind = 'home'",
+		)
+		const projected = database.prepare(
+			'DELETE FROM umbrel.photos_read_model_dirty_contents WHERE account_id = ? AND content_hash = ?',
+		)
+		const moved: Buffer[] = []
+		for (const hash of hashes) {
+			if (setState.run(Number(hidden), accountId, hash, Number(hidden)).changes) moved.push(hash)
+			setItem.run(Number(hidden), accountId, hash)
+			projected.run(accountId, hash)
+		}
+		if (moved.length === 0) return 0
+		// What an account hides it shares with nobody (see
+		// PhotosReadModel.refreshShared): whoever it was shared with loses it
+		// with the next sync, and has it again once it is brought back
+		this.#readModel.journalShares(database, moved)
+		this.#advanceProjectionGeneration(database)
+		return moved.length
+	}
+
+	// Whether the library has anything hidden: all that is said of Hidden
+	// before it is opened, never how much
+	hasHidden(database: Database, accountId: string) {
+		this.#ensureSource(database, accountId)
+		this.syncPendingChanges(database)
+		return Boolean(
+			database
+				.prepare(
+					"SELECT 1 FROM photos_library_items WHERE account_id = ? AND root_kind = 'home' AND is_hidden = 1 LIMIT 1",
+				)
+				.get(accountId),
+		)
+	}
+
+	// Where each item's file is, to read it: in Home if it is there, else in
+	// Trash. What is hidden only with `includeHidden` (see getItem), so a hidden
+	// item that is also in Trash is found there. One that someone else shares is
 	// read from where its owner keeps it, as its owner: `owner` says who, with
 	// the revision the index knows the file by, which the file must still be
 	// when it is opened. The path is never shown to the one it is shared with.
-	resolveItems(database: Database, accountId: string, ids: string[]) {
+	resolveItems(database: Database, accountId: string, ids: string[], includeHidden = false) {
 		const hashes = uniqueBuffers(ids.map(idToHash).filter((hash): hash is Buffer => hash !== undefined))
 		if (hashes.length === 0) return []
 		this.#ensureSource(database, accountId)
@@ -1742,8 +1905,9 @@ export default class PhotosRepository {
 						AND theirs.root_kind = 'home' AND theirs.shared_owner_id IS NULL
 					LEFT JOIN entries ON entries.id = theirs.entry_id
 					WHERE item.content_hash IN (SELECT content_hash FROM requested_hashes)
+						AND (? OR item.is_hidden = 0)
 					ORDER BY item.id, item.root_kind = 'home' DESC`,
-			).all(...target.parameters, accountId) as Array<{
+			).all(...target.parameters, accountId, Number(includeHidden)) as Array<{
 				id: string
 				shared_owner_id: string | null
 				modified_ms: number
@@ -1809,9 +1973,15 @@ export default class PhotosRepository {
 		}))
 	}
 
-	// The motion half of a Live Photo, which for one someone else shares is its
-	// owner's, read as resolveItems says
-	resolveLiveCompanion(database: Database, accountId: string, id: string): ResolvedItem | undefined {
+	// The motion half of a Live Photo, which is hidden with its still (see
+	// getItem), and for one someone else shares is its owner's, read as
+	// resolveItems says
+	resolveLiveCompanion(
+		database: Database,
+		accountId: string,
+		id: string,
+		includeHidden = false,
+	): ResolvedItem | undefined {
 		const stillHash = idToHash(id)
 		if (!stillHash) return
 		this.#ensureSource(database, accountId)
@@ -1819,13 +1989,16 @@ export default class PhotosRepository {
 		const still = this.#prepare(
 			database,
 			'live-companion-still',
-			`SELECT shared_owner_id FROM photos_library_items INDEXED BY photos_library_items_key
+			`SELECT shared_owner_id, is_hidden FROM photos_library_items INDEXED BY photos_library_items_key
 			WHERE account_id = ? AND content_hash = ? ORDER BY root_kind = 'home' DESC LIMIT 1`,
-		).get(accountId, stillHash) as {shared_owner_id: string | null} | undefined
+		).get(accountId, stillHash) as {shared_owner_id: string | null; is_hidden: number} | undefined
 		if (!still) return
 		// What is shared is its owner's Home and never their Trash: a statement
 		// of its own, as statements are kept by name
 		const shared = still.shared_owner_id !== null
+		// What is shared is hidden by the one it is shared with, for themselves:
+		// its owner never shares what they hide (see refreshShared)
+		if (shared && still.is_hidden && !includeHidden) return
 		const row = this.#prepare(
 			database,
 			shared ? 'live-companion-shared' : 'live-companion',
@@ -1840,9 +2013,10 @@ export default class PhotosRepository {
 				JOIN entries ON entries.id = motion.entry_id
 				WHERE pair.still_hash IN (SELECT content_hash FROM requested_hashes)
 					AND still.shared_owner_id IS NULL AND motion.shared_owner_id IS NULL
+					AND (? OR still.is_hidden = 0)
 					${shared ? "AND pair.root_kind = 'home'" : ''}
 				ORDER BY pair.root_kind = 'home' DESC, motion.root_virtual_path, motion.relative_path LIMIT 1`,
-		).get(stillHash, still.shared_owner_id ?? accountId) as
+		).get(stillHash, still.shared_owner_id ?? accountId, Number(includeHidden && !shared)) as
 			| {
 					id: string
 					root_virtual_path: string
@@ -1871,7 +2045,7 @@ export default class PhotosRepository {
 		this.syncPendingChanges(database)
 		const account = '(SELECT account_id FROM requested_account)'
 		const held = (item: string) =>
-			`${item}.content_hash = added.content_hash AND ${item}.root_kind = 'home'
+			`${item}.content_hash = added.content_hash AND ${item}.root_kind = 'home' AND ${item}.is_hidden = 0
 				AND ${addedItemVisible(`${item}.account_id`)}`
 		return (
 			database
@@ -2196,7 +2370,9 @@ export default class PhotosRepository {
 							SUM(item.size) AS size_bytes
 						FROM logical_items AS item JOIN source_memberships AS membership
 							ON membership.content_hash = item.content_hash
-						WHERE item.root_kind = 'home' GROUP BY membership.source_id
+						-- As the library counts them: a source's count beside the library's
+						-- would otherwise tell how much is hidden
+						WHERE item.root_kind = 'home' AND item.is_hidden = 0 GROUP BY membership.source_id
 					)
 					SELECT source.*, ${photoSourceTypeSql('source')} AS shown_type, COALESCE(counts.photos, 0) AS photos,
 						COALESCE(counts.videos, 0) AS videos, COALESCE(counts.size_bytes, 0) AS size_bytes
@@ -2253,7 +2429,7 @@ export default class PhotosRepository {
 							ON item.account_id = location.account_id AND item.content_hash = location.content_hash
 							AND item.root_kind = location.root_kind
 						WHERE location.account_id = ? AND location.source_id >= ? AND location.source_id < ?
-							AND location.root_kind = 'home'
+							AND location.root_kind = 'home' AND item.is_hidden = 0
 						GROUP BY location.source_id`,
 					)
 					// Every source id with the prefix: up to the character after its last
@@ -2527,8 +2703,10 @@ export default class PhotosRepository {
 }
 
 function filterQuery(filter: PhotoFilter): Query {
-	const clauses = ['root_kind = ?']
-	const parameters: unknown[] = [filter.deleted ? 'trash' : 'home']
+	// What is hidden is asked for, or left out, by every read of the library
+	// (in Trash nothing is hidden: see library-sql.ts)
+	const clauses = ['root_kind = ?', 'is_hidden = ?']
+	const parameters: unknown[] = [filter.deleted ? 'trash' : 'home', Number(filter.hidden === true)]
 	if (filter.kind) {
 		clauses.push('kind = ?')
 		parameters.push(filter.kind)

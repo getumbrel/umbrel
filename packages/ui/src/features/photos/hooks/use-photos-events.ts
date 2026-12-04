@@ -146,7 +146,10 @@ export function usePhotosEvents() {
 			() => {
 				// … or a delete or restore, whose own events ask again once it has finished
 				if (peopleChanging() || moveActivity.isRunning()) return
-				return utils.photos.people.invalidate(undefined, undefined, {cancelRefetch: false})
+				return Promise.all([
+					utils.photos.people.invalidate(undefined, undefined, {cancelRefetch: false}),
+					utils.photos.hidden.people.invalidate(undefined, undefined, {cancelRefetch: false}),
+				])
 			},
 			PEOPLE_REST,
 		)
@@ -270,7 +273,10 @@ export function usePhotosEvents() {
 				clearTimeout(people.timer)
 				people.timer = undefined
 				people.asked = false
-				const stale = () => void utils.photos.people.invalidate(undefined, {refetchType: 'none'})
+				const stale = () => {
+					void utils.photos.people.invalidate(undefined, {refetchType: 'none'})
+					void utils.photos.hidden.people.invalidate(undefined, {refetchType: 'none'})
+				}
 				if (people.reading) void people.reading.then(stale)
 				else stale()
 			}

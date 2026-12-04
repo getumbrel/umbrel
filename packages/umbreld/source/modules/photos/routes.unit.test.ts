@@ -3,6 +3,7 @@ import {expect, test, vi} from 'vitest'
 import type Umbreld from '../../index.ts'
 import {NativeSessionRequiredError} from '../auth/auth.ts'
 import type {Context} from '../server/trpc/context.ts'
+import {PhotosHiddenLockedError} from './photos.ts'
 import routes from './routes.ts'
 
 const principal = {sessionId: 'native-session', accountId: 'Alice', actor: 'account'} as const
@@ -166,12 +167,44 @@ test("lists the signed-in account's backup sources with the server's backup capa
 
 test("counts what removing one of the signed-in account's phone backups would move to Trash", async () => {
 	const sourceRemovalItemCount = vi.fn(async (_accountId: string, id: string) =>
-		id === 'iphone:abc' ? 120 : undefined,
+		id === 'iphone:abc' ? {items: 130, trashed: 120} : undefined,
 	)
 	const caller = routes.createCaller(contextFor({}, {sourceRemovalItemCount}))
 
-	await expect(caller.sources.removalItemCount({id: 'iphone:abc'})).resolves.toBe(120)
+	await expect(caller.sources.removalItemCount({id: 'iphone:abc'})).resolves.toStrictEqual({items: 130, trashed: 120})
 	expect(sourceRemovalItemCount).toHaveBeenCalledWith('Alice', 'iphone:abc')
 	// Another account's, or the built-in Umbrel source
 	await expect(caller.sources.removalItemCount({id: 'umbrel:Alice'})).rejects.toMatchObject({code: 'NOT_FOUND'})
+})
+
+test('opens Hidden with the account password and answers a locked session as locked', async () => {
+	const unlockHidden = vi.fn()
+	const lockHidden = vi.fn()
+	const locked = () => Promise.reject(new PhotosHiddenLockedError())
+	const photos = {
+		hiddenStatus: vi.fn(async () => ({hasItems: true})),
+		unlockHidden,
+		lockHidden,
+		listItems: vi.fn(locked),
+		neighbors: vi.fn(locked),
+		setHidden: vi.fn(locked),
+	}
+	const validateAccountPassword = vi.fn(async (_accountId: string, password: string) => password === 'right')
+	const context = contextFor({loginId: () => 'login'}, photos)
+	Object.assign(context, {user: {validateAccountPassword}})
+	const caller = routes.createCaller(context)
+
+	await expect(caller.hidden.status()).resolves.toEqual({hasItems: true})
+	await expect(caller.hidden.unlock({password: 'wrong'})).rejects.toMatchObject({code: 'UNAUTHORIZED'})
+	expect(unlockHidden).not.toHaveBeenCalled()
+	await expect(caller.hidden.unlock({password: 'right'})).resolves.toBe(true)
+	expect(validateAccountPassword).toHaveBeenLastCalledWith('Alice', 'right', 'login')
+	expect(unlockHidden).toHaveBeenCalledWith(principal)
+	await expect(caller.hidden.lock()).resolves.toBe(true)
+	expect(lockHidden).toHaveBeenCalledWith(principal)
+
+	await expect(caller.items.list({filter: {hidden: true}})).rejects.toMatchObject({code: 'FORBIDDEN'})
+	await expect(caller.items.neighbors({id: 'a', filter: {hidden: true}})).rejects.toMatchObject({code: 'FORBIDDEN'})
+	await expect(caller.items.setHidden({ids: ['a'], hidden: false})).rejects.toMatchObject({code: 'FORBIDDEN'})
+	expect(photos.setHidden).toHaveBeenCalledWith(principal, ['a'], false)
 })

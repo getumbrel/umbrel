@@ -36,8 +36,9 @@ export function useRemoveSource() {
 	}
 
 	const phoneRemoval = async (source: PhotoSource): Promise<ConfirmationOptions> => {
-		const total = source.stats.photos + source.stats.videos
-		const trashed = Math.min(await utils.photos.sources.removalItemCount.fetch({id: source.id}), total)
+		// Counted by the server rather than from the source's stats, which leave
+		// out what is hidden: removing the phone's items takes those too
+		const {items: total, trashed} = await utils.photos.sources.removalItemCount.fetch({id: source.id})
 		const kept = total - trashed
 		const title = t('photos-source.remove-title', {name: source.name})
 		const message = (first: string) => (

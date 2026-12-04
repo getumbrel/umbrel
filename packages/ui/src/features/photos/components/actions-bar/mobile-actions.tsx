@@ -6,6 +6,7 @@ import {useNavigate, useParams} from 'react-router-dom'
 import {PillButton} from '@/components/ui/edge-controls'
 import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
 import {DeletedActions} from '@/features/photos/components/actions-bar/deleted-actions'
+import {HiddenActions} from '@/features/photos/components/actions-bar/hidden-actions'
 import {MapControls} from '@/features/photos/components/actions-bar/map-controls'
 import {UploadButton} from '@/features/photos/components/actions-bar/upload-button'
 import {useBarRoute} from '@/features/photos/components/actions-bar/use-bar-route'
@@ -50,7 +51,7 @@ export function MobileActions({
 	const selection = usePhotosSelection()
 	const {search, mapControls} = usePhotosView()
 	const reduceMotion = useReducedMotion() ?? false
-	const {collection, isSources, isMap, inDeleted, hasGrid, isTimeline} = useBarRoute()
+	const {collection, isSources, isMap, inDeleted, inHidden, hasGrid, isTimeline} = useBarRoute()
 	const isTouchDevice = useIsTouchDevice()
 	const {albumId, sourceId, personId} = useParams()
 	// Nobody to select on an empty People page
@@ -84,7 +85,9 @@ export function MobileActions({
 							onClick={() => navigate(linkToDialog('photos-source', {id: sourceId}))}
 						/>
 					)}
-					{isTimeline && !sourceId && !personId && !empty.emptyScreen && <UploadButton iconOnly />}
+					{isTimeline && !sourceId && !personId && !inHidden && !empty.emptyScreen && <UploadButton iconOnly />}
+					{/* Hidden, once unlocked (it has no grid before): the way to lock it again */}
+					{inHidden && hasGrid && <HiddenActions iconOnly />}
 					{/* The map's zoom, its way back to everything and its list, beside the search */}
 					{isMap && mapControls && <MapControls controls={mapControls} compact />}
 					{inDeleted && <DeletedActions iconOnly />}
@@ -113,8 +116,10 @@ export function MobileActions({
 							onClick={() => navigate(linkToDialog('photos-add-source'))}
 						/>
 					)}
-					{/* Opens the title-row search (MobileSearch in PhotosLayout) */}
-					<PillButton icon={Search} aria-label={t('photos-actions.search')} onClick={() => search.setOpen(true)} />
+					{/* Opens the title-row search (MobileSearch in PhotosLayout). Hidden's, once it is unlocked */}
+					{(!inHidden || hasGrid) && (
+						<PillButton icon={Search} aria-label={t('photos-actions.search')} onClick={() => search.setOpen(true)} />
+					)}
 				</motion.div>
 			)}
 		</AnimatePresence>

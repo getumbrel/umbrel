@@ -1,5 +1,6 @@
 import {Plus, Upload} from 'lucide-react'
-import {useEffect, useMemo, useRef, type ReactNode} from 'react'
+import {useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {createPortal} from 'react-dom'
 import {useTranslation} from 'react-i18next'
 import {TbLoader} from 'react-icons/tb'
 import {useNavigate, useParams} from 'react-router-dom'
@@ -8,24 +9,34 @@ import {PillButton} from '@/components/ui/edge-controls'
 import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
 import {sectionLabel} from '@/features/photos/components/actions-bar/view-line'
 import {CollectionsListing} from '@/features/photos/components/collections'
+import {useHiddenStatus, usePhotosHidden} from '@/features/photos/components/hidden-context'
 import {EmptyScreen, GhostGrid} from '@/features/photos/components/listing/empty-screen'
+import {HiddenLock} from '@/features/photos/components/listing/hidden-lock'
+import {HostSlot, useStableHost} from '@/features/photos/components/listing/stable-host'
 import {ListingSurface, type Frame} from '@/features/photos/components/listing/surface'
 import {TimelineGrid} from '@/features/photos/components/listing/timeline-grid'
 import {
+	hiddenListKey,
 	isLibraryQueryable,
 	listingScreen,
 	useListing,
+	useRouteFilter,
 	type Listing,
 } from '@/features/photos/components/listing/use-listing'
+import {
+	HIDDEN_PEOPLE_HEIGHT,
+	HIDDEN_PEOPLE_LEAVES_MS,
+	HiddenPeople,
+} from '@/features/photos/components/people/hidden-people'
 import {understoodChips} from '@/features/photos/components/search/plan'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
 import {LevelStage} from '@/features/photos/components/timeline-cards/level-stage'
 import {useLibraryLevels} from '@/features/photos/components/timeline-cards/use-library-levels'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {isCollectionSection, isFilterSection, sectionPath} from '@/features/photos/constants'
-import {sansMine} from '@/features/photos/hooks/use-items'
+import {sansMine, useItems} from '@/features/photos/hooks/use-items'
 import {useAlbums, useLibraryStatus} from '@/features/photos/hooks/use-library'
-import {usePerson} from '@/features/photos/hooks/use-people'
+import {useHiddenPeople, usePerson} from '@/features/photos/hooks/use-people'
 import {usePhotoSources} from '@/features/photos/hooks/use-photo-sources'
 import {useSearchNote} from '@/features/photos/hooks/use-search'
 import {useAccounts} from '@/features/photos/hooks/use-sharing'
@@ -37,7 +48,54 @@ import {useLinkToDialog} from '@/utils/dialog'
 export function PhotosListing() {
 	const {section} = useParams()
 	if (isCollectionSection(section)) return <CollectionsListing kind={section} />
+	if (section === 'hidden') return <Hidden />
 	return <Timeline />
+}
+
+// Hidden's page: its timeline once it is unlocked, and until then the lock —
+// or, with nothing hidden, the empty screen any section has, since there is
+// nothing to keep behind a password. Which of the two is all a locked page
+// knows of what is hidden (never how many), and the list itself is not asked
+// for before the password (see useItems).
+function Hidden() {
+	const filter = useRouteFilter()
+	const {unlocked, lock, setPerson} = usePhotosHidden()
+	const {data: status} = useHiddenStatus()
+	// Every view starts whole: come back to, Hidden is all of it again
+	useEffect(() => () => setPerson(undefined), [setPerson])
+	// Locked, nothing of a search made in it is left in the field either
+	const {clear, setOpen} = usePhotosView().search
+	useEffect(() => {
+		if (unlocked) return
+		clear()
+		setOpen(false)
+	}, [unlocked, clear, setOpen])
+	// The server locks Hidden on its own in time: its refusal of the list is
+	// the lock coming back
+	const {error} = useItems(filter)
+	const refused = unlocked && error?.data?.code === 'FORBIDDEN'
+	useEffect(() => {
+		if (refused) lock()
+	}, [refused, lock])
+
+	if (unlocked) return <Timeline />
+	return (
+		// (As the timeline's own surface is, so the page doesn't shift as it unlocks)
+		<ListingSurface bleed>
+			{(frame) =>
+				status === undefined ? (
+					<div className='relative isolate flex h-full items-center justify-center' style={{paddingTop: frame.inset}}>
+						<GhostGrid />
+						<TbLoader className='size-6 animate-spin opacity-50 shadow-xs' />
+					</div>
+				) : status.hasItems ? (
+					<HiddenLock frame={frame} />
+				) : (
+					<Empty understood={undefined} frame={frame} />
+				)
+			}
+		</ListingSurface>
+	)
 }
 
 function Timeline() {
@@ -84,13 +142,32 @@ function Timeline() {
 	// answer is awaited the list shown is still the one before it, so the grid
 	// keeps describing that one (its key, its filter, its count) and is only
 	// replaced once, when the answer lands.
+	// Hidden narrowed to someone always hidden is the same list with fewer in it
+	// (see hiddenListKey): their photos close ranks where they are. Unless the
+	// list on screen was a stretch of the timeline the rail had jumped to, which
+	// belongs to the list it was cut from: then it is a new one after all.
+	const {person: narrowedTo} = usePhotosHidden()
+	const narrowing = useRef({to: narrowedTo, tailed: false, lists: 0})
+	if (narrowing.current.to !== narrowedTo) {
+		if (narrowing.current.tailed) narrowing.current.lists++
+		narrowing.current.to = narrowedTo
+	}
+	narrowing.current.tailed = before !== undefined
 	// A timeline narrowed to its owner's photos, or widened again to what
 	// others share into it (see useOnlyMine), is one list as well: the grid
 	// stays, the photos both hold stay where they are, and the place in time
 	// that was on screen still is (see "Whose photos" in TimelineGrid). The
 	// list before is held up until the other arrives, and the grid describes
 	// that one until then.
-	const described = {listKey: ranked ? 'ranked' : sansMine(filter), filter, total}
+	const described = {
+		listKey: ranked
+			? 'ranked'
+			: filter.hidden
+				? `${hiddenListKey(filter)} ${narrowing.current.lists}`
+				: sansMine(filter),
+		filter,
+		total,
+	}
 	const settled = useRef(described)
 	const reowning = held && settled.current.listKey === described.listKey
 	if (!pending && !reowning) settled.current = described
@@ -104,6 +181,32 @@ function Timeline() {
 		opened.current = {mine: filter.mine, times: opened.current.times + (tail ? 1 : 0)}
 	}
 	const gridKey = `${grid.listKey}:${opened.current.times}`
+	// Hidden opens with who is always hidden, above what is hidden. The row is
+	// drawn once and stays as it is while the photos under it change (a face in
+	// it narrows Hidden to that person): each of the screens below only gives
+	// it its place (see useStableHost).
+	// Until it is known who that is, Hidden is still loading: a row arriving
+	// after the photos would push them down. And once the last of them is gone
+	// the row is kept for as long as that face takes to leave (see HiddenPeople),
+	// after which the photos rise into its place.
+	const inHidden = useParams().section === 'hidden'
+	const hiddenPeople = useHiddenPeople()
+	const anyoneHidden = hiddenPeople.people.length > 0
+	const alwaysHidden = useLingering(anyoneHidden, HIDDEN_PEOPLE_LEAVES_MS)
+	const isLoadingPeople = inHidden && hiddenPeople.isLoading
+	const host = useStableHost()
+	const header =
+		inHidden && alwaysHidden
+			? {node: <HostSlot host={host} className='h-full' />, height: HIDDEN_PEOPLE_HEIGHT, chose: narrowedTo}
+			: undefined
+	// … which on a screen that does not scroll is where a grid would have it
+	const under = (frame: Frame) => (header ? {...frame, inset: frame.inset + header.height} : frame)
+	const headed = (frame: Frame) =>
+		header && (
+			<div className='absolute inset-x-0 z-10' style={{top: frame.inset, height: header.height}}>
+				{header.node}
+			</div>
+		)
 	// The Library itself is three levels of one timeline: its years and its
 	// months as cards, and this grid as its days (see LevelStage). The list is
 	// held here whichever is up, so the count, the lightbox and a grid come
@@ -116,7 +219,9 @@ function Timeline() {
 		hasMore,
 		before,
 		loadMore,
+		header,
 		inDeleted: filter.deleted === true,
+		inHidden: filter.hidden === true,
 		ranked,
 		headersFollowZoom: levels.here,
 		footer:
@@ -128,37 +233,60 @@ function Timeline() {
 	return (
 		// Edge to edge below lg, like iOS Photos' grid (see ListingSurface)
 		<ListingSurface bleed>
-			{(frame) =>
-				screen === 'indexing' ? (
-					<Indexing frame={frame} />
-				) : screen === 'loading' ? (
-					<div className='relative isolate flex h-full items-center justify-center' style={{paddingTop: frame.inset}}>
-						<GhostGrid />
-						<TbLoader className='size-6 animate-spin opacity-50 shadow-xs' />
-					</div>
-				) : screen === 'empty' ? (
-					<Empty understood={understood} frame={frame} />
-				) : levels.applies && !ranked ? (
-					<LevelStage
-						frame={frame}
-						filter={grid.filter}
-						grid={({key, arriveAt, arriveBy, onReady}) => (
-							<TimelineGrid
-								key={`${gridKey}:${key}`}
-								{...gridProps}
-								frame={frame}
-								arriveAt={arriveAt}
-								arriveBy={arriveBy}
-								onReady={onReady}
-							/>
-						)}
-					/>
-				) : (
-					<TimelineGrid key={gridKey} {...gridProps} frame={frame} />
-				)
-			}
+			{(frame) => (
+				<>
+					{header && createPortal(<HiddenPeople />, host)}
+					{screen === 'indexing' ? (
+						<Indexing frame={frame} />
+					) : screen === 'loading' || isLoadingPeople ? (
+						<div
+							className='relative isolate flex h-full items-center justify-center'
+							style={{paddingTop: under(frame).inset}}
+						>
+							{headed(frame)}
+							<GhostGrid />
+							<TbLoader className='size-6 animate-spin opacity-50 shadow-xs' />
+						</div>
+					) : screen === 'empty' ? (
+						<div className='relative h-full'>
+							{headed(frame)}
+							{/* (Centred as it will be once a row on its way out has gone, not moved then) */}
+							<Empty understood={understood} frame={anyoneHidden ? under(frame) : frame} />
+						</div>
+					) : levels.applies && !ranked ? (
+						<LevelStage
+							frame={frame}
+							filter={grid.filter}
+							grid={({key, arriveAt, arriveBy, onReady}) => (
+								<TimelineGrid
+									key={`${gridKey}:${key}`}
+									{...gridProps}
+									frame={frame}
+									arriveAt={arriveAt}
+									arriveBy={arriveBy}
+									onReady={onReady}
+								/>
+							)}
+						/>
+					) : (
+						<TimelineGrid key={gridKey} {...gridProps} frame={under(frame)} />
+					)}
+				</>
+			)}
 		</ListingSurface>
 	)
+}
+
+// True while `value` is, and for `ms` after: what is leaving is given the time to
+function useLingering(value: boolean, ms: number) {
+	const [held, setHeld] = useState(value)
+	if (value && !held) setHeld(true)
+	useEffect(() => {
+		if (value || !held) return
+		const timer = setTimeout(() => setHeld(false), ms)
+		return () => clearTimeout(timer)
+	}, [value, held, ms])
+	return value || held
 }
 
 // Where Photos.app puts its iCloud status: a quiet line after the last row,
@@ -195,9 +323,9 @@ function Indexing({frame}: {frame: Frame}) {
 // person's page with nothing left explains itself; an empty
 // album offers to fill it — the way in is picking items from the library —
 // unless that is already under way; the media sections invite the first
-// upload; Favorites teaches the gesture and Deleted simply explains itself —
-// neither needs a button. Hints that name a gesture use the one the device
-// has: no drag and drop on touch, no tapping with a mouse. A phone source
+// upload; Favorites teaches the gesture, and Hidden and Deleted simply explain
+// themselves — none of them needs a button. Hints that name a gesture use the
+// one the device has: no drag and drop on touch, no tapping with a mouse. A phone source
 // fills from the phone, so its screen points there instead of at the picker.
 function Empty({understood, frame}: {understood: Listing['understood']; frame: Frame}) {
 	const {t} = useTranslation()
@@ -305,6 +433,9 @@ function Empty({understood, frame}: {understood: Listing['understood']; frame: F
 			description = t('photos-empty.source-umbrel-description')
 			actions = <UploadPill />
 		}
+	} else if (section === 'hidden') {
+		title = t('photos-empty.hidden-title')
+		description = t('photos-empty.hidden-description')
 	} else if (section === 'deleted') {
 		title = t('photos-empty.deleted-title')
 		description = t('photos-empty.deleted-description')

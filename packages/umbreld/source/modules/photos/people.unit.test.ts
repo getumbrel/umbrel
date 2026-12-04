@@ -46,12 +46,13 @@ async function library(contents: Record<number, Array<ReturnType<typeof face>>>)
 		CREATE TABLE index_roots(owner_id TEXT, kind TEXT);
 		INSERT INTO index_roots VALUES ('owner', 'home');
 		CREATE TABLE photos_library_items(
-			account_id TEXT, root_kind TEXT, content_hash BLOB, width INT, height INT, tint INT, logical_taken_at INT
+			account_id TEXT, root_kind TEXT, content_hash BLOB, width INT, height INT, tint INT, logical_taken_at INT,
+			is_hidden INT NOT NULL DEFAULT 0
 		);
 	`)
 	for (const content of Object.keys(contents)) {
 		database
-			.prepare("INSERT INTO photos_library_items VALUES ('owner', 'home', ?, 400, 300, NULL, ?)")
+			.prepare("INSERT INTO photos_library_items VALUES ('owner', 'home', ?, 400, 300, NULL, ?, 0)")
 			.run(hash(Number(content)), Number(content) * 1000)
 	}
 	const moveTo = (rootKind: 'home' | 'trash', content: number) =>
@@ -90,6 +91,14 @@ test('shows someone by their clearest face in a photo that is in the library', a
 	moveTo('trash', 5)
 	expect(cover()).toEqual([{count: 4, cover: id(2)}])
 	moveTo('home', 5)
+	// Nor does a hidden one, which isn't counted either
+	const hide = (hidden: boolean) =>
+		database
+			.prepare('UPDATE photos_library_items SET is_hidden = ? WHERE content_hash = ?')
+			.run(Number(hidden), hash(5))
+	hide(true)
+	expect(cover()).toEqual([{count: 4, cover: id(2)}])
+	hide(false)
 
 	// The picture the user chose stands for them instead, while they are in a
 	// still of it
@@ -112,7 +121,7 @@ test('gives faces placed with nothing kept beside them theirs when their content
 	})
 	const contents = [1, 2, 3, 4].map(hash)
 	const assigner = new PeopleAssigner()
-	expect(assigner.assign(database, contents)).toEqual(['owner'])
+	expect(assigner.assign(database, contents).changed).toEqual(['owner'])
 	const placed = () =>
 		database
 			.prepare('SELECT lower(hex(content_hash)) AS item, face, clarity, at_ms FROM umbrel.photos_faces')
@@ -126,7 +135,7 @@ test('gives faces placed with nothing kept beside them theirs when their content
 	expect(faces).toContainEqual({item: id(4), face: 0, clarity: 0.99 * 0.5 * 0.5, at_ms: 1000})
 	expect(faces).toContainEqual({item: id(3), face: 1, clarity: 0.9 * 0.3 * 0.3, at_ms: null})
 	// Placed, and read again: nothing changes
-	expect(assigner.assign(database, contents)).toEqual([])
+	expect(assigner.assign(database, contents).changed).toEqual([])
 
 	// As faces are that were placed before any of this was kept, where the
 	// faces could not be read then: they stand for nobody
@@ -138,7 +147,7 @@ test('gives faces placed with nothing kept beside them theirs when their content
 	database.prepare('DELETE FROM embeddings.faces WHERE hash = ? AND face = 1').run(hash(1))
 	const unassigned = assigner.unassigned(database, 10)
 	expect(unassigned.map((hash) => hash.toString('hex'))).toEqual([id(1), id(3), id(4)])
-	expect(assigner.assign(database, unassigned)).toEqual(['owner'])
+	expect(assigner.assign(database, unassigned).changed).toEqual(['owner'])
 	expect(placed()).toEqual(
 		faces.map((placed) =>
 			placed.item === id(2) || (placed.item === id(1) && placed.face === 1) ? {...placed, clarity: null} : placed,
@@ -150,7 +159,7 @@ test('gives faces placed with nothing kept beside them theirs when their content
 	])
 	// Nothing is left that can be done: the faces that are gone are not looked for again
 	expect(assigner.unassigned(database, 10)).toEqual([])
-	expect(assigner.assign(database, contents)).toEqual([])
+	expect(assigner.assign(database, contents).changed).toEqual([])
 })
 
 test('suggests that someone unnamed is someone named, unless the two are seen together', async () => {

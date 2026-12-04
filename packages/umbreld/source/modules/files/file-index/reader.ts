@@ -16,12 +16,15 @@ export type PhotosReadMethod =
 	| 'mapPoints'
 	| 'getItem'
 	| 'neighbors'
+	| 'hasHidden'
 	| 'resolveItems'
 	| 'resolveItemFiles'
 	| 'resolveLiveCompanion'
 	| 'listAlbums'
 	| 'listSources'
 	| 'listPeople'
+	| 'listHiddenPeople'
+	| 'countPeoplePhotos'
 	| 'listPersonSuggestions'
 	| 'librarySharing'
 	| 'accountSharing'
@@ -52,7 +55,7 @@ export function readLane(method: FileIndexReadMethod, args: unknown[]): ReadLane
 	// Album listing aggregates memberships and selects covers across every album.
 	if (['searchCandidates', 'summary', 'listSources', 'listAlbums'].includes(method)) return 'bulk'
 	// People are counted, and their faces averaged, across the whole library
-	if (method === 'listPeople' || method === 'listPersonSuggestions') return 'bulk'
+	if (['listPeople', 'listHiddenPeople', 'countPeoplePhotos', 'listPersonSuggestions'].includes(method)) return 'bulk'
 	// The map reads every located item a filter selects, and a search reads
 	// everything the models have made. Asking how far the models have got, or
 	// what they found in one file, is quick.

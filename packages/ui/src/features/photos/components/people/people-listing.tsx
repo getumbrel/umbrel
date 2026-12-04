@@ -337,7 +337,7 @@ export function PeopleListing() {
 									>
 										{/* The count rolls as someone is hidden or brought back: where they went */}
 										<CountText
-											text={t('photos-people.hidden', {count: hidden.people.length})}
+											text={t('photos-people.hidden-from-people', {count: hidden.people.length})}
 											number={String(hidden.people.length)}
 										/>
 										<ChevronDown

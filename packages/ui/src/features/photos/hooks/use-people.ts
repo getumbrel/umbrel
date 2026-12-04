@@ -2,7 +2,9 @@ import {useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {getQueryKey} from '@trpc/react-query'
 import {useMemo} from 'react'
 
-import {useItemCache} from '@/features/photos/hooks/use-items'
+import {usePhotosHidden} from '@/features/photos/components/hidden-context'
+import {ITEMS_LIST_KEY, useItemCache} from '@/features/photos/hooks/use-items'
+import {SEARCH_QUERY_KEY} from '@/features/photos/hooks/use-search'
 import {RouterOutput, trpcReact} from '@/trpc/trpc'
 
 // Someone Photos has recognised across the library; unnamed until the user
@@ -35,6 +37,14 @@ export function usePerson(id: string | undefined) {
 	// A hidden person's page is still reachable (from the hidden shelf)
 	const hidden = usePeople({hidden: true, enabled: id !== undefined && !people.some((person) => person.id === id)})
 	return id === undefined ? undefined : (people.find((p) => p.id === id) ?? hidden.people.find((p) => p.id === id))
+}
+
+// The people whose photos are hidden, in display order: nobody while Hidden is locked
+export function useHiddenPeople() {
+	const {unlocked} = usePhotosHidden()
+	const query = trpcReact.photos.hidden.people.useQuery(undefined, {enabled: unlocked})
+	const people = useMemo(() => (unlocked ? sortPeople(query.data ?? []) : []), [unlocked, query.data])
+	return {people, isLoading: unlocked && query.isLoading}
 }
 
 // "Is this also Anna?": someone unnamed whom recognition takes for someone
@@ -87,7 +97,7 @@ const listsHidden = (queryKey: readonly unknown[]) =>
 export function usePeopleActions() {
 	const queryClient = useQueryClient()
 	const utils = trpcReact.useUtils()
-	const {remove: dropFromLists} = useItemCache()
+	const {remove: dropFromLists, recover: rereadLists} = useItemCache()
 	// Rewrites both cached lists; `hidden` says which one is being rewritten
 	const rewrite = (update: (people: Person[], hidden: boolean) => Person[]) => {
 		for (const [queryKey] of queryClient.getQueriesData<Person[]>({queryKey: PEOPLE_LIST_KEY})) {
@@ -107,6 +117,7 @@ export function usePeopleActions() {
 	}
 	const refresh = () => {
 		if (isLastToSettle(queryClient)) void utils.photos.people.invalidate()
+		void utils.photos.hidden.people.invalidate()
 		// A lightbox's "who is in this" carries names too
 		void utils.photos.items.get.invalidate()
 	}
@@ -192,6 +203,30 @@ export function usePeopleActions() {
 		},
 		...settle,
 	})
+	// Everything they are in moves to Hidden, or back: which items those are only
+	// the server knows, so the lists are read again. The ones nobody is looking
+	// at are dropped, or what is now hidden would show in them for a moment.
+	// The person leaves where they were at once: People when their photos are
+	// hidden, Hidden's row of who is always hidden when they stop being.
+	const setPhotosHidden = trpcReact.photos.people.setPhotosHidden.useMutation({
+		onMutate: async ({ids, hidden}) => {
+			const gone = new Set(ids)
+			if (hidden) {
+				await utils.photos.people.list.cancel()
+				rewrite((people) => people.filter((person) => !gone.has(person.id)))
+			} else {
+				await utils.photos.hidden.people.cancel()
+				utils.photos.hidden.people.setData(undefined, (people) => people?.filter((person) => !gone.has(person.id)))
+			}
+		},
+		onSettled: () => {
+			queryClient.removeQueries({queryKey: ITEMS_LIST_KEY, type: 'inactive'})
+			queryClient.removeQueries({queryKey: SEARCH_QUERY_KEY, type: 'inactive'})
+			rereadLists()
+			refresh()
+			void utils.photos.hidden.status.invalidate()
+		},
+	})
 	// "This isn't them": the items leave the person's timeline at once
 	const removeItems = trpcReact.photos.people.removeItems.useMutation({
 		onMutate: ({id, ids}) => dropFromLists(ids, (filter) => filter.personIds?.includes(id) ?? false),
@@ -207,6 +242,7 @@ export function usePeopleActions() {
 		renamePerson: rename.mutateAsync,
 		mergePeople: merge.mutateAsync,
 		setPersonHidden: setHidden.mutateAsync,
+		setPhotosHidden: setPhotosHidden.mutateAsync,
 		setPersonCover: setCover.mutateAsync,
 		removeFromPerson: removeItems.mutateAsync,
 	}

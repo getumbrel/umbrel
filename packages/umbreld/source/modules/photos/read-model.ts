@@ -221,6 +221,14 @@ export default class PhotosReadModel {
 		} while (remaining?.size)
 	}
 
+	// Journals contents whose shared rows are to be worked out again: what an
+	// account hid, or brought back, is no longer or once more what it shares
+	journalShares(database: Database, hashes: Buffer[]) {
+		if (hashes.length === 0 || !this.#sharing(database)) return
+		const journal = this.#prepare(database, 'INSERT OR IGNORE INTO main.photos_read_model_dirty_shares VALUES (?)')
+		for (const hash of hashes) journal.run(hash)
+	}
+
 	// Whether any account shares anything with another
 	#sharing(database: Database) {
 		return Boolean(
@@ -248,6 +256,9 @@ export default class PhotosReadModel {
 	//  - a photo in an album shared with others is seen by everyone in the
 	//    album, while whoever added it can see it themselves. That may be
 	//    someone it was shared with, who thereby passes it on.
+	// What an account hides it shares with nobody, its own or passed on: it is
+	// as if it were not in its library, until it is brought back. What is
+	// shared with an account it hides for itself alone, as it favourites it.
 	// A photo an account has a copy of its own of is shown as its own. Of
 	// several ways to one, the one straight from an owner is kept.
 	//
@@ -300,6 +311,8 @@ export default class PhotosReadModel {
 		const isOwn = (account: string, hash: string) =>
 			`own.account_id = ${account} AND own.content_hash = ${hash} AND own.root_kind = 'home'
 				AND own.shared_owner_id IS NULL`
+		// ... which it shares while it does not hide it
+		const shares = (account: string, hash: string) => `${isOwn(account, hash)} AND own.is_hidden = 0`
 		// Whoever added something to an album, and everyone else in it
 		const album = (account: string) =>
 			`CROSS JOIN temp.photos_shared_participants AS adder
@@ -315,8 +328,9 @@ export default class PhotosReadModel {
 				CROSS JOIN ${
 					everything
 						? `photos_library_items AS own INDEXED BY photos_library_items_summary
-							ON own.account_id = share.owner_id AND own.root_kind = 'home' AND own.shared_owner_id IS NULL`
-						: `${ownRow} ON ${isOwn('share.owner_id', 'target.content_hash')}`
+							ON own.account_id = share.owner_id AND own.root_kind = 'home' AND own.is_hidden = 0
+							AND own.shared_owner_id IS NULL`
+						: `${ownRow} ON ${shares('share.owner_id', 'target.content_hash')}`
 				}
 
 				UNION
@@ -329,7 +343,7 @@ export default class PhotosReadModel {
 							ON added.content_hash = target.content_hash`
 				}
 				${album('added.added_by')}
-				CROSS JOIN ${ownRow} ON ${isOwn('added.added_by', 'added.content_hash')}
+				CROSS JOIN ${ownRow} ON ${shares('added.added_by', 'added.content_hash')}
 
 				UNION
 				SELECT visible.content_hash, participant.account_id, visible.owner_id, visible.account_id
@@ -337,6 +351,11 @@ export default class PhotosReadModel {
 				CROSS JOIN umbrel.photos_album_items AS added INDEXED BY photos_album_items_by_content
 					ON added.content_hash = visible.content_hash AND added.added_by = visible.account_id
 				${album('visible.account_id')}
+				WHERE NOT EXISTS (
+					SELECT 1 FROM umbrel.photos_content_state AS state
+					WHERE state.account_id = visible.account_id AND state.content_hash = visible.content_hash
+						AND state.is_hidden = 1
+				)
 			)
 			SELECT account_id, content_hash, owner_id, via_id FROM (
 				SELECT visible.*, ROW_NUMBER() OVER (
@@ -383,6 +402,7 @@ export default class PhotosReadModel {
 			source_id: `'account:' || visible.via_id`,
 			source_type: `'account'`,
 			is_favorite: 'COALESCE(state.is_favorite, 0)',
+			is_hidden: 'COALESCE(state.is_hidden, 0)',
 			// Where its owner keeps it, and what that says of the files beside it
 			root_virtual_path: 'NULL',
 			relative_path: 'NULL',

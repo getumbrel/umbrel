@@ -77,6 +77,8 @@ vi.mock('@/trpc/trpc', () => {
 			},
 			albums: {list: {setData: vi.fn()}},
 			items: {get: {invalidate: vi.fn()}},
+			// (A delete asks whether Hidden still has anything in it)
+			hidden: {status: {invalidate: vi.fn()}},
 		},
 	}
 	return {

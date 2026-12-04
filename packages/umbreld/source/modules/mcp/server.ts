@@ -123,7 +123,13 @@ function instructionsFor(permissions: McpPermissions, baseUrl: string) {
 
 // The rendition Photos shows in its grid, 512 pixels on the short side
 async function photoImage(umbreld: Umbreld, photoId: string) {
-	const systemPath = await photoItemThumbnail(umbreld, OWNER_ACCOUNT_ID, photoId, 'preview-512-webp-v2')
+	// As umbreld's own session, which never has Hidden open: an agent sees none of it
+	const {systemPath} = await photoItemThumbnail(
+		umbreld,
+		{sessionId: 'system', accountId: OWNER_ACCOUNT_ID, actor: 'system'},
+		photoId,
+		'preview-512-webp-v2',
+	)
 	return {data: (await readFile(systemPath)).toString('base64'), mimeType: 'image/webp'}
 }
 

@@ -42,14 +42,15 @@ import {formatNumberI18n} from '@/utils/number'
 // tiles are cells of a canvas rather than elements, so the same handler finds
 // them through `itemAtPoint` instead — same branches, same behaviour, one
 // lookup swapped for another. The context menu
-// offers what the selection bar does, in its order, and acts on the whole
-// selection when it is opened over a selected tile. While items are being
+// offers what the selection bar does, in its order (in Hidden and in Deleted
+// too), and acts on the whole selection when it is opened over a selected tile. While items are being
 // picked for an album it keeps to what can't disturb the picking: favorite
 // and download.
 export function TileLayer({
 	ref,
 	items,
 	inDeleted,
+	inHidden,
 	selecting,
 	selected,
 	itemAtPoint,
@@ -61,6 +62,7 @@ export function TileLayer({
 	// The mounted items, by id
 	items: Map<string, Item>
 	inDeleted: boolean
+	inHidden: boolean
 	selecting: boolean
 	selected: ReadonlySet<string>
 	// Which item a point is over, where tiles are not elements
@@ -75,13 +77,13 @@ export function TileLayer({
 	const confirm = useConfirmation()
 	const navigate = useNavigate()
 	const linkToDialog = useLinkToDialog()
-	const {setFavorite, deleteItems, restoreItems, deletePermanently} = useItemActions()
+	const {setFavorite, setHidden, deleteItems, restoreItems, deletePermanently} = useItemActions()
 	const download = useDownloadItems()
 	const {addToAlbum, removeFromAlbum, setCover} = useAlbumActions()
 	const selection = usePhotosSelection()
 	const {albumId, personId} = useParams()
 	const {setPersonCover, removeFromPerson} = usePeopleActions()
-	const {data: albums} = useAlbums({enabled: !inDeleted})
+	const {data: albums} = useAlbums({enabled: !inDeleted && !inHidden})
 	// An album someone else shares is theirs to choose the cover of
 	const me = useMe()
 	const shownAlbum = albumId ? albums?.find((album) => album.id === albumId) : undefined
@@ -95,16 +97,8 @@ export function TileLayer({
 	const ids = target ? (selected.has(target.id) ? [...selected] : [target.id]) : []
 	const act = (action: Promise<unknown>) =>
 		action.catch(() => toast.error(t('photos-selection.failed'), {area: 'photos'}))
-	const add = (album: {id: string; name: string}) =>
-		act(
-			addToAlbum({id: album.id, ids}).then(() => {
-				const count = ids.length
-				const formattedCount = formatNumberI18n({n: count, showDecimals: false, locale: i18n.language})
-				toast.success(t('photos-selection.added-to-album', {count, formattedCount, album: album.name}), {
-					area: 'photos',
-				})
-			}),
-		)
+	const add = (album: {id: string}) => act(addToAlbum({id: album.id, ids}))
+	const hide = () => act(setHidden({ids, hidden: true}))
 	// The new-album dialog takes its items from the selection, so these become it
 	const createAlbumWith = () => {
 		selection.set(ids)
@@ -212,6 +206,27 @@ export function TileLayer({
 								{t('photos-item.delete-permanently')}
 							</ContextMenuItem>
 						</>
+					) : inHidden ? (
+						<>
+							<ContextMenuItem onClick={() => act(setHidden({ids, hidden: false}))}>
+								{t('photos-item.unhide')}
+							</ContextMenuItem>
+							<ContextMenuItem onClick={() => act(download(ids))}>{t('photos-item.download')}</ContextMenuItem>
+							<ContextMenuSeparator />
+							{/* (As in the library: what someone else shares is theirs to delete) */}
+							{ids.length === 1 && target.sharedBy ? (
+								<ContextMenuItem onClick={() => void saveToLibrary(target.id)}>
+									{t('photos-sharing.save-to-library')}
+								</ContextMenuItem>
+							) : (
+								<ContextMenuItem
+									className={contextMenuClasses.item.rootDestructive}
+									onClick={() => act(deleteItems({ids}).then((result) => kept(result.kept)))}
+								>
+									{t('photos-item.delete')}
+								</ContextMenuItem>
+							)}
+						</>
 					) : (
 						<>
 							<ContextMenuItem onClick={() => act(setFavorite({ids, favorite: !target.isFavorite}))}>
@@ -220,15 +235,7 @@ export function TileLayer({
 							{personId && (
 								<>
 									{ids.length === 1 && target.kind !== 'video' && (
-										<ContextMenuItem
-											onClick={() =>
-												act(
-													setPersonCover({id: personId, itemId: target.id}).then(() =>
-														toast.success(t('photos-people.cover-set'), {area: 'photos'}),
-													),
-												)
-											}
-										>
+										<ContextMenuItem onClick={() => act(setPersonCover({id: personId, itemId: target.id}))}>
 											{t('photos-people.set-cover')}
 										</ContextMenuItem>
 									)}
@@ -242,15 +249,7 @@ export function TileLayer({
 								<>
 									{/* The cover is one item's; the whole selection has no single face */}
 									{ids.length === 1 && ownsAlbum && (
-										<ContextMenuItem
-											onClick={() =>
-												act(
-													setCover({id: albumId, itemId: target.id}).then(() =>
-														toast.success(t('photos-item.cover-set'), {area: 'photos'}),
-													),
-												)
-											}
-										>
+										<ContextMenuItem onClick={() => act(setCover({id: albumId, itemId: target.id}))}>
 											{t('photos-item.set-cover')}
 										</ContextMenuItem>
 									)}
@@ -275,6 +274,7 @@ export function TileLayer({
 								</ContextMenuSub>
 							)}
 							<ContextMenuItem onClick={() => act(download(ids))}>{t('photos-item.download')}</ContextMenuItem>
+							<ContextMenuItem onClick={hide}>{t('photos-item.hide')}</ContextMenuItem>
 							<ContextMenuSeparator />
 							{/* Someone else's photo is not this account's to delete: it has a
 							    copy of its own to take instead. (Of a selection, its own are

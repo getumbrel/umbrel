@@ -3,13 +3,14 @@ import {Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {ErrorBoundary} from 'react-error-boundary'
 import {useTranslation} from 'react-i18next'
 import {HiMenuAlt2} from 'react-icons/hi'
-import {Outlet, useLocation} from 'react-router-dom'
+import {Outlet, useLocation, useParams} from 'react-router-dom'
 
 import {ErrorBoundaryCardFallback} from '@/components/ui/error-boundary-card-fallback'
 import {SheetHeader, SheetTitle} from '@/components/ui/sheet'
 import {MobileSidebarWrapper} from '@/features/files/components/sidebar/mobile-sidebar-wrapper'
 import {ActionsBar} from '@/features/photos/components/actions-bar'
 import {MobileActions} from '@/features/photos/components/actions-bar/mobile-actions'
+import {PhotosHiddenProvider, usePhotosHidden} from '@/features/photos/components/hidden-context'
 import {useBarDrop} from '@/features/photos/components/listing/surface'
 import {MobileSearch, useSearchEngaged} from '@/features/photos/components/search'
 import {PhotosSelectionProvider} from '@/features/photos/components/selection-context'
@@ -134,6 +135,9 @@ const AddSourceDialog = lazyWithPreload(() =>
 const CreateAlbumDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/albums/create-album-dialog').then((m) => ({default: m.CreateAlbumDialog})),
 )
+const HidePhotosDialog = lazyWithPreload(() =>
+	import('@/features/photos/components/people/hide-photos-dialog').then((m) => ({default: m.HidePhotosDialog})),
+)
 const MergeDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/people/merge-dialog').then((m) => ({default: m.MergeDialog})),
 )
@@ -147,9 +151,19 @@ const ShareLibraryDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/sharing/share-dialog').then((m) => ({default: m.ShareLibraryDialog})),
 )
 
+// Photos, and Hidden's lock around it: open from the password until Photos
+// is closed, which is this unmounting
+export default function Photos() {
+	return (
+		<PhotosHiddenProvider>
+			<PhotosLayout />
+		</PhotosHiddenProvider>
+	)
+}
+
 // Photos shell: mirrors the Files layout (title row, sidebar column, actions bar
 // above the listing outlet) so the two system apps feel like siblings.
-export default function PhotosLayout() {
+function PhotosLayout() {
 	const {t} = useTranslation()
 	const {pathname} = useLocation()
 	const isMobile = useIsMobile()
@@ -237,12 +251,27 @@ export default function PhotosLayout() {
 						<Suspense>
 							<MergeDialog />
 						</Suspense>
+						{/* Asked through confirmHidePhotos */}
 						<Suspense>
-							<ItemViewer />
+							<HidePhotosDialog />
 						</Suspense>
+						<Viewer />
 					</ErrorBoundary>
 				</HttpUrlAuthorizerProvider>
 			</PhotosSelectionProvider>
 		</PhotosViewProvider>
+	)
+}
+
+// The lightbox is told which item to show by the URL, and a link or a reload
+// can bring one to Hidden while it is locked: nothing of Hidden opens then
+function Viewer() {
+	const inHidden = useParams().section === 'hidden'
+	const {unlocked} = usePhotosHidden()
+	if (inHidden && !unlocked) return null
+	return (
+		<Suspense>
+			<ItemViewer />
+		</Suspense>
 	)
 }

@@ -1,10 +1,22 @@
 import {Check, MoreHorizontal} from 'lucide-react'
-import {memo, useRef, useState} from 'react'
+import {Fragment, memo, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 
-import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger} from '@/components/ui/context-menu'
+import {
+	ContextMenu,
+	ContextMenuContent,
+	ContextMenuItem,
+	ContextMenuSeparator,
+	ContextMenuTrigger,
+} from '@/components/ui/context-menu'
 import {CountText} from '@/components/ui/count-text'
-import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
 import {flightSource, flightTarget} from '@/features/photos/components/people/merge-flight'
 import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
@@ -123,7 +135,7 @@ export const PersonCard = memo(function PersonCard({
 					</button>
 				</ContextMenuTrigger>
 				<ContextMenuContent onCloseAutoFocus={renameAfterMenu}>
-					<PersonMenuItems person={person} onRename={rename} as={ContextMenuItem} />
+					<PersonMenuItems person={person} onRename={rename} as={ContextMenuItem} divider={ContextMenuSeparator} />
 				</ContextMenuContent>
 			</ContextMenu>
 			<div
@@ -163,7 +175,7 @@ export const PersonCard = memo(function PersonCard({
 						</button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align='end' onCloseAutoFocus={renameAfterMenu}>
-						<PersonMenuItems person={person} onRename={rename} as={DropdownMenuItem} />
+						<PersonMenuItems person={person} onRename={rename} as={DropdownMenuItem} divider={DropdownMenuSeparator} />
 					</DropdownMenuContent>
 				</DropdownMenu>
 			)}
@@ -178,15 +190,21 @@ function PersonMenuItems({
 	person,
 	onRename,
 	as: Item,
+	divider: Divider,
 }: {
 	person: Person
 	onRename: () => void
 	as: typeof ContextMenuItem | typeof DropdownMenuItem
+	divider: typeof ContextMenuSeparator | typeof DropdownMenuSeparator
 }) {
 	const menu = usePersonMenu(person, {onRename})
 	return menu.map((item) => (
-		<Item key={item.key} onSelect={item.onSelect}>
-			{item.label}
-		</Item>
+		<Fragment key={item.key}>
+			{item.divided && <Divider />}
+			{/* A name is as long as it is: the menu keeps to a width and the name gives */}
+			<Item onSelect={item.onSelect} className='max-w-60'>
+				<span className='truncate'>{item.label}</span>
+			</Item>
+		</Fragment>
 	))
 }

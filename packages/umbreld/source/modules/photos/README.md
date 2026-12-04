@@ -9,9 +9,10 @@ affected rows in the same transaction. Reads use the stored rows and their
 indexes. Item details join the original metadata for EXIF and read the source name
 from `photos_sources`. Renaming a source does not rebuild the library.
 
-The timeline indexes cover account, Home/Trash, date and stable item ID; separate
-indexes support kind, subtype and Favorites. The summary index contains all count
-and date-grouping inputs. Summary and album queries use the stored table directly,
+The timeline indexes cover account, Home/Trash, Hidden, date and stable item ID;
+separate indexes support kind, subtype and Favorites. Every read asks for hidden
+items or leaves them out, so Hidden follows Home/Trash in each of them (file-index
+v29). The summary index contains all count and date-grouping inputs. Summary and album queries use the stored table directly,
 so SQLite can keep their joins indexed. Filtered pages count before hydrating a
 bounded page. Search keeps the existing full-text indexes and account-scoped
 location checks.
@@ -100,10 +101,13 @@ previously stored pair edges. Old edges preserve dependencies after a motion is
 deleted or its metadata changes. Expand dependencies before replacing pair rows,
 then process bounded batches. Replacing only the directly changed hash can leave
 another photo's companion or visibility stale. Album membership stays in its
-durable table; Favorites update both durable state and stored rows directly.
+durable table; Favorites and Hidden update both durable state and stored rows
+directly. Hidden is stored only on Home rows: what is in Trash is never hidden.
+Someone whose photos are hidden is marked in `photos_people.hides_photos` (Photos
+schema v15), which is read when a content's faces are placed.
 
 Scope changes and large recovery operations rebuild an account's projection.
-Rebuilds preserve the durable favorites, albums and backup identities in
+Rebuilds preserve the durable favorites, hidden items, albums and backup identities in
 `umbrel.db`. File-index schema v18 has an initialization marker for first-time
 backfill, including when the disposable index is recreated. Photos schema v8
 adds the durable change journals. Startup checks the existing generation markers

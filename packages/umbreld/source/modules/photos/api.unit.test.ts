@@ -3,6 +3,8 @@ import {mkdtemp, open, readFile, rm, stat, writeFile} from 'node:fs/promises'
 import type {AddressInfo} from 'node:net'
 import {tmpdir} from 'node:os'
 import nodePath from 'node:path'
+import {Readable} from 'node:stream'
+import {pipeline} from 'node:stream/promises'
 import {gzipSync} from 'node:zlib'
 
 import cookieParser from 'cookie-parser'
@@ -15,6 +17,7 @@ import {heldFiles} from '../test-utilities/held-files.ts'
 import UploadDiskPreflight from '../server/upload-disk-preflight.ts'
 import {Blake3Hasher} from '../files/blake3.ts'
 import photosApi from './api.ts'
+import {PhotosHiddenLockedError} from './photos.ts'
 
 describe('Photos HTTP account boundaries', () => {
 	let server: ReturnType<express.Express['listen']>
@@ -57,6 +60,17 @@ describe('Photos HTTP account boundaries', () => {
 			if (accountId === 'member' && id === 'member-item') return {id, path: '/Users/member/member.jpg'}
 			if (accountId === 'member' && id === 'member-video') return {id, path: '/Users/member/member.insv'}
 		}
+		// What Photos resolves for the session asking: 'member-hidden' is hidden,
+		// and resolved as for a session that has Hidden open
+		const resolved = (accountId: string, id: string) =>
+			id === 'member-hidden'
+				? accountId === 'member'
+					? {id, path: '/Users/member/member.jpg', hidden: true}
+					: undefined
+				: (() => {
+						const found = item(accountId, id)
+						return found && {...found, hidden: false}
+					})()
 		const umbreld = {
 			auth: {
 				authenticate: async (token: string) => principal(token),
@@ -64,13 +78,15 @@ describe('Photos HTTP account boundaries', () => {
 				authorizeHttpApi: async (authenticated: unknown) => authenticated,
 			},
 			photos: {
-				resolveItem: async (accountId: string, id: string) => item(accountId, id),
-				resolveLiveCompanion: async (accountId: string, id: string) =>
-					accountId === 'member' && id === 'member-item'
-						? {id: 'member-motion', path: '/Users/member/member.mov'}
+				resolveItem: async ({accountId}: {accountId: string}, id: string) => resolved(accountId, id),
+				resolveLiveCompanion: async ({accountId}: {accountId: string}, id: string) =>
+					accountId === 'member' && (id === 'member-item' || id === 'member-hidden')
+						? {id: 'member-motion', path: '/Users/member/member.mov', hidden: id === 'member-hidden'}
 						: undefined,
 				consumeDownloadTicket: (accountId: string, ticket: string) => {
 					if (accountId === 'member' && ticket === 'member-download') return ['member-item']
+					if (accountId === 'member' && ticket === 'hidden-download') return ['member-hidden']
+					if (accountId === 'member' && ticket === 'hidden-zip') return ['member-item', 'member-hidden']
 					if (accountId === 'member' && ticket === 'mixed-download') return ['member-item', 'owner-item']
 				},
 				listAlbums: async () => [{id: 'album'}],
@@ -115,6 +131,10 @@ describe('Photos HTTP account boundaries', () => {
 				isInternalStorageVirtualPath: () => false,
 				chownSystemPath: async () => {},
 				fileIndex: {movePath: async () => {}},
+				archive: {
+					createAuthorizedFlatFileZipStream: async () => Readable.from(['zip']),
+					send: (zip: Readable, response: NodeJS.WritableStream) => pipeline(zip, response),
+				},
 				logger: {error: vi.fn()},
 				thumbnails: {
 					existingContentThumbnail,
@@ -210,6 +230,38 @@ describe('Photos HTTP account boundaries', () => {
 		)
 	})
 
+	test('what is hidden is served without letting the browser keep it', async () => {
+		const headers = {Authorization: 'Bearer member'}
+		existingContentThumbnail.mockResolvedValue(nodePath.join(directory, 'member.webp'))
+		const [thumbnail, original, live, download] = await Promise.all([
+			got(`${origin}/api/photos/thumb/member-hidden?s=192`, {headers}),
+			got(`${origin}/api/photos/original/member-hidden`, {headers}),
+			got(`${origin}/api/photos/live/member-hidden`, {headers}),
+			got(`${origin}/api/photos/download?ticket=hidden-download`, {headers}),
+		])
+		expect(thumbnail.body).toBe('member-thumbnail')
+		expect(original.body).toBe('member-original')
+		expect(live.body).toBe('member-live')
+		expect(download.body).toBe('member-original')
+		for (const response of [thumbnail, original, live, download]) {
+			expect(response.headers['cache-control']).toBe('private, no-store')
+		}
+		// … and in a zip with anything else
+		const zip = await got(`${origin}/api/photos/download?ticket=hidden-zip`, {headers})
+		expect(zip.body).toBe('zip')
+		expect(zip.headers['cache-control']).toBe('private, no-store')
+	})
+
+	test("Hidden's map points are refused while it is locked, and not kept by the browser once open", async () => {
+		const headers = {Authorization: 'Bearer member'}
+		const url = `${origin}/api/photos/map/points?filter=${encodeURIComponent(JSON.stringify({hidden: true}))}`
+		mapPoints.mockRejectedValueOnce(new PhotosHiddenLockedError())
+		const locked = await got(url, {headers, throwHttpErrors: false})
+		expect(locked.statusCode).toBe(403)
+		const open = await got(url, {headers, responseType: 'buffer'})
+		expect(open.headers['cache-control']).toBe('private, no-store')
+	})
+
 	test('a stored thumbnail is served by content without the file, for an item the account can see', async () => {
 		const headers = {Authorization: 'Bearer member'}
 		// The item's file has moved and Photos hasn't caught up, but its rendition is stored
@@ -233,12 +285,12 @@ describe('Photos HTTP account boundaries', () => {
 		const headers = {Authorization: 'Bearer member'}
 		const response = await got(url, {headers, responseType: 'buffer'})
 		expect([...response.body]).toEqual([1, 0, 0, 0])
-		expect(mapPoints).toHaveBeenCalledWith('member', filter)
+		expect(mapPoints).toHaveBeenCalledWith(expect.objectContaining({accountId: 'member'}), filter)
 		expect(response.headers['cache-control']).toBe('private, no-cache')
 		const unchanged = await got(url, {headers: {...headers, 'If-None-Match': response.headers.etag}})
 		expect(unchanged.statusCode).toBe(304)
 		await got(`${origin}/api/photos/map/points`, {headers})
-		expect(mapPoints).toHaveBeenLastCalledWith('member', {})
+		expect(mapPoints).toHaveBeenLastCalledWith(expect.objectContaining({accountId: 'member'}), {})
 	})
 
 	test.each([

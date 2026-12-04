@@ -849,9 +849,14 @@ describe('Photos backup storage', () => {
 		await umbreld.store.set('photos.backupSourceRemovals', [
 			{accountId: '0', sourceId: removedSourceId, keepItems: true, createdAt: 1},
 		])
-		const count = vi.spyOn(umbreld.files.fileIndex, 'photosSourceRemovalItemCount').mockResolvedValue(120)
+		const count = vi
+			.spyOn(umbreld.files.fileIndex, 'photosSourceRemovalItemCount')
+			.mockResolvedValue({items: 130, trashed: 120})
 
-		await expect(umbreld.photos.sourceRemovalItemCount('0', libraryId('0', SOURCE_ID))).resolves.toBe(120)
+		await expect(umbreld.photos.sourceRemovalItemCount('0', libraryId('0', SOURCE_ID))).resolves.toStrictEqual({
+			items: 130,
+			trashed: 120,
+		})
 		expect(count).toHaveBeenCalledWith('0', libraryId('0', SOURCE_ID))
 		// Never another account's, the built-in Umbrel source, or one already being removed
 		await expect(umbreld.photos.sourceRemovalItemCount('Alice', libraryId('0', SOURCE_ID))).resolves.toBeUndefined()

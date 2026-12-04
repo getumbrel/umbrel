@@ -593,8 +593,8 @@ export default class FileIndex {
 		return this.#request<Uint8Array>('photosMapPoints', [accountId, filter])
 	}
 
-	async photosGetItem(accountId: string, id: string, deleted = false) {
-		return this.#request<PhotoItemDetail | undefined>('photosGetItem', [accountId, id, deleted])
+	async photosGetItem(accountId: string, id: string, deleted = false, includeHidden = false) {
+		return this.#request<PhotoItemDetail | undefined>('photosGetItem', [accountId, id, deleted, includeHidden])
 	}
 
 	async photosNeighbors(accountId: string, id: string, filter: PhotoFilter) {
@@ -605,8 +605,16 @@ export default class FileIndex {
 		return this.#request<number>('photosSetFavorite', [accountId, ids, favorite])
 	}
 
-	async photosResolveItems(accountId: string, ids: string[]) {
-		return this.#request<ResolvedItem[]>('photosResolveItems', [accountId, ids])
+	async photosSetHidden(accountId: string, ids: string[], hidden: boolean) {
+		return this.#request<number>('photosSetHidden', [accountId, ids, hidden])
+	}
+
+	async photosHasHidden(accountId: string) {
+		return this.#request<boolean>('photosHasHidden', [accountId])
+	}
+
+	async photosResolveItems(accountId: string, ids: string[], includeHidden = false) {
+		return this.#request<ResolvedItem[]>('photosResolveItems', [accountId, ids, includeHidden])
 	}
 
 	async photosResolveItemFiles(accountId: string, ids: string[] | undefined, rootKind: 'home' | 'trash') {
@@ -617,8 +625,8 @@ export default class FileIndex {
 		])
 	}
 
-	async photosResolveLiveCompanion(accountId: string, id: string) {
-		return this.#request<ResolvedItem | undefined>('photosResolveLiveCompanion', [accountId, id])
+	async photosResolveLiveCompanion(accountId: string, id: string, includeHidden = false) {
+		return this.#request<ResolvedItem | undefined>('photosResolveLiveCompanion', [accountId, id, includeHidden])
 	}
 
 	async photosListAlbums(accountId: string) {
@@ -627,6 +635,18 @@ export default class FileIndex {
 
 	async photosListPeople(accountId: string, hidden: boolean) {
 		return this.#request<PhotoPerson[]>('photosListPeople', [accountId, hidden])
+	}
+
+	async photosListHiddenPeople(accountId: string) {
+		return this.#request<PhotoPerson[]>('photosListHiddenPeople', [accountId])
+	}
+
+	async photosCountPeoplePhotos(accountId: string, ids: string[], hidden: boolean) {
+		return this.#request<{count: number; kept: number}>('photosCountPeoplePhotos', [accountId, ids, hidden])
+	}
+
+	async photosSetPeoplePhotosHidden(accountId: string, ids: string[], hidden: boolean) {
+		return this.#request<number>('photosSetPeoplePhotosHidden', [accountId, ids, hidden])
 	}
 
 	async photosListPersonSuggestions(accountId: string) {
@@ -690,7 +710,7 @@ export default class FileIndex {
 	}
 
 	async photosSourceRemovalItemCount(accountId: string, id: string) {
-		return this.#request<number>('photosSourceRemovalItemCount', [accountId, id])
+		return this.#request<{items: number; trashed: number}>('photosSourceRemovalItemCount', [accountId, id])
 	}
 
 	async photosSourceRemovalFiles(accountId: string, id: string) {

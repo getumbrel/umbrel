@@ -22,7 +22,8 @@ import type {SearchChip} from '@/features/search/types'
 // to look for. The timeline is kept where Search cannot answer: in Deleted,
 // which it never looks in, on the map, whose list is the photos in the
 // stretch on screen, and on any device where smart search is not available —
-// there free text matches names, as it always has.
+// there free text matches names, as it always has. Hidden is searched like
+// any other view, while it is unlocked: its page is the lock until then.
 
 export type {SearchChip}
 

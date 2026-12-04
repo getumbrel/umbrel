@@ -1,5 +1,5 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import {Album, Download, Heart, ImagePlus, Info, Plus, RotateCcw, Trash2, X} from 'lucide-react'
+import {Album, Download, Eye, EyeOff, Heart, ImagePlus, Info, Plus, RotateCcw, Trash2, X} from 'lucide-react'
 import {useReducedMotion} from 'motion/react'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
@@ -172,6 +172,7 @@ export function ItemViewer() {
 	const reduceMotion = useReducedMotion() ?? false
 	const {mode, filter, items, hasMore, before, loadMore, pending, snippets} = useListing({enabled: dialogProps.open})
 	const inDeleted = filter.deleted === true
+	const inHidden = filter.hidden === true
 	const confirm = useConfirmation()
 	const {data: item} = useItem(currentId, inDeleted)
 	const index = items.findIndex((candidate) => candidate.id === currentId)
@@ -185,7 +186,7 @@ export function ItemViewer() {
 	)
 	const prevId = index > 0 ? items[index - 1]!.id : apiNeighbors?.prevId
 	const nextId = index >= 0 && index < items.length - 1 ? items[index + 1]!.id : apiNeighbors?.nextId
-	const {setFavorite, deleteItems, restoreItems, deletePermanently} = useItemActions()
+	const {setFavorite, setHidden, deleteItems, restoreItems, deletePermanently} = useItemActions()
 	const {addToAlbum, removeFromAlbum} = useAlbumActions()
 	const {save: saveToLibrary, isSaving} = useSaveToLibrary()
 	const notRemoved = useNotRemovedNotice()
@@ -579,6 +580,11 @@ export function ItemViewer() {
 	const sharedItem = Boolean((item ?? shown)?.sharedBy)
 	const handleDelete = () => item && !sharedItem && leaveList(deleteItems({ids: [item.id]}))
 	const handleRestore = () => item && leaveList(restoreItems({ids: [item.id]}))
+	// (Not said in a toast, as it is from the grid: here the picture leaves
+	// from under the button, and a toast would lie over the buttons while the
+	// next one is hidden)
+	const handleHide = () => item && leaveList(setHidden({ids: [item.id], hidden: true}))
+	const handleUnhide = () => item && leaveList(setHidden({ids: [item.id], hidden: false}))
 	const handlePurge = async () => {
 		if (!item) return
 		const formattedCount = formatNumberI18n({n: 1, showDecimals: false, locale: i18n.language})
@@ -664,6 +670,34 @@ export function ItemViewer() {
 			gestures.dismissing && 'opacity-0',
 		)
 
+	// The original, as a link the browser saves: a download needs no request first
+	const downloadAction = downloadUrl ? (
+		<DarkTooltip label={t('photos-item.download')} side='bottom'>
+			<a
+				href={downloadUrl}
+				download={item?.fileName}
+				aria-label={t('photos-item.download')}
+				title={t('photos-item.download')}
+				className={lightboxButtonClass}
+			>
+				<Download className='size-5' />
+			</a>
+		</DarkTooltip>
+	) : (
+		<LightboxButton icon={Download} label={t('photos-item.download')} disabled />
+	)
+	// What someone else shares is theirs to delete: a copy of one's own is
+	// offered where Delete would be
+	const deleteAction = sharedItem ? (
+		<LightboxButton
+			icon={ImagePlus}
+			label={t('photos-sharing.save-to-library')}
+			disabled={!item || isSaving}
+			onClick={() => item && void saveToLibrary(item.id)}
+		/>
+	) : (
+		<LightboxButton icon={Trash2} label={t('photos-item.delete')} disabled={!item} onClick={handleDelete} />
+	)
 	const actions = (
 		<div className='flex shrink-0 items-center gap-1'>
 			{inDeleted ? (
@@ -675,6 +709,12 @@ export function ItemViewer() {
 						disabled={!item}
 						onClick={() => void handlePurge()}
 					/>
+				</>
+			) : inHidden ? (
+				<>
+					<LightboxButton icon={Eye} label={t('photos-item.unhide')} disabled={!item} onClick={handleUnhide} />
+					{downloadAction}
+					{deleteAction}
 				</>
 			) : (
 				<>
@@ -732,31 +772,9 @@ export function ItemViewer() {
 							))}
 						</DropdownMenuContent>
 					</DropdownMenu>
-					{downloadUrl ? (
-						<DarkTooltip label={t('photos-item.download')} side='bottom'>
-							<a
-								href={downloadUrl}
-								download={item?.fileName}
-								aria-label={t('photos-item.download')}
-								title={t('photos-item.download')}
-								className={lightboxButtonClass}
-							>
-								<Download className='size-5' />
-							</a>
-						</DarkTooltip>
-					) : (
-						<LightboxButton icon={Download} label={t('photos-item.download')} disabled />
-					)}
-					{sharedItem ? (
-						<LightboxButton
-							icon={ImagePlus}
-							label={t('photos-sharing.save-to-library')}
-							disabled={!item || isSaving}
-							onClick={() => item && void saveToLibrary(item.id)}
-						/>
-					) : (
-						<LightboxButton icon={Trash2} label={t('photos-item.delete')} disabled={!item} onClick={handleDelete} />
-					)}
+					{downloadAction}
+					<LightboxButton icon={EyeOff} label={t('photos-item.hide')} disabled={!item} onClick={handleHide} />
+					{deleteAction}
 				</>
 			)}
 			<LightboxButton

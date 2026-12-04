@@ -9,7 +9,7 @@ import {
 	photosSharingDurableTriggers,
 } from './read-model-schema.ts'
 
-export const PHOTOS_SCHEMA_VERSION = 14
+export const PHOTOS_SCHEMA_VERSION = 16
 export const PHOTOS_MIGRATION_MODULE = 'photos'
 
 export class UnsupportedPhotosSchemaError extends Error {}
@@ -224,7 +224,7 @@ export function migratePhotos(database: BetterSqlite3.Database, embeddingsDataba
 				.run(PHOTOS_MIGRATION_MODULE, Date.now())
 		}
 		if (version < 8) {
-			database.exec(photosReadModelDirtySchema + photosReadModelDurableTriggers())
+			database.exec(photosReadModelDirtySchema + photosReadModelDurableTriggers({hidden: false}))
 			database
 				.prepare('INSERT INTO schema_migrations(module, version, applied_at) VALUES (?, 8, ?)')
 				.run(PHOTOS_MIGRATION_MODULE, Date.now())
@@ -233,7 +233,7 @@ export function migratePhotos(database: BetterSqlite3.Database, embeddingsDataba
 			// Source names are read from their authoritative row by item details.
 			// Renaming a device does not change library membership or Live Photo pairs.
 			database.exec('DROP TRIGGER IF EXISTS photos_read_model_photos_sources_update')
-			database.exec(photosReadModelDurableTriggers())
+			database.exec(photosReadModelDurableTriggers({hidden: false}))
 			database
 				.prepare('INSERT INTO schema_migrations(module, version, applied_at) VALUES (?, 9, ?)')
 				.run(PHOTOS_MIGRATION_MODULE, Date.now())
@@ -248,7 +248,7 @@ export function migratePhotos(database: BetterSqlite3.Database, embeddingsDataba
 			)
 			if (!sourceColumns.has('platform')) database.exec('ALTER TABLE photos_sources ADD COLUMN platform TEXT')
 			database.exec('DROP TRIGGER IF EXISTS photos_read_model_photos_sources_update')
-			database.exec(photosReadModelDurableTriggers())
+			database.exec(photosReadModelDurableTriggers({hidden: false}))
 			database
 				.prepare('INSERT INTO schema_migrations(module, version, applied_at) VALUES (?, 10, ?)')
 				.run(PHOTOS_MIGRATION_MODULE, Date.now())
@@ -392,6 +392,41 @@ export function migratePhotos(database: BetterSqlite3.Database, embeddingsDataba
 			if (columns('photos_album_items').has('added_by')) database.exec(photosSharingDurableTriggers())
 			database
 				.prepare('INSERT INTO schema_migrations(module, version, applied_at) VALUES (?, 14, ?)')
+				.run(PHOTOS_MIGRATION_MODULE, Date.now())
+		}
+		if (version < 15) {
+			// Hidden: what the user has taken out of the library behind their
+			// password, kept with favorites by account and content hash. The read
+			// model is told of a change to it like any other library state.
+			const contentStateColumns = new Set(
+				(database.prepare("PRAGMA table_info('photos_content_state')").all() as Array<{name: string}>).map(
+					({name}) => name,
+				),
+			)
+			if (!contentStateColumns.has('is_hidden')) {
+				database.exec(
+					'ALTER TABLE photos_content_state ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0 CHECK (is_hidden IN (0, 1))',
+				)
+			}
+			database.exec('DROP TRIGGER IF EXISTS photos_read_model_photos_content_state_update')
+			database.exec(photosReadModelDurableTriggers())
+			database
+				.prepare('INSERT INTO schema_migrations(module, version, applied_at) VALUES (?, 15, ?)')
+				.run(PHOTOS_MIGRATION_MODULE, Date.now())
+		}
+		if (version < 16) {
+			// Someone whose photos are kept in Hidden, the ones still to come too
+			// (see people.ts)
+			const peopleColumns = new Set(
+				(database.prepare("PRAGMA table_info('photos_people')").all() as Array<{name: string}>).map(({name}) => name),
+			)
+			if (!peopleColumns.has('hides_photos')) {
+				database.exec(
+					'ALTER TABLE photos_people ADD COLUMN hides_photos INTEGER NOT NULL DEFAULT 0 CHECK (hides_photos IN (0, 1))',
+				)
+			}
+			database
+				.prepare('INSERT INTO schema_migrations(module, version, applied_at) VALUES (?, 16, ?)')
 				.run(PHOTOS_MIGRATION_MODULE, Date.now())
 		}
 		return version

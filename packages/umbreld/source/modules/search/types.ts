@@ -144,11 +144,12 @@ export type SearchRead =
 	| {type: 'insights'; photoId: string}
 	// The place that what was typed names, of the ones the account has
 	// something taken in ...
-	| {type: 'place'; text: string}
-	// ... which are these
-	| {type: 'places'}
-	// The people the account has named
-	| {type: 'people'}
+	| {type: 'place'; text: string; hidden?: boolean}
+	// ... which are these: in its library, or with `hidden` in Hidden
+	| {type: 'places'; hidden?: boolean}
+	// The people the account has named who are in its library, or with
+	// `hidden` in Hidden
+	| {type: 'people'; hidden?: boolean}
 	| {
 			type: 'query'
 			text: string

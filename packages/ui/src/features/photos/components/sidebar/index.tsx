@@ -2,10 +2,12 @@
 import {
 	Album,
 	ChevronRight,
+	EyeOff,
 	GalleryHorizontalEnd,
 	Globe,
 	Heart,
 	Image,
+	Lock,
 	MapIcon,
 	RectangleHorizontal,
 	ScanLine,
@@ -25,6 +27,7 @@ import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger} fr
 import {ScrollArea} from '@/components/ui/scroll-area'
 import {contextMenuClasses} from '@/components/ui/shared/menu'
 import {AlbumCard} from '@/features/photos/components/albums/album-card'
+import {useHiddenStatus, usePhotosHidden} from '@/features/photos/components/hidden-context'
 import {LivePhotoIcon} from '@/features/photos/components/live-photo-icon'
 import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
@@ -69,6 +72,8 @@ export function Sidebar({className, end}: {className?: string; end?: React.React
 		{section: 'map', label: t('photos-sidebar.map'), icon: MapIcon},
 		{section: 'photos', label: t('photos-sidebar.photos'), icon: Image},
 		{section: 'videos', label: t('photos-sidebar.videos'), icon: Video},
+		// The two places for what is out of the library, last and together
+		{section: 'hidden', label: t('photos-sidebar.hidden'), icon: EyeOff},
 		{section: 'deleted', label: t('photos-sidebar.deleted'), icon: Trash2},
 	]
 
@@ -81,7 +86,7 @@ export function Sidebar({className, end}: {className?: string; end?: React.React
 	]
 
 	const renderItem = ({section, label, icon: Icon}: Item) => {
-		const Component = section === 'deleted' ? DeletedItem : SidebarItem
+		const Component = section === 'hidden' ? HiddenItem : section === 'deleted' ? DeletedItem : SidebarItem
 		return (
 			<Component
 				key={section}
@@ -341,4 +346,29 @@ const SidebarDivider = () => {
 function DeletedItem(props: Omit<ComponentProps<typeof SidebarItem>, 'disabled'>) {
 	const picking = usePhotosSelection().pickingFor !== undefined
 	return <SidebarItem {...props} disabled={picking} />
+}
+
+// … and nor can hidden ones. Hidden wears a lock while it is one: holding
+// something, and not opened with the password since Photos was. Empty, there
+// is nothing to lock, and its page simply says so.
+function HiddenItem(props: Omit<ComponentProps<typeof SidebarItem>, 'disabled' | 'trailing'>) {
+	const {t} = useTranslation()
+	const picking = usePhotosSelection().pickingFor !== undefined
+	const {unlocked} = usePhotosHidden()
+	const {data: status} = useHiddenStatus()
+	const locked = status?.hasItems === true && !unlocked
+	return (
+		<SidebarItem
+			{...props}
+			disabled={picking}
+			trailing={
+				locked && (
+					<>
+						<Lock aria-hidden className='size-3 shrink-0 text-white/40' strokeWidth={2} />
+						<span className='sr-only'>{t('photos-hidden.locked')}</span>
+					</>
+				)
+			}
+		/>
+	)
 }

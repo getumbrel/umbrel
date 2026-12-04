@@ -16,6 +16,7 @@ describe('Photos route filters', () => {
 		[{section: '360'}, {subKind: 'spherical'}],
 		[{section: 'favorites'}, {favorite: true}],
 		[{section: 'deleted'}, {deleted: true}],
+		[{section: 'hidden'}, {hidden: true}],
 		[{sourceId: 'source-a'}, {sourceIds: ['source-a']}],
 		[{albumId: 'album-a'}, {albumIds: ['album-a']}],
 		[{personId: 'person-a'}, {personIds: ['person-a']}],
@@ -60,6 +61,7 @@ describe('Photos route filters', () => {
 	// Only mine: the library without what others share with it. An album is
 	// what was put in it whoever by, a source is one account's photos already
 	// and a person is everyone's photos of them, so none of those is narrowed.
+	// Nor is Hidden, which is whatever the account itself put away.
 	test.each<[RouteParameters, ItemFilter]>([
 		[{}, {mine: true}],
 		[{section: 'videos'}, {mine: true, kind: 'video'}],
@@ -67,6 +69,7 @@ describe('Photos route filters', () => {
 		[{personId: 'person-a'}, {personIds: ['person-a']}],
 		[{albumId: 'album-a'}, {albumIds: ['album-a']}],
 		[{sourceId: 'account:sarah'}, {sourceIds: ['account:sarah']}],
+		[{section: 'hidden'}, {hidden: true}],
 	])('only mine narrows the library as a whole, not an album, a source or a person: %j', (route, filter) => {
 		expect(composeRouteFilter(route, {}, undefined, true)).toStrictEqual(filter)
 	})

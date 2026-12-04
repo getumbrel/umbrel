@@ -342,7 +342,9 @@ export default class Search {
 	) {
 		const {fileIndex} = this.#umbreld.files
 		const inPhotos = scope === 'photos'
-		const people = await fileIndex.photosSearch(accountId, {type: 'people'}).catch(() => [])
+		// In Hidden, the people and the places of what is hidden
+		const hidden = inPhotos && filter?.hidden === true
+		const people = await fileIndex.photosSearch(accountId, {type: 'people', hidden}).catch(() => [])
 		// What the view is narrowed by already is not read out of the words again
 		const narrowed = {
 			person: Boolean(filter?.personIds?.length),
@@ -358,7 +360,11 @@ export default class Search {
 			placeIds.length > 0 || open.length === 0
 				? undefined
 				: await fileIndex
-						.photosSearch(accountId, {type: 'place', text: open.map((index) => words[index]!.text).join(' ')})
+						.photosSearch(accountId, {
+							type: 'place',
+							text: open.map((index) => words[index]!.text).join(' '),
+							hidden,
+						})
 						.catch(() => undefined)
 		if (place) {
 			const {led, rest} = place.words

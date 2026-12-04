@@ -228,6 +228,8 @@ export function TimelineGrid({
 	loadMore,
 	frame,
 	inDeleted,
+	inHidden = false,
+	header,
 	footer,
 	ranked,
 	tileSize: fixedTileSize,
@@ -250,6 +252,13 @@ export function TimelineGrid({
 	loadMore: () => void
 	frame: Frame
 	inDeleted: boolean
+	inHidden?: boolean
+	// Something above the first row, which scrolls with it: `frame.inset` has
+	// its height in it already. A list that changes because of what was done
+	// in it (`chose` is then another value) is seen from there: the grid stays
+	// scrolled where it is rather than keeping a tile under the eye, or what
+	// was just pressed would move away from under the pointer.
+	header?: {node: ReactNode; height: number; chose?: unknown}
 	// A quiet status line after the last row, once every page is loaded —
 	// the layout reserves its band (see FOOTER_HEIGHT)
 	footer?: ReactNode
@@ -695,6 +704,8 @@ export function TimelineGrid({
 	// `attempt`, which is how a deferred adoption comes round again).
 	const answer = ranked?.answer
 	const adoptedAnswer = useRef(answer)
+	const chose = header?.chose
+	const adoptedChoice = useRef(chose)
 	// … and what the list last adopted was grouped by
 	const adoptedGrouping = useRef(grouping)
 	useLayoutEffect(() => {
@@ -799,6 +810,9 @@ export function TimelineGrid({
 		// under the eye, and nothing flies the length of the jump.
 		const fresh = adoptedAnswer.current !== answer
 		adoptedAnswer.current = answer
+		// A list changed from its header (see `header.chose`) stays where it is scrolled
+		const chosen = adoptedChoice.current !== chose
+		adoptedChoice.current = chose
 		// A list at its top stays there when the window changes width. The
 		// tile kept for it would be the middle one of the first row, which in
 		// a narrower window with fewer columns (a phone's, come to from a
@@ -816,7 +830,7 @@ export function TimelineGrid({
 		adoptedMine.current = mine
 		const atTop = view !== null && (view.width !== width || regrouped || reowned) && current <= 0
 		let kept =
-			fresh || landed !== undefined || atTop
+			fresh || landed !== undefined || atTop || chosen
 				? undefined
 				: inGesture
 					? last
@@ -892,7 +906,7 @@ export function TimelineGrid({
 			gpu,
 			warmUntil: view?.gpu && !gpu ? now + SEAM_WARM_MS : 0,
 		})
-	}, [layout, width, height, endSpacer, view, reduceMotion, gpu, attempt, noteMove, before, answer, grouping])
+	}, [layout, width, height, endSpacer, view, reduceMotion, gpu, attempt, noteMove, before, answer, chose, grouping])
 
 	// Scrolling only moves the row window (and the current section); the
 	// geometry is untouched
@@ -1647,6 +1661,14 @@ export function TimelineGrid({
 				}}
 				onPointerLeave={leaveHover}
 			>
+				{/* Until the grid knows its width it has only what is above it to show, where it will be */}
+				{!view && header && (
+					<div className='relative'>
+						<div className='absolute inset-x-0 z-10' style={{top: inset - header.height, height: header.height}}>
+							{header.node}
+						</div>
+					</div>
+				)}
 				{view && (
 					<div
 						ref={contentRef}
@@ -1658,6 +1680,11 @@ export function TimelineGrid({
 							['--umbrel-photos-tile-radius' as string]: `${tileRadius(view.layout.tile, isMobile)}px`,
 						}}
 					>
+						{header && (
+							<div className='absolute inset-x-0 z-10' style={{top: inset - header.height, height: header.height}}>
+								{header.node}
+							</div>
+						)}
 						{headers.map((header) => (
 							<GroupHeader key={header.key} header={header} registry={headerEls} />
 						))}
@@ -1665,6 +1692,7 @@ export function TimelineGrid({
 							ref={layerRef}
 							items={itemById}
 							inDeleted={inDeleted}
+							inHidden={inHidden}
 							selecting={selection.selecting}
 							selected={selectedIds}
 							itemAtPoint={itemAtPoint}

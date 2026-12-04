@@ -54,6 +54,7 @@ vi.mock('@/trpc/trpc', () => ({
 				sources: {invalidate: mocks.invalidateSources},
 				albums: {invalidate: mocks.invalidateAlbums},
 				people: {invalidate: mocks.invalidatePeople},
+				hidden: {people: {invalidate: vi.fn()}},
 				items: {get: {invalidate: mocks.invalidateItem, cancel: mocks.cancelItem}},
 			},
 		}),

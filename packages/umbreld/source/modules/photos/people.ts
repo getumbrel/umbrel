@@ -31,6 +31,13 @@ import type {PhotoPerson, PhotoPersonFace, PhotoPersonSuggestion} from './types.
 // has neither yet (its content gone, and its faces with it, when they were
 // first kept) stands for nobody until its faces are there again.
 //
+// A person is hidden in two ways that have nothing to do with each other.
+// `is_hidden` keeps their face out of People and leaves the library as it is.
+// `hides_photos` keeps everything they are in in Hidden (see repository.ts
+// setPeoplePhotosHidden): what they are in when it is set, and what they are
+// recognised in afterwards, as their face is placed. That is once for each
+// content, so what the user brings back by hand stays back.
+//
 // The similarities are cosines between buffalo_l (ArcFace) embeddings, where
 // pictures of one person mostly score 0.4 to 0.8 and of two people rarely
 // above 0.25. They were set by matching, on the same pairs of faces, the
@@ -158,16 +165,30 @@ export class PeopleAssigner {
 		this.#accounts.clear()
 	}
 
-	// Resolves to the accounts whose people changed
+	// Resolves to the accounts whose people changed, and to what was placed
+	// just now in front of someone whose photos are hidden, by account
 	assign(database: Database, hashes: Buffer[]) {
 		const accounts = database.prepare("SELECT DISTINCT owner_id FROM index_roots WHERE kind = 'home'").pluck().all()
+		const hides = database
+			.prepare(
+				`SELECT EXISTS (SELECT 1 FROM umbrel.photos_faces AS assigned
+					JOIN umbrel.photos_people AS person ON person.id = assigned.person_id
+					WHERE assigned.account_id = ? AND assigned.content_hash = ? AND person.hides_photos = 1)`,
+			)
+			.pluck()
 		const changed = new Set<string>()
+		const toHide = new Map<string, Buffer[]>()
 		for (const hash of hashes) {
 			for (const accountId of accounts as string[]) {
-				if (this.#assignContent(database, accountId, hash)) changed.add(accountId)
+				const assigned = this.#assignContent(database, accountId, hash)
+				if (assigned) changed.add(accountId)
+				if (assigned !== 'placed' || !hides.get(accountId, hash)) continue
+				const hidden = toHide.get(accountId)
+				if (hidden) hidden.push(hash)
+				else toHide.set(accountId, [hash])
 			}
 		}
-		return [...changed]
+		return {changed: [...changed], toHide}
 	}
 
 	// Contents with faces that an account has in its library and has not
@@ -195,19 +216,21 @@ export class PeopleAssigner {
 			.all(limit) as Buffer[]
 	}
 
-	#assignContent(database: Database, accountId: string, hash: Buffer) {
+	// Resolves to whether its faces were placed, or ones placed before were
+	// given what is kept beside them
+	#assignContent(database: Database, accountId: string, hash: Buffer): 'placed' | 'described' | undefined {
 		const inLibrary = database
 			.prepare("SELECT 1 FROM photos_library_items WHERE account_id = ? AND content_hash = ? AND root_kind = 'home'")
 			.get(accountId, hash)
 		const placed = database
 			.prepare('SELECT 1 FROM umbrel.photos_faces WHERE account_id = ? AND content_hash = ? LIMIT 1')
 			.get(accountId, hash)
-		if (!inLibrary) return false
+		if (!inLibrary) return
 		// Placed already. Those of its faces placed while there was nothing to
 		// copy from (see the migration that added what is kept beside them) are
 		// given theirs, now that there is.
 		if (placed) {
-			return (
+			const described =
 				database
 					.prepare(
 						`UPDATE umbrel.photos_faces SET (clarity, at_ms) = (
@@ -220,7 +243,7 @@ export class PeopleAssigner {
 						)`,
 					)
 					.run(accountId, hash).changes > 0
-			)
+			return described ? 'described' : undefined
 		}
 		const faces = database
 			.prepare(
@@ -234,7 +257,7 @@ export class PeopleAssigner {
 			score: number
 			embedding: Buffer
 		}>
-		if (faces.length === 0) return false
+		if (faces.length === 0) return
 		let people = this.#accounts.get(accountId)
 		if (!people) this.#accounts.set(accountId, (people = averages(database, accountId)))
 		const insert = database.prepare(
@@ -276,7 +299,7 @@ export class PeopleAssigner {
 			here.add(personId)
 			place(personId)
 		}
-		return true
+		return 'placed'
 	}
 }
 
@@ -297,14 +320,15 @@ type PersonRow = {
 // and no further than the first `limit` that are in the library, in that
 // order of tables whatever the planner makes of them: only the faces shown
 // are read. `inContent` is for their faces in one content, which are few
-// (the `+` keeps the planner off the rest of the person's).
-function clearestFaces(database: Database, inContent = false) {
+// (the `+` keeps the planner off the rest of the person's). With `hidden`
+// they are the faces in what is hidden, and otherwise none of those.
+function clearestFaces(database: Database, {inContent = false, hidden = false} = {}) {
 	const faces = database.prepare(
 		`SELECT lower(hex(item.content_hash)) AS itemId, face.x, face.y, face.width AS faceWidth, face.height AS faceHeight,
 			item.width, item.height, item.tint
 		FROM umbrel.photos_faces AS assigned
 		CROSS JOIN photos_library_items AS item ON item.account_id = assigned.account_id
-			AND item.content_hash = assigned.content_hash AND item.root_kind = 'home'
+			AND item.content_hash = assigned.content_hash AND item.root_kind = 'home' AND item.is_hidden = ${Number(hidden)}
 		CROSS JOIN embeddings.faces AS face ON face.hash = assigned.content_hash AND face.face = assigned.face
 		WHERE assigned.account_id = ? AND ${inContent ? '+' : ''}assigned.person_id = ?
 			${inContent ? 'AND assigned.content_hash = ?' : ''}
@@ -336,7 +360,33 @@ function clearestFaces(database: Database, inContent = false) {
 
 // An account's people, the ones in the most pictures first. Someone unnamed
 // is only listed once they have been seen often enough to be someone.
+// `hidden` lists the ones kept out of People.
 export function listPeople(database: Database, accountId: string, hidden: boolean): PhotoPerson[] {
+	return peopleWhere(database, accountId, {
+		sql: `person.is_hidden = ${Number(hidden)}`,
+		enough: ENOUGH_SEEN,
+	})
+}
+
+// The people whose photos have been hidden, by their faces in what is hidden:
+// this is where that is taken back. Only them, however little they have been
+// seen, and not everyone who happens to be in something hidden by hand.
+export function listHiddenPeople(database: Database, accountId: string): PhotoPerson[] {
+	return peopleWhere(database, accountId, {
+		sql: 'person.hides_photos = 1',
+		enough: 'TRUE',
+		hidden: true,
+	})
+}
+
+const ENOUGH_SEEN = `person.name IS NOT NULL OR (COUNT(*) >= ${MIN_FACES} AND count >= ${MIN_ITEMS})`
+
+function peopleWhere(
+	database: Database,
+	accountId: string,
+	{sql, enough, hidden = false}: {sql: string; enough: string; hidden?: boolean},
+): PhotoPerson[] {
+	const inHidden = Number(hidden)
 	const rows = database
 		.prepare(
 			`SELECT person.id, person.name, person.is_hidden, person.cover_content_hash,
@@ -345,16 +395,16 @@ export function listPeople(database: Database, accountId: string, hidden: boolea
 			FROM umbrel.photos_people AS person
 			JOIN umbrel.photos_faces AS assigned ON assigned.person_id = person.id
 			JOIN photos_library_items AS item ON item.account_id = person.account_id
-				AND item.content_hash = assigned.content_hash AND item.root_kind = 'home'
-			WHERE person.account_id = ? AND person.is_hidden = ?
+				AND item.content_hash = assigned.content_hash AND item.root_kind = 'home' AND item.is_hidden = ${inHidden}
+			WHERE person.account_id = ? AND ${sql}
 			GROUP BY person.id
-			HAVING person.name IS NOT NULL OR (COUNT(*) >= ${MIN_FACES} AND count >= ${MIN_ITEMS})
+			HAVING ${enough}
 			ORDER BY person.name IS NULL, count DESC, person.created_at, person.id`,
 		)
-		.all(accountId, Number(hidden)) as PersonRow[]
+		.all(accountId) as PersonRow[]
 	const people: PhotoPerson[] = []
-	const clearest = clearestFaces(database)
-	const clearestIn = clearestFaces(database, true)
+	const clearest = clearestFaces(database, {hidden})
+	const clearestIn = clearestFaces(database, {hidden, inContent: true})
 	for (const row of rows) {
 		const cover =
 			(row.cover_content_hash && clearestIn(accountId, row.id, 1, row.cover_content_hash)[0]) ||
@@ -570,6 +620,72 @@ export function setPersonHidden(database: Database, accountId: string, id: strin
 	)
 }
 
+// What these people are in, each once: in the account's library or its Trash,
+// or only what is in the library and `hidden` (1) or not (0)
+export function contentsOfPeople(database: Database, accountId: string, ids: string[], hidden?: number) {
+	return database
+		.prepare(
+			`SELECT DISTINCT item.content_hash FROM json_each(?) AS wanted
+			CROSS JOIN umbrel.photos_people AS person ON person.id = wanted.value
+			CROSS JOIN umbrel.photos_faces AS assigned ON assigned.person_id = person.id
+			CROSS JOIN photos_library_items AS item ON item.account_id = person.account_id
+				AND item.content_hash = assigned.content_hash
+				${hidden === undefined ? '' : `AND item.root_kind = 'home' AND item.is_hidden = ${hidden}`}
+			WHERE person.account_id = ?`,
+		)
+		.pluck()
+		.all(JSON.stringify(ids), accountId) as Buffer[]
+}
+
+// Which of these contents someone else is in whose photos stay hidden
+export function keptHidden(database: Database, accountId: string, hashes: Buffer[], except: string[]) {
+	const kept = database
+		.prepare(
+			`SELECT EXISTS (SELECT 1 FROM umbrel.photos_faces AS assigned
+				JOIN umbrel.photos_people AS person ON person.id = assigned.person_id
+				WHERE assigned.account_id = ? AND assigned.content_hash = ? AND person.hides_photos = 1
+					AND person.id NOT IN (SELECT value FROM json_each(?)))`,
+		)
+		.pluck()
+	const exceptIds = JSON.stringify(except)
+	return new Set(hashes.filter((hash) => kept.get(accountId, hash, exceptIds)).map((hash) => hash.toString('hex')))
+}
+
+export function setPeopleHidePhotos(database: Database, accountId: string, ids: string[], hides: boolean) {
+	return database
+		.prepare(
+			`UPDATE umbrel.photos_people SET hides_photos = ?
+			WHERE account_id = ? AND id IN (SELECT value FROM json_each(?)) AND hides_photos IS NOT ?`,
+		)
+		.run(Number(hides), accountId, JSON.stringify(ids), Number(hides)).changes
+}
+
+// Someone whose photos were hidden and who has been brought back by hand,
+// photo by photo, until there is nothing of them in Hidden: they are no longer
+// hidden there. `hashes` are what was brought back last.
+export function stopHidingPhotos(database: Database, accountId: string, hashes: Buffer[]) {
+	const hiding = database
+		.prepare('SELECT id FROM umbrel.photos_people WHERE account_id = ? AND hides_photos = 1')
+		.pluck()
+		.all(accountId) as string[]
+	if (hiding.length === 0) return
+	const isIn = database
+		.prepare('SELECT 1 FROM umbrel.photos_faces WHERE account_id = ? AND content_hash = ? AND person_id = ?')
+		.pluck()
+	const inHidden = database
+		.prepare(
+			`SELECT EXISTS (SELECT 1 FROM umbrel.photos_faces AS assigned
+				CROSS JOIN photos_library_items AS item ON item.account_id = assigned.account_id
+					AND item.content_hash = assigned.content_hash AND item.root_kind = 'home' AND item.is_hidden = 1
+				WHERE assigned.account_id = ? AND assigned.person_id = ?)`,
+		)
+		.pluck()
+	const done = hiding.filter(
+		(id) => hashes.some((hash) => isIn.get(accountId, hash, id)) && !inHidden.get(accountId, id),
+	)
+	if (done.length > 0) setPeopleHidePhotos(database, accountId, done, false)
+}
+
 // Without a content, the cover goes back to the clearest face
 export function setPersonCover(database: Database, accountId: string, id: string, hash?: Buffer) {
 	return (
@@ -579,7 +695,8 @@ export function setPersonCover(database: Database, accountId: string, id: string
 	)
 }
 
-// Folds `ids` into `into`: one person afterwards, who keeps `into`'s name
+// Folds `ids` into `into`: one person afterwards, who keeps `into`'s name, and
+// whose photos are hidden if `into`'s were
 export function mergePeople(database: Database, accountId: string, into: string, ids: string[]) {
 	const owned = database.prepare('SELECT 1 FROM umbrel.photos_people WHERE id = ? AND account_id = ?')
 	const others = ids.filter((id) => id !== into)

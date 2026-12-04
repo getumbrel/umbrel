@@ -164,10 +164,26 @@ const validateBackupDirectoryName = (name: string) => {
 	return name
 }
 
+// How long Hidden stays open in a session that has stopped using it. A tab
+// that is closed never locks it, so the server does.
+export const HIDDEN_UNLOCK_IDLE_MS = 15 * 60_000
+
+// Asked for Hidden, or something in it, by a session that hasn't opened it
+export class PhotosHiddenLockedError extends Error {
+	constructor() {
+		super('[photos-hidden-locked]')
+	}
+}
+
 export default class Photos {
 	#umbreld: Umbreld
 	logger: Umbreld['logger']
 	#downloadTickets = new Map<string, {accountId: string; ids: string[]; expiresAt: number}>()
+	// The sessions that have opened Hidden with the account's password, until
+	// they lock it, stop using it for a while, or umbreld restarts. Kept by
+	// session, so thumbnails and originals, which come with the same session
+	// as the page asking for them, need nothing of their own.
+	#hiddenUnlocks = new Map<string, {accountId: string; expiresAt: number}>()
 	#backupSourceLockTails = new Map<string, Promise<void>>()
 	#backupShardLockTails = new Map<string, Promise<void>>()
 	#durableBackupShards = new Set<string>()
@@ -999,9 +1015,16 @@ export default class Photos {
 		throw new Error('Could not allocate photo backup directory')
 	}
 
-	async createDownloadTicket(accountId: string, ids: string[]) {
+	async createDownloadTicket(principal: Principal, ids: string[]) {
+		const {accountId} = principal
 		const uniqueIds = [...new Set(ids)]
-		const resolved = await this.#umbreld.files.fileIndex.photosResolveItems(accountId, uniqueIds)
+		const resolve = (includeHidden: boolean) =>
+			this.#umbreld.files.fileIndex.photosResolveItems(accountId, uniqueIds, includeHidden)
+		let resolved = await resolve(false)
+		if (resolved.length !== uniqueIds.length && this.#hiddenOpen(principal)) {
+			resolved = await resolve(true)
+			if (resolved.length === uniqueIds.length) this.#keepHiddenOpen(principal)
+		}
 		if (resolved.length !== uniqueIds.length) throw new Error('[photos-item-not-found]')
 		const now = Date.now()
 		for (const [ticket, value] of this.#downloadTickets) {
@@ -1028,20 +1051,95 @@ export default class Photos {
 		return this.#umbreld.files.fileIndex.photosIndexingState(accountId)
 	}
 
-	listItems(accountId: string, filter: PhotoFilter, cursor: string | undefined, limit: number) {
-		return this.#umbreld.files.fileIndex.photosListItems(accountId, filter, cursor, limit)
+	// Hidden is opened by the account's password, which the caller has checked,
+	// for the session that gave it. Never for umbreld's own session, which is
+	// shared by everything umbreld does for itself (MCP, the command line).
+	unlockHidden(principal: Principal) {
+		if (principal.actor === 'system') throw new Error('[photos-hidden-unlock-unsupported]')
+		const now = Date.now()
+		for (const [sessionId, unlock] of this.#hiddenUnlocks) {
+			if (unlock.expiresAt <= now) this.#hiddenUnlocks.delete(sessionId)
+		}
+		this.#hiddenUnlocks.set(principal.sessionId, {
+			accountId: principal.accountId,
+			expiresAt: now + HIDDEN_UNLOCK_IDLE_MS,
+		})
 	}
 
-	mapPoints(accountId: string, filter: PhotoFilter) {
-		return this.#umbreld.files.fileIndex.photosMapPoints(accountId, filter)
+	lockHidden(principal: Principal) {
+		this.#hiddenUnlocks.delete(principal.sessionId)
 	}
 
-	getItem(accountId: string, id: string, deleted = false) {
-		return this.#umbreld.files.fileIndex.photosGetItem(accountId, id, deleted)
+	// Whether this session has Hidden open. Only asking for what is in it
+	// keeps it open (see #keepHiddenOpen): the rest of Photos doesn't.
+	#hiddenOpen(principal: Principal) {
+		const unlock = this.#hiddenUnlocks.get(principal.sessionId)
+		if (!unlock || unlock.accountId !== principal.accountId) return false
+		if (unlock.expiresAt > Date.now()) return true
+		this.#hiddenUnlocks.delete(principal.sessionId)
+		return false
 	}
 
-	neighbors(accountId: string, id: string, filter: PhotoFilter) {
-		return this.#umbreld.files.fileIndex.photosNeighbors(accountId, id, filter)
+	#keepHiddenOpen(principal: Principal) {
+		const unlock = this.#hiddenUnlocks.get(principal.sessionId)
+		if (unlock) unlock.expiresAt = Date.now() + HIDDEN_UNLOCK_IDLE_MS
+	}
+
+	// For a filter that asks for Hidden: refused unless it is open. Search
+	// asks too, for a search in Hidden (see ../search/routes.ts).
+	requireHiddenOpen(principal: Principal, filter: PhotoFilter) {
+		if (!filter.hidden) return
+		if (!this.#hiddenOpen(principal)) throw new PhotosHiddenLockedError()
+		this.#keepHiddenOpen(principal)
+	}
+
+	// Whether the library has anything hidden, answered locked or not:
+	// never how much, which would say something of what is behind the password
+	async hiddenStatus(accountId: string) {
+		return {hasItems: await this.#umbreld.files.fileIndex.photosHasHidden(accountId)}
+	}
+
+	// Looked up by id: what is visible, else what is hidden for a session with
+	// Hidden open. A copy in Trash is visible (see repository.ts resolveItems).
+	async #byId<T>(principal: Principal, find: (includeHidden: boolean) => Promise<T | undefined>) {
+		const visible = await find(false)
+		if (visible !== undefined || !this.#hiddenOpen(principal)) return visible && {found: visible, hidden: false}
+		const hidden = await find(true)
+		if (hidden === undefined) return
+		this.#keepHiddenOpen(principal)
+		return {found: hidden, hidden: true}
+	}
+
+	async listItems(principal: Principal, filter: PhotoFilter, cursor: string | undefined, limit: number) {
+		this.requireHiddenOpen(principal, filter)
+		return this.#umbreld.files.fileIndex.photosListItems(principal.accountId, filter, cursor, limit)
+	}
+
+	async mapPoints(principal: Principal, filter: PhotoFilter) {
+		this.requireHiddenOpen(principal, filter)
+		return this.#umbreld.files.fileIndex.photosMapPoints(principal.accountId, filter)
+	}
+
+	async getItem(principal: Principal, id: string, deleted = false) {
+		return (
+			await this.#byId(principal, (includeHidden) =>
+				this.#umbreld.files.fileIndex.photosGetItem(principal.accountId, id, deleted, includeHidden),
+			)
+		)?.found
+	}
+
+	async neighbors(principal: Principal, id: string, filter: PhotoFilter) {
+		this.requireHiddenOpen(principal, filter)
+		return this.#umbreld.files.fileIndex.photosNeighbors(principal.accountId, id, filter)
+	}
+
+	// Hiding needs nothing more than the account; taking something out of
+	// Hidden needs Hidden open
+	async setHidden(principal: Principal, ids: string[], hidden: boolean) {
+		if (!hidden) this.requireHiddenOpen(principal, {hidden: true})
+		const changes = await this.#umbreld.files.fileIndex.photosSetHidden(principal.accountId, ids, hidden)
+		if (changes) this.#changed(principal.accountId)
+		return changes
 	}
 
 	async setFavorite(accountId: string, ids: string[], favorite: boolean) {
@@ -1094,6 +1192,28 @@ export default class Photos {
 	// People (see people.ts)
 	async listPeople(accountId: string, hidden: boolean) {
 		return this.#umbreld.files.fileIndex.photosListPeople(accountId, hidden)
+	}
+
+	// The people in what is hidden, for a session with Hidden open
+	async listHiddenPeople(principal: Principal) {
+		this.requireHiddenOpen(principal, {hidden: true})
+		return this.#umbreld.files.fileIndex.photosListHiddenPeople(principal.accountId)
+	}
+
+	// Hides everything these people are in, what is still to come as well, or
+	// brings it back (see repository.ts). As for items: hiding needs nothing
+	// more than the account, and bringing back, or saying how much there is to
+	// bring back, needs Hidden open.
+	async setPeoplePhotosHidden(principal: Principal, ids: string[], hidden: boolean) {
+		if (!hidden) this.requireHiddenOpen(principal, {hidden: true})
+		const changes = await this.#umbreld.files.fileIndex.photosSetPeoplePhotosHidden(principal.accountId, ids, hidden)
+		this.#changed(principal.accountId)
+		return changes
+	}
+
+	async countPeoplePhotos(principal: Principal, ids: string[], hidden: boolean) {
+		if (!hidden) this.requireHiddenOpen(principal, {hidden: true})
+		return this.#umbreld.files.fileIndex.photosCountPeoplePhotos(principal.accountId, ids, hidden)
 	}
 
 	async listPersonSuggestions(accountId: string) {
@@ -1274,12 +1394,25 @@ export default class Photos {
 		})
 	}
 
-	async resolveItem(accountId: string, id: string): Promise<ResolvedItem | undefined> {
-		return (await this.#umbreld.files.fileIndex.photosResolveItems(accountId, [id]))[0]
+	// The file behind an item, and whether the item is hidden: what is hidden
+	// is not for the browser to keep
+	async resolveItem(principal: Principal, id: string): Promise<(ResolvedItem & {hidden: boolean}) | undefined> {
+		const resolved = await this.#byId(
+			principal,
+			async (includeHidden) =>
+				(await this.#umbreld.files.fileIndex.photosResolveItems(principal.accountId, [id], includeHidden))[0],
+		)
+		return resolved && {...resolved.found, hidden: resolved.hidden}
 	}
 
-	resolveLiveCompanion(accountId: string, id: string): Promise<ResolvedItem | undefined> {
-		return this.#umbreld.files.fileIndex.photosResolveLiveCompanion(accountId, id)
+	async resolveLiveCompanion(
+		principal: Principal,
+		id: string,
+	): Promise<(ResolvedItem & {hidden: boolean}) | undefined> {
+		const resolved = await this.#byId(principal, (includeHidden) =>
+			this.#umbreld.files.fileIndex.photosResolveLiveCompanion(principal.accountId, id, includeHidden),
+		)
+		return resolved && {...resolved.found, hidden: resolved.hidden}
 	}
 
 	async prepareUpload(accountId: string, hash: Buffer, albumId?: string) {

@@ -2339,10 +2339,12 @@ export default class FileIndexEngine {
 		// places.ts). Which ones an account has photos in is asked at most once
 		// a minute: it is read from its whole library, for every search.
 		if (request.type === 'place') {
-			let known = this.#placesNamed.get(accountId)
+			const hidden = request.hidden === true
+			const key = `${accountId}${hidden ? ' hidden' : ''}`
+			let known = this.#placesNamed.get(key)
 			if (!known || known.until < Date.now()) {
-				known = {named: places().named(await read({type: 'places'})), until: Date.now() + PLACES_KEPT_MS}
-				this.#placesNamed.set(accountId, known)
+				known = {named: places().named(await read({type: 'places', hidden})), until: Date.now() + PLACES_KEPT_MS}
+				this.#placesNamed.set(key, known)
 			}
 			return placeIn(request.text, known.named)
 		}
@@ -2385,8 +2387,8 @@ export default class FileIndexEngine {
 		return this.#readPhotos('mapPoints', [accountId, filter])
 	}
 
-	async photosGetItem(accountId: string, id: string, deleted = false) {
-		return this.#readPhotos('getItem', [accountId, id, deleted])
+	async photosGetItem(accountId: string, id: string, deleted = false, includeHidden = false) {
+		return this.#readPhotos('getItem', [accountId, id, deleted, includeHidden])
 	}
 
 	async photosNeighbors(accountId: string, id: string, filter: PhotoFilter) {
@@ -2399,16 +2401,35 @@ export default class FileIndexEngine {
 		)
 	}
 
-	async photosResolveItems(accountId: string, ids: string[]) {
-		return this.#readPhotos('resolveItems', [accountId, ids])
+	async photosSetHidden(accountId: string, ids: string[], hidden: boolean) {
+		return this.#mutateHidden((database) => this.#photos.setHidden(database, accountId, ids, hidden))
+	}
+
+	// What an account hides it shares with nobody, so whoever it was shared
+	// with hears of it too: they lose it, or have it again once it is back
+	async #mutateHidden<T>(operation: (database: Database) => T) {
+		return this.#mutate((database) => {
+			const photos = this.#photosDatabase(database)
+			const result = operation(photos)
+			this.#notifyPhotosChanged(this.#photos.syncChangedContents(photos))
+			return result
+		})
+	}
+
+	async photosHasHidden(accountId: string) {
+		return this.#readPhotos('hasHidden', [accountId])
+	}
+
+	async photosResolveItems(accountId: string, ids: string[], includeHidden = false) {
+		return this.#readPhotos('resolveItems', [accountId, ids, includeHidden])
 	}
 
 	async photosResolveItemFiles(accountId: string, ids: string[] | undefined, rootKind: 'home' | 'trash') {
 		return this.#readPhotos('resolveItemFiles', [accountId, ids, rootKind])
 	}
 
-	async photosResolveLiveCompanion(accountId: string, id: string) {
-		return this.#readPhotos('resolveLiveCompanion', [accountId, id])
+	async photosResolveLiveCompanion(accountId: string, id: string, includeHidden = false) {
+		return this.#readPhotos('resolveLiveCompanion', [accountId, id, includeHidden])
 	}
 
 	async photosListAlbums(accountId: string) {
@@ -2419,12 +2440,25 @@ export default class FileIndexEngine {
 		return this.#readPhotos('listPeople', [accountId, hidden])
 	}
 
+	async photosListHiddenPeople(accountId: string) {
+		return this.#readPhotos('listHiddenPeople', [accountId])
+	}
+
+	async photosCountPeoplePhotos(accountId: string, ids: string[], hidden: boolean) {
+		return this.#readPhotos('countPeoplePhotos', [accountId, ids, hidden])
+	}
+
+	async photosSetPeoplePhotosHidden(accountId: string, ids: string[], hidden: boolean) {
+		return this.#mutateHidden((database) => this.#photos.setPeoplePhotosHidden(database, accountId, ids, hidden))
+	}
+
 	async photosListPersonSuggestions(accountId: string) {
 		return this.#readPhotos('listPersonSuggestions', [accountId])
 	}
 
+	// Merging into someone whose photos are hidden hides what the others are in
 	async photosChangePeople(accountId: string, change: PeopleChange) {
-		return this.#mutate((database) => this.#photos.changePeople(this.#photosDatabase(database), accountId, change))
+		return this.#mutateHidden((database) => this.#photos.changePeople(database, accountId, change))
 	}
 
 	// Gives the faces the models have just found to people, a few contents at
@@ -2442,10 +2476,14 @@ export default class FileIndexEngine {
 				// was told, or in a library the content has only now arrived in
 				const contents = hashes.length > 0 ? hashes : this.#photos.unassignedFaces(photos, FACES_ASSIGNMENT_BATCH)
 				if (contents.length === 0) this.#facesCaughtUp = true
-				return this.#photos.assignFaces(photos, contents)
+				const {people, library} = this.#photos.assignFaces(photos, contents)
+				// What was hidden as it was placed is no longer shared with anyone
+				return {people, library: [...library, ...this.#photos.syncChangedContents(photos)]}
 			}, BACKGROUND_DATABASE_PRIORITY)
-				.then((accountIds) => {
-					this.#notifyPhotosChanged(accountIds, true)
+				.then(({people, library}) => {
+					this.#notifyPhotosChanged(people, true)
+					// Something of theirs was hidden: that is not only to people
+					this.#notifyPhotosChanged(library)
 					if (!this.#facesCaughtUp) this.#assignFaces()
 				})
 				.catch((error) => {

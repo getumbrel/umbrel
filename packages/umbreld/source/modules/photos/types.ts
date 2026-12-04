@@ -78,6 +78,10 @@ export type PhotoFilter = {
 	subKind?: PhotoSubKind
 	favorite?: boolean
 	deleted?: boolean
+	// Absent or false: hidden items are left out. True: only hidden items.
+	// Hidden is a state of an item in the library: what is in Trash is never
+	// hidden, so Deleted lists everything deleted either way.
+	hidden?: boolean
 	// Only the account's own, without what others share with it
 	mine?: boolean
 	sourceIds?: string[]

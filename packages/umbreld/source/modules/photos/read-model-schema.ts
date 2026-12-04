@@ -242,13 +242,17 @@ export function photosReadModelIndexTriggers() {
 		.join('\n')}`
 }
 
-export function photosReadModelDurableTriggers() {
+// `hidden` is whether photos_content_state has is_hidden yet: the migrations
+// from before it did (photos/migrations.ts v15) make the triggers without it,
+// since one that names a column there is not fails whatever next rewrites a
+// table.
+export function photosReadModelDurableTriggers({hidden = true}: {hidden?: boolean} = {}) {
 	return ['photos_content_state', 'photos_source_resources', 'photos_sources']
 		.flatMap((table) =>
 			['INSERT', 'UPDATE', 'DELETE'].map((event) => {
 				const columns =
 					table === 'photos_content_state'
-						? 'account_id, content_hash, is_favorite, imported_at, source_created_at, source_id'
+						? `account_id, content_hash, is_favorite, ${hidden ? 'is_hidden, ' : ''}imported_at, source_created_at, source_id`
 						: table === 'photos_sources'
 							? 'account_id, type, platform, scope_mode, scope_paths'
 							: 'account_id, source_id, resource_key, content_hash, original_filename'
