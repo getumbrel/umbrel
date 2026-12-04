@@ -217,7 +217,13 @@ class Server {
 		this.app.use('/app-auth', createAppAuthRouter(this.umbreld))
 
 		// Handle tRPC routes
-		this.app.use('/trpc', trpcExpressHandler)
+		// tRPC also reads form and binary bodies, which no Umbrel client sends. Only
+		// take JSON.
+		const onlyJsonBodies: express.RequestHandler = (request, response, next) => {
+			if (request.method !== 'POST' || request.headers['content-type']?.startsWith('application/json')) return next()
+			response.sendStatus(415)
+		}
+		this.app.use('/trpc', onlyJsonBodies, trpcExpressHandler)
 		this.mountWebSocketServer('/trpc', (wss) => {
 			trpcWssHandler({wss, umbreld: this.umbreld, logger: this.logger})
 		})

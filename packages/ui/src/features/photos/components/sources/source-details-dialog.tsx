@@ -1,6 +1,7 @@
 import {useTranslation} from 'react-i18next'
 
 import {AnimatedHeight} from '@/components/ui/animated-height'
+import {Button} from '@/components/ui/button'
 import {Dialog, DialogDescription, DialogHeader, DialogScrollableContent, DialogTitle} from '@/components/ui/dialog'
 import {
 	Drawer,
@@ -12,11 +13,13 @@ import {
 } from '@/components/ui/drawer'
 import {toast} from '@/components/ui/toast'
 import {useHomePath} from '@/features/files/hooks/use-home-path'
+import {useLeaveLibrary} from '@/features/photos/components/sharing/use-leave'
 import {PhoneSourceName} from '@/features/photos/components/sources/phone-source-name'
 import {SourceIcon} from '@/features/photos/components/sources/source-icon'
 import {PushSourceSettings, UmbrelScopeSettings} from '@/features/photos/components/sources/source-settings'
 import {sourceTypeLabel, timeAgo} from '@/features/photos/components/sources/source-status'
 import {usePhotoSource, usePhotoSourceActions, type PhotoSource} from '@/features/photos/hooks/use-photo-sources'
+import {useAccounts} from '@/features/photos/hooks/use-sharing'
 import {useIsPhone} from '@/hooks/use-is-mobile'
 import {useQueryParams} from '@/hooks/use-query-params'
 import {useDialogOpenProps} from '@/utils/dialog'
@@ -81,14 +84,59 @@ function SourceDetailsBody({source}: {source: PhotoSource}) {
 	// Phones keep their backup settings in the app; only their Photos display
 	// name is editable here.
 	const isUmbrel = source.type === 'umbrel'
+	const leaveLibrary = useLeaveLibrary()
+	const {account} = useAccounts()
 
 	const number = (n: number) => formatNumberI18n({n, showDecimals: false, locale: i18n.language})
+
+	// An account that shares its photos: who, how many of theirs are here, and
+	// the way out of their library. Nothing of it is this account's to set.
+	if (source.type === 'account' && source.accountId) {
+		const accountId = source.accountId
+		// (The source goes by "Ben's Umbrel"; who shares it is Ben)
+		const {name} = account(accountId)
+		return (
+			<div className='flex flex-col items-center gap-3 pt-2 pb-1 text-center'>
+				<SourceIcon type='account' accountId={accountId} size={64} />
+				<div className='w-full min-w-0'>
+					<p className='truncate text-15 font-semibold -tracking-2'>{source.name}</p>
+					<p className='mt-1 text-12 text-white/50'>
+						{t('photos-source.fact-items-value', {
+							photos: t('photos-source.photo-count', {
+								count: source.stats.photos,
+								formattedCount: number(source.stats.photos),
+							}),
+							videos: t('photos-source.video-count', {
+								count: source.stats.videos,
+								formattedCount: number(source.stats.videos),
+							}),
+						})}
+					</p>
+					<p className='mx-auto mt-2 max-w-[320px] text-12 leading-relaxed text-white/50'>
+						{source.sharesLibrary
+							? t('photos-sharing.source-library', {name})
+							: t('photos-sharing.source-albums', {name})}
+					</p>
+				</div>
+				{source.sharesLibrary && (
+					<Button
+						variant='destructive'
+						size='dialog'
+						className='mt-2'
+						onClick={() => leaveLibrary(accountId, source.id)}
+					>
+						{t('photos-sharing.leave-library')}
+					</Button>
+				)}
+			</div>
+		)
+	}
 
 	return (
 		<div className='flex flex-col gap-4'>
 			{isUmbrel ? (
 				<div className='flex flex-col items-center gap-3 pt-2 pb-1 text-center'>
-					<SourceIcon type='umbrel' size={64} />
+					<SourceIcon type='umbrel' accountId={source.accountId} size={64} />
 					<div>
 						<p className='text-15 font-semibold -tracking-2'>{source.name}</p>
 						<p className='mx-auto mt-1 max-w-[320px] text-12 leading-relaxed text-white/50'>

@@ -32,6 +32,10 @@ const tileClassByState = {
 	idle: `${tileClass} @min-[72px]:hover:after:block`,
 	selectable: `${tileClass} @min-[72px]:after:block`,
 	selected: tileClass,
+	// Not to be chosen from just now (a video, while a person's face is being
+	// picked: a face is taken from a photo): stood back, with no circle to
+	// offer and nothing given under the pointer
+	unavailable: `${tileClass} cursor-default opacity-30 transition-opacity duration-200 hover:before:bg-transparent motion-reduce:transition-none`,
 }
 
 // One cell of the grid: thumbnail, kind badges, favorite mark and the
@@ -55,6 +59,7 @@ export const ItemTile = memo(function ItemTile({
 	live,
 	selected,
 	selectable,
+	unavailable = false,
 	thumbnailQueue,
 	thumbnailIndex,
 }: {
@@ -76,6 +81,8 @@ export const ItemTile = memo(function ItemTile({
 	live?: 'playing' | 'ending'
 	selected: boolean
 	selectable: boolean
+	// What is being chosen cannot be this one (see tileClassByState)
+	unavailable?: boolean
 	thumbnailQueue?: ThumbnailQueue
 	thumbnailIndex?: number
 }) {
@@ -85,8 +92,11 @@ export const ItemTile = memo(function ItemTile({
 			type='button'
 			data-item-id={item.id}
 			aria-label={itemLabel(item)}
-			aria-pressed={selectable ? selected : undefined}
-			className={tileClassByState[selected ? 'selected' : selectable ? 'selectable' : 'idle']}
+			aria-pressed={selectable && !unavailable ? selected : undefined}
+			aria-disabled={unavailable || undefined}
+			className={
+				tileClassByState[unavailable ? 'unavailable' : selected ? 'selected' : selectable ? 'selectable' : 'idle']
+			}
 		>
 			<ItemThumbnail
 				item={item}

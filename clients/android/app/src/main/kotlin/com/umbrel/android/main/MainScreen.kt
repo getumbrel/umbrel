@@ -1,7 +1,9 @@
 package com.umbrel.android.main
 
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
@@ -70,6 +72,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -85,11 +88,13 @@ import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
+import androidx.core.content.edit
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.android.play.core.review.ReviewManagerFactory
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -125,11 +130,39 @@ import com.umbrel.android.ui.liquid.DampedDragAnimation
 import com.umbrel.android.ui.liquid.InteractiveHighlight
 import com.umbrel.android.ui.openUrl
 import com.umbrel.kit.SavedDevice
+import com.umbrel.kit.backup.PhotoBackupStatus
 import com.umbrel.kit.backup.PhotoLibraryAccess
 import kotlin.math.abs
 import kotlin.math.sign
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+
+// Asks for a Google Play review once, after backup has shown as done for a few seconds on
+// Home or Library with the Umbrel reachable.
+// Google shows its card only to an install from Play; anywhere else nothing happens.
+@Composable
+private fun AppReviewRequest(status: PhotoBackupStatus, showsStatus: Boolean) {
+	val activity = LocalActivity.current ?: return
+	val scope = rememberCoroutineScope()
+	// A sheet, the photo viewer or an app's page is a window of its own and takes the focus.
+	val due = showsStatus && LocalWindowInfo.current.isWindowFocused &&
+		(status == PhotoBackupStatus.UpToDate || status == PhotoBackupStatus.UpToDateExceptSkipped)
+	LifecycleResumeEffect(due) {
+		val prefs = activity.getSharedPreferences("umbrel", Context.MODE_PRIVATE)
+		val request = if (due && !prefs.getBoolean("appReviewRequested", false)) {
+			scope.launch {
+				delay(3_000)
+				prefs.edit { putBoolean("appReviewRequested", true) }
+				val reviews = ReviewManagerFactory.create(activity)
+				reviews.requestReviewFlow().addOnSuccessListener { reviews.launchReviewFlow(activity, it) }
+			}
+		} else {
+			null
+		}
+		onPauseOrDispose { request?.cancel() }
+	}
+}
 
 enum class MainTab(val title: String, val icon: ImageVector, val scope: RefreshScope) {
 	HOME("Home", Symbols.Home, RefreshScope.HOME),
@@ -147,7 +180,13 @@ private val TabBarMaxWidth = 480.dp
  * selected tab.
  */
 @Composable
-fun MainScreen(device: SavedDevice, onSignedOut: () -> Unit, onShowAllDevices: () -> Unit, onReconnect: suspend () -> Unit) {
+fun MainScreen(
+	device: SavedDevice,
+	onSignedOut: () -> Unit,
+	onShowAllDevices: () -> Unit,
+	onReconnect: suspend () -> Unit,
+	onRemove: suspend () -> Unit,
+) {
 	val context = LocalContext.current
 	// Scoped to this screen so signing out and back in, or opening another Umbrel, starts
 	// from fresh state.
@@ -219,6 +258,7 @@ fun MainScreen(device: SavedDevice, onSignedOut: () -> Unit, onShowAllDevices: (
 	LaunchedEffect(tab) { model.showTab(tab.scope) }
 	LaunchedEffect(profileOpen) { if (profileOpen) model.profileOpened() }
 	LaunchedEffect(state.session) { if (state.session == null) onSignedOut() }
+	AppReviewRequest(state.backupStatus, connected && (tab == MainTab.HOME || tab == MainTab.LIBRARY) && !showsUmbrel)
 	// Turning backup on with access to all photos asks once which folders to back up. A
 	// library in a single folder has nothing to choose, so backup starts straight away. Right
 	// after access widens, the library loaded may still be the selection's, so its folders
@@ -325,6 +365,7 @@ fun MainScreen(device: SavedDevice, onSignedOut: () -> Unit, onShowAllDevices: (
 				choosingFolders = choosingFolders,
 				destination = profileDestination,
 				onDismiss = { profileOpen = false },
+				onRemove = onRemove,
 			)
 		} else if (choosingFolders) {
 			FolderSetupSheet(model, state, libraryState.folders)

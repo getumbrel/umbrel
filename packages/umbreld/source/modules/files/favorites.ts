@@ -110,9 +110,7 @@ export default class Favorites {
 		// resolve, e.g. the directory was replaced with an escaping symlink)
 		const mappedFavorites = await Promise.all(
 			favorites.map(async (favorite) => {
-				const systemPath = await this.#umbreld.files.virtualToSystemPath(favorite, userId).catch(() => undefined)
-				if (!systemPath) return undefined
-				const file = await this.#umbreld.files.status(systemPath).catch(() => undefined)
+				const file = await this.#umbreld.files.statusOf(favorite, userId).catch(() => undefined)
 				if (file?.type !== 'directory') return undefined
 				return favorite
 			}),

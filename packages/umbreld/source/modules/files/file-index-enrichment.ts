@@ -94,16 +94,38 @@ const TEXT_FILE_BYTES = 1024 * 1024
 // A recording is listened to this much at a time: about 10 MB of sound
 const SPEECH_WINDOW_SECONDS = 300
 // A video longer than this that is only in Downloads, where the apps that
-// fetch films and episodes put them, is not written down: a collection of
-// them is days of speech that nobody looks for by what is said
+// fetch films and episodes put them, or that is put together or named the way
+// films and episodes are passed around (see extractVideoMetadata), is read by
+// no model: a
+// collection of them is days of frames and of speech that nobody looks for by
+// what is shown or said, and the faces in them are nobody the library's owner
+// knows. It is found by its name. The owner can have them read like any other
+// video (see setFilmsExcluded).
 const FETCHED_FILM_MS = 18 * 60_000
+// The name a film or an episode is passed around under says which episode it
+// is, what it was taken from or what encoded it: "Show.S01E02.mkv",
+// "Film.2019.1080p.BluRay.x264.mp4", "Film (2019) WEBDL-1080p.mp4". How many
+// lines it has is not taken as a sign: people name their own videos by that.
+const FILM_NAME =
+	/(?:^|[^a-z0-9])(?:s\d{1,2}e\d{1,3}|x26[45]|xvid|divx|blu-?ray|bdrip|brrip|web[-. ]?dl|webrip|hdtv|dvdrip|hdrip|remux)(?![a-z0-9])/i
 // Where an entry is, for that: anywhere but in an account's Downloads, a
 // folder in it, or the Trash
 const OUTSIDE_DOWNLOADS_SQL = `index_roots.kind != 'trash'
 	AND NOT (index_roots.kind = 'home' AND entries.relative_path GLOB 'Downloads/*')`
-// How often the films left unwritten are looked at again, in case one is
+// How often the films left unread are looked at again, in case one is
 // somewhere else by now
 const FETCHED_FILMS_LOOK_AGAIN_MS = 60 * 60_000
+// Whether an entry is in one of the folders the models are to leave alone
+// (see setExcludedFolders), which are bound as a JSON list of virtual paths.
+// Told the way Photos tells the folders of a source (see sourceScopeSql).
+const IN_EXCLUDED_FOLDER_SQL = `EXISTS (
+	SELECT 1 FROM json_each(?)
+	WHERE index_roots.virtual_path || '/' || entries.relative_path >= value || '/'
+		AND index_roots.virtual_path || '/' || entries.relative_path < value || '0'
+)`
+// How often what was left unread in those folders is looked at again, in case
+// some of it is somewhere else by now
+const EXCLUDED_LOOK_AGAIN_MS = 60 * 60_000
 // A model that goes away this many times running on one content is taken to
 // be brought down by it
 const MODEL_WENT_AWAY_LIMIT = 3
@@ -221,6 +243,8 @@ export type MediaMetadata = {
 	altitude?: number
 	userComment?: string
 	liveIdentifier?: string
+	// A long video put together as a film or an episode (see extractVideoMetadata)
+	film?: boolean
 }
 
 type OrphanedContent = {id: number; key: string}
@@ -303,8 +327,8 @@ const MEMORY_PRESSURE_TO_STOP = 10
 // it before they are loaded
 const MEMORY_ROOM_LASTS_MS = 5 * 60_000
 // What a device reads back from swap, in megabytes a minute (see memoryRoom).
-// Under the first it is at rest, and its file cache and what swap has room
-// for count as room for more models: a device with two virtual machines and
+// Under the first it is at rest, and what swap has room for counts as room
+// for more models: a device with two virtual machines and
 // 22 apps read back 2, and 35 at most with every model loaded on top. A
 // device with 31 apps that are busy reads back 110. From the second, with
 // models loaded on the strength of that room, something in use has been
@@ -344,9 +368,6 @@ const SEARCH_MODEL_ENVIRONMENT = '/run/umbrel-embeddings-index.env'
 const SEARCH_MODEL_HELD_MS = 5 * 60_000
 // How long systemd is given to stop a model's service
 const MODEL_STOP_TIMEOUT_MS = 10_000
-// How long a model on the CPU has the cores background work has to itself
-// (see #withEveryCore)
-const CPU_TURN_ALONE_MS = 10_000
 // The services each lane's work is sent to
 const MODEL_SERVICES: Record<ModelWork, string[]> = {
 	embedding: ['index'],
@@ -399,16 +420,25 @@ export default class FileIndexEnrichment {
 	#modelWorkRetryAt = new Map<ModelWork, number>()
 	// The content each model last went away on, and how many times running
 	#modelWentAway = new Map<ModelWork, {contentId: number; times: number}>()
-	// The models that run on the CPU take turns at the cores background work
-	// has (see #onEveryCore)
+	// The models that run on the CPU take turns at the cores (see #onEveryCore)
 	#cpuTurnTaken = false
 	#cpuWaiting: Array<{orGpu: boolean; take: (turn: boolean) => void}> = []
 	// Which of its two steps speech is at, one lane at a time (see #speechStepIs)
 	#speechStep?: 'writing' | 'meaning'
 	// The passage the model that reads what speech means last went away at, and how many times running
 	#meaningWentAway?: {passage: number; times: number}
-	// When the films left unwritten were last looked at again (see #queueMovedFilms)
-	#filmsLookedAt = 0
+	// Whether films and episodes are left unread (see setFilmsExcluded), and
+	// when the ones each lane left unread were last looked at again (see
+	// #queueMovedFilms)
+	#filmsExcluded = true
+	#filmsLookedAt = new Map<ModelWork, number>()
+	// The folders the models leave alone, as a JSON list of virtual paths, and
+	// when what each lane left unread in them was last looked at again (see
+	// #queueNoLongerExcluded)
+	#excludedFolders = '[]'
+	#excludedLookedAt = new Map<ModelWork, number>()
+	// Whether the models read on a GPU at all (see setModelsOnGpu)
+	#modelsOnGpu = true
 	// Whether speech is written down on a GPU when one is free (see #hear)
 	#speechOnGpu = true
 	// Whether speech has written anything down on the GPU in this turn of its
@@ -592,6 +622,50 @@ export default class FileIndexEnrichment {
 		for (const {look} of [...this.#modelTurnWaiting]) look()
 	}
 
+	// The folders the models leave alone, by their virtual paths: whoever the
+	// folders belong to has had them left out (see Search's excluded folders).
+	// What is kept nowhere but in them is read by no model, and is found by
+	// its name. What the models have read of it already stays. What a folder
+	// taken off the list holds is looked for as soon as a lane has nothing
+	// else to read.
+	setExcludedFolders(paths: string[]) {
+		const folders = JSON.stringify(paths)
+		if (folders === this.#excludedFolders) return
+		this.#excludedFolders = folders
+		this.#excludedLookedAt.clear()
+		this.kick()
+	}
+
+	// Whether the models leave films and episodes alone (see FETCHED_FILM_MS):
+	// they do unless the owner has had them read those too. Which videos those
+	// are is a guess, and a wrong one leaves a video of the owner's own found
+	// by its name alone. Once they are no longer left alone, the ones left
+	// unread are looked for as soon as a lane has nothing else to read. Left
+	// alone again, what the models have read of them stays.
+	setFilmsExcluded(excluded: boolean) {
+		if (excluded === this.#filmsExcluded) return
+		this.#filmsExcluded = excluded
+		this.#filmsLookedAt.clear()
+		this.kick()
+	}
+
+	// Whether the models read on a GPU where there is one: they do unless the
+	// owner has had them leave it alone, for other things to have it to
+	// themselves or for the quiet. Kept off it, the model that reads photos
+	// reads on the CPU (see #haveSearchModelOn) and speech is written down
+	// there (see #gpuForSpeech), each several times as slowly.
+	setModelsOnGpu(allowed: boolean) {
+		if (allowed === this.#modelsOnGpu) return
+		this.#modelsOnGpu = allowed
+		this.logger.log(`The models that read the library ${allowed ? 'read on a GPU again' : 'leave the GPU alone'}`)
+		// The model that reads photos stays on the GPU for a while after its
+		// turn (see #endModelTurn): not one that is to leave it. With a turn,
+		// it leaves before the next thing it reads (see #onSearchModel).
+		if (!allowed && !this.#modelTurns.has('embedding')) void this.#haveSearchModelOn('cpu')
+		// Speech that waits for the cores may have the GPU after all
+		this.#giveCpuTurn()
+	}
+
 	async enableThumbnailVariants(variants: readonly ThumbnailVariant[]) {
 		const requested = [...new Set(variants)]
 		if (requested.length === 0) return
@@ -686,12 +760,16 @@ export default class FileIndexEnrichment {
 			})
 	}
 
+	// With `identity`, a thumbnail is made only if that is the file the entry is
+	// of. The file is opened by its path, and what is opened has to be the
+	// entry's file, so it is that one or none.
 	async ensureThumbnail(
 		entryId: number,
 		variant: ThumbnailVariant = FILES_THUMBNAIL_VARIANT,
+		identity?: string,
 	): Promise<ThumbnailReference> {
 		if (!this.#started || this.#stopping) throw new Error('File enrichment is unavailable')
-		const operationKey = `${entryId}:${variant}`
+		const operationKey = `${entryId}:${variant}:${identity ?? ''}`
 		const existing = this.#onDemandOperations.get(operationKey)
 		if (existing) return existing
 		const operation = this.#onDemandQueue.add(async () => {
@@ -699,7 +777,9 @@ export default class FileIndexEnrichment {
 			for (let attempt = 0; attempt < 2; attempt++) {
 				try {
 					const candidate = await this.#entryCandidate(entryId, ON_DEMAND_DATABASE_PRIORITY)
-					if (!candidate) throw new Error('Unsupported or missing thumbnail source')
+					if (!candidate || (identity !== undefined && `${candidate.device}:${candidate.inode}` !== identity)) {
+						throw new Error('Unsupported or missing thumbnail source')
+					}
 					if (candidate.thumbnailIdentityKind === 'transient') {
 						return await this.#ensureTransientThumbnail(candidate, variant)
 					}
@@ -1167,7 +1247,7 @@ export default class FileIndexEnrichment {
 		if (now < this.#memoryBackOffUntil) return 0
 		const memory = memoryRoom()
 		if (!memory) return Number.POSITIVE_INFINITY
-		const {freeMb, cacheMb, swapRoomMb, swappedInMb, pressure, pressureNow} = memory
+		const {freeMb, swapRoomMb, swappedInMb, pressure, pressureNow} = memory
 		// Something in use was pushed out for models loaded on the strength
 		// of what the device could give up: that room is not counted again
 		// for a while, longer each time
@@ -1183,10 +1263,12 @@ export default class FileIndexEnrichment {
 			holdFoundRoomBack(`Held up for memory ${Math.round(pressureNow)}% of the last ten seconds`)
 		}
 		// The device is held up for want of memory. With the models at work
-		// they all stop, for longer each time it happens again. With none at
-		// work it is short without them, and they wait for it to pass: for
-		// half of what stops them, or a device that sits at that would have
-		// them start and stop.
+		// they all stop, for longer each time it happens again. A lane that is
+		// waiting does not start at half of that, or a device that sits there
+		// would have models start and stop. With none at work the device is
+		// short without them, and none is loaded until it has had room a while.
+		// With some at work, a lane waiting its turn leaves them be: what stops
+		// them is the measure they take themselves.
 		if (pressure >= (atWork ? MEMORY_PRESSURE_TO_STOP : MEMORY_PRESSURE_TO_STOP / 2)) {
 			if (atWork) {
 				this.logger.log(
@@ -1195,7 +1277,7 @@ export default class FileIndexEnrichment {
 				this.#memoryBackOffUntil = now + this.#memoryBackOffMs
 				this.#memoryBackOffMs = Math.min(MEMORY_LONGEST_BACK_OFF_MS, this.#memoryBackOffMs * 2)
 			}
-			this.#shortForAllAt = Math.max(now, this.#memoryBackOffUntil)
+			if (atWork || this.#modelTurns.size === 0) this.#shortForAllAt = Math.max(now, this.#memoryBackOffUntil)
 			return 0
 		}
 		// How much the device has read back from swap since it was last
@@ -1220,11 +1302,10 @@ export default class FileIndexEnrichment {
 				)
 			}
 		}
-		// What is free, and on a device at rest what can be found: its file
-		// cache, and what swap has room for of what its apps have forgotten
+		// What is free, its file cache among it, and on a device at rest what
+		// can be found: what swap has room for of what its apps have forgotten
 		const free = freeMb - MEMORY_RESERVE_MB
-		const found =
-			this.#atRest && now >= this.#foundRoomHeldBackUntil ? cacheMb + Math.max(0, swapRoomMb - SWAP_RESERVE_MB) : 0
+		const found = this.#atRest && now >= this.#foundRoomHeldBackUntil ? Math.max(0, swapRoomMb - SWAP_RESERVE_MB) : 0
 		const room = free + found
 		// Room for more than the narrow way is taken at once on a device that
 		// has not been short. On one that has, it has to have been there at
@@ -1238,9 +1319,9 @@ export default class FileIndexEnrichment {
 			// What room there is, and what is not counted as room and why
 			const notFound =
 				now < this.#foundRoomHeldBackUntil
-					? `, file cache and swap not counted for another ${inMinutes(this.#foundRoomHeldBackUntil - now)} minutes`
+					? `, swap not counted for another ${inMinutes(this.#foundRoomHeldBackUntil - now)} minutes`
 					: !this.#atRest
-						? `, file cache and swap not counted while the device reads ${this.#readBackMbAMinute === undefined ? 'an unknown amount' : `${Math.round(this.#readBackMbAMinute)} MB a minute`} back from swap`
+						? `, swap not counted while the device reads ${this.#readBackMbAMinute === undefined ? 'an unknown amount' : `${Math.round(this.#readBackMbAMinute)} MB a minute`} back from swap`
 						: ''
 			const lasting = room >= MODELS_TOGETHER_MB ? `, room has to last ${MEMORY_ROOM_LASTS_MS / 60_000} minutes` : ''
 			this.logger.log(
@@ -1293,7 +1374,7 @@ export default class FileIndexEnrichment {
 	}
 
 	// With room for more than one model, the ones that read on the CPU still go
-	// one after the other, in MODEL_ORDER: each has the cores to itself, so the
+	// one after the other, in MODEL_ORDER: none shares the cores with another, so the
 	// faces People is made of are all found before any text is read, and only
 	// the model at work is loaded. Whether a lane that comes before this one
 	// on the CPU has things to read: is at work, or waiting for its turn.
@@ -1412,6 +1493,8 @@ export default class FileIndexEnrichment {
 	// Has the model that reads photos read on the GPU or on the CPU from here
 	// on: its service is told which as it starts (see its unit)
 	async #haveSearchModelOn(on: 'gpu' | 'cpu') {
+		// Kept off the GPU, it reads on the CPU however much room there is
+		if (!this.#modelsOnGpu) on = 'cpu'
 		if (this.#searchModelOn === on) return
 		const tell = (on: 'gpu' | 'cpu') =>
 			writeFile(SEARCH_MODEL_ENVIRONMENT, on === 'cpu' ? 'UMBREL_SEARCH_MODEL_ON=cpu\n' : '')
@@ -1482,7 +1565,7 @@ export default class FileIndexEnrichment {
 				database.prepare(
 					`SELECT model_work.content_id AS id, lower(hex(contents.blake3)) AS hash,
 						model_work.state, model_work.failure_count, model_work.retry_at,
-						media_metadata.kind, media_metadata.duration_ms AS durationMs
+						media_metadata.kind, media_metadata.duration_ms AS durationMs, media_metadata.film
 					FROM model_work INDEXED BY model_work_${state}
 					JOIN contents ON contents.id = model_work.content_id
 					LEFT JOIN media_metadata ON media_metadata.content_id = model_work.content_id
@@ -1502,14 +1585,22 @@ export default class FileIndexEnrichment {
 			// photo to arrive is still looked for first
 			if (photosFirst && !photo && pending) this.#noPhotosToReadUntil = Date.now() + NO_PHOTOS_LOOKED_AGAIN_MS
 			return (pending ?? (await next('failed').get(work, Date.now()))) as
-				| (FailureState & {id: number; hash: string; kind: PhotoKind | null; durationMs: number | null})
+				| (FailureState & {
+						id: number
+						hash: string
+						kind: PhotoKind | null
+						durationMs: number | null
+						film: number | null
+				  })
 				| undefined
 		}, BACKGROUND_DATABASE_PRIORITY)
-		// With nothing left to write down, what was said is read for what it
-		// means, and a film that has left Downloads is written down after all
+		// With nothing left to read, what was said is read for what it means,
+		// and a video that was only a film for being in Downloads, and has left
+		// it, is read after all ...
 		if (!content) {
-			if (work !== 'speech') return false
-			return (await this.#readNextMeaning(store)) || this.#queueMovedFilms(store)
+			if (work === 'speech' && (await this.#readNextMeaning(store))) return true
+			// ... as is what was only left unread for the folder it was in
+			return (await this.#queueMovedFilms(store, work)) || this.#queueNoLongerExcluded(work)
 		}
 		// With something to read, the lane has its turn at the models first
 		// (see #modelRoom). What is next is looked for again once it has: the
@@ -1524,8 +1615,12 @@ export default class FileIndexEnrichment {
 		// not read again
 		const there =
 			work === 'embedding' ? !moments && store.has(hash) : store.wasRead(hash, work === 'faces' ? 'faces' : work)
+		// Nor is a film or an episode read at all
+		const film = await this.#isFetchedFilm(content)
+		// Nor is what is kept only in folders the models are to leave alone
+		const excluded = !there && !film && (await this.#isExcluded(content.id))
 		try {
-			if (there) {
+			if (there || film || excluded) {
 				// Nothing to do
 			} else if (work === 'embedding') {
 				if (moments) {
@@ -1548,8 +1643,7 @@ export default class FileIndexEnrichment {
 					)
 				}
 			} else if (work === 'speech') {
-				const film = await this.#isFetchedFilm(content)
-				if (!film && !(await this.#writeDownSpeech(store, content.id, hash))) return false
+				if (!(await this.#writeDownSpeech(store, content.id, hash))) return false
 			} else if (content.kind === 'photo') {
 				const preview = await this.#preview(content.hash, work)
 				store.setPassages(
@@ -1563,10 +1657,11 @@ export default class FileIndexEnrichment {
 			await this.#withDatabase((database) => {
 				database
 					.prepare(
-						`UPDATE model_work SET state = 'ready', failure_count = 0, retry_at = NULL, last_error = NULL
+						`UPDATE model_work SET state = 'ready', failure_count = 0, retry_at = NULL, last_error = NULL,
+							excluded = ?
 						WHERE model = ? AND content_id = ${current}`,
 					)
-					.run(work, content.id, hash)
+					.run(excluded ? 1 : 0, work, content.id, hash)
 			}, BACKGROUND_DATABASE_PRIORITY)
 		} catch (error) {
 			if (this.#stopping) return false
@@ -1605,18 +1700,21 @@ export default class FileIndexEnrichment {
 
 	// Background work has a quarter of the device's cores (see
 	// enrichmentQueueConcurrency): that many steps at once, each of one core.
-	// What the models' lanes do on the CPU comes out of the same quarter.
 	//
-	// A tool they run (FFmpeg for a frame or for sound, Poppler for a
-	// document) uses one core, and takes a place in the queue like any step.
+	// A tool the models' lanes run (FFmpeg for a frame or for sound, Poppler
+	// for a document) uses one core, and takes a place in the queue like any
+	// step. So does speech written down on a GPU, which takes one core.
 	#onOneCore<T>(task: () => Promise<T>) {
 		return this.#backgroundQueue.add(task) as Promise<T>
 	}
 
-	// A model that runs on the CPU uses all of them: its server takes that many
-	// threads (see faces.py). So the queue starts nothing new while a model is
-	// at work, and the model waits for what the queue has running to finish:
-	// steps and models take turns at the whole quarter. One model at a time.
+	// A model that runs on the CPU reads on as many threads as its server is
+	// given (see serving.py in packages/os), and they take turns at the cores:
+	// one model at a time. The queue's steps go on beside it. They are what
+	// feeds the models: the frames the model on the GPU reads, speech written
+	// down on the GPU, the previews the others read. Made to wait for every
+	// photo a model on the CPU read, they kept the GPU idle half the time, and
+	// faces read at half the speed beside it.
 	// Whoever has waited longest goes first, but for a stretch of speech
 	// (`orGpu`): it takes as long as a hundred photos, and taking turns with
 	// them one for one it would have a library's photos wait for its videos to
@@ -1631,6 +1729,8 @@ export default class FileIndexEnrichment {
 	// 5's is not one) or is short of memory, it takes its turn at the cores like
 	// the other models.
 	async #onSearchModel<T>(read: () => Promise<T>) {
+		// Kept off the GPU part of the way through a video, it reads the rest on the CPU
+		if (!this.#modelsOnGpu) await this.#haveSearchModelOn('cpu')
 		this.#searchModelReadsOn = await this.#embeddings.searchModelOn(this.#embeddingAbort.signal)
 		return this.#searchModelReadsOn === 'gpu' ? read() : this.#onEveryCore(read)
 	}
@@ -1647,21 +1747,9 @@ export default class FileIndexEnrichment {
 	}
 
 	async #withEveryCore<T>(task: () => Promise<T>) {
-		this.#backgroundQueue.pause()
-		// A model reads in a second or two with the cores to itself. One that
-		// takes longer is not getting them: it runs beneath everything else on
-		// the device (see umbrelbackground.slice in packages/os). The queue's
-		// steps, which do not, are then not kept waiting for it.
-		let alone: ReturnType<typeof setTimeout> | undefined
 		try {
-			while (this.#backgroundQueue.pending > 0 && !this.#stopping) {
-				await new Promise((resolve) => this.#backgroundQueue.once('next', resolve))
-			}
-			alone = setTimeout(() => this.#backgroundQueue.start(), CPU_TURN_ALONE_MS)
 			return await task()
 		} finally {
-			clearTimeout(alone)
-			this.#backgroundQueue.start()
 			this.#cpuTurnTaken = false
 			this.#giveCpuTurn()
 		}
@@ -1796,11 +1884,23 @@ export default class FileIndexEnrichment {
 		return finished
 	}
 
-	// Whether a video is a film or an episode an app fetched: a long one (see
-	// FETCHED_FILM_MS) that is nowhere but in an account's Downloads, or a
-	// folder in it, or the Trash. Its frames and faces are read like any
-	// other video's.
-	async #isFetchedFilm({id, kind, durationMs}: {id: number; kind: PhotoKind | null; durationMs: number | null}) {
+	// Whether a video is a film or an episode to be left unread: a long one
+	// (see FETCHED_FILM_MS) that is put together as one, wherever it is kept, or
+	// that is nowhere but in an account's Downloads, or a folder in it, or the
+	// Trash. None is while films are read like any other video.
+	async #isFetchedFilm({
+		id,
+		kind,
+		durationMs,
+		film,
+	}: {
+		id: number
+		kind: PhotoKind | null
+		durationMs: number | null
+		film: number | null
+	}) {
+		if (!this.#filmsExcluded) return false
+		if (film) return true
 		if (kind !== 'video' || (durationMs ?? 0) <= FETCHED_FILM_MS) return false
 		const elsewhere = await this.#selectDatabase(
 			async (database) =>
@@ -1816,41 +1916,102 @@ export default class FileIndexEnrichment {
 		return !elsewhere
 	}
 
-	// A film that was left unwritten and is somewhere other than Downloads now
-	// is queued to be written down after all. Looked for now and then while
-	// there is nothing else to write down: one read of the index, and a look in
-	// the store for each long video. Resolves to whether any was queued.
-	async #queueMovedFilms(store: EmbeddingsStore) {
-		if (Date.now() - this.#filmsLookedAt < FETCHED_FILMS_LOOK_AGAIN_MS) return false
-		this.#filmsLookedAt = Date.now()
-		// The long videos somewhere else whose speech is down as done ...
+	// Whether everywhere a content is kept, the Trash aside, is in a folder the
+	// models are to leave alone
+	async #isExcluded(id: number) {
+		if (this.#excludedFolders === '[]') return false
+		const kept = (await this.#selectDatabase(
+			async (database) =>
+				database
+					.prepare(
+						`SELECT MIN(${IN_EXCLUDED_FOLDER_SQL}) AS excluded
+						FROM entries JOIN index_roots ON index_roots.id = entries.root_id
+						WHERE entries.content_id = ? AND index_roots.kind != 'trash'`,
+					)
+					.get(this.#excludedFolders, id),
+			BACKGROUND_DATABASE_PRIORITY,
+		)) as {excluded: number | null}
+		return kept.excluded === 1
+	}
+
+	// What a lane left unread for the folder it was in, and is kept somewhere
+	// else now, or in a folder that is no longer left alone, is queued for it
+	// to read after all. Looked for while the lane has nothing else to read:
+	// now and then, and the next time that is so once the folders change. One
+	// statement over what was left unread. Resolves to whether any was queued.
+	async #queueNoLongerExcluded(work: ModelWork) {
+		if (Date.now() - (this.#excludedLookedAt.get(work) ?? 0) < EXCLUDED_LOOK_AGAIN_MS) return false
+		this.#excludedLookedAt.set(work, Date.now())
+		const folders = this.#excludedFolders
+		const queued = await this.#withDatabase(
+			(database) =>
+				database
+					.prepare(
+						`UPDATE model_work INDEXED BY model_work_excluded SET state = 'pending', excluded = 0
+						WHERE model = ? AND excluded = 1 AND EXISTS (
+							SELECT 1 FROM entries JOIN index_roots ON index_roots.id = entries.root_id
+							WHERE entries.content_id = model_work.content_id AND index_roots.kind != 'trash'
+								AND NOT ${IN_EXCLUDED_FOLDER_SQL}
+						)`,
+					)
+					.run(work, folders).changes,
+			BACKGROUND_DATABASE_PRIORITY,
+		)
+		return queued > 0
+	}
+
+	// A video that a lane left unread for being in Downloads, and is somewhere
+	// else now, is queued for it to read after all, unless it is put together
+	// as a film. While films are read like any other video, so is every video
+	// left unread as one. Looked for now and then while the lane has nothing
+	// else to read, and the next time that is so once films are no longer left
+	// alone: one read of the index, and a look in the store for each long
+	// video. Resolves to whether any was queued.
+	async #queueMovedFilms(store: EmbeddingsStore, work: ModelWork) {
+		// Text is not read off a video
+		if (work === 'text') return false
+		if (Date.now() - (this.#filmsLookedAt.get(work) ?? 0) < FETCHED_FILMS_LOOK_AGAIN_MS) return false
+		this.#filmsLookedAt.set(work, Date.now())
+		// Only the ones that would be read now: any, while films are read too
+		const readNow = this.#filmsExcluded
+			? `AND media_metadata.film = 0
+				AND EXISTS (
+					SELECT 1 FROM entries JOIN index_roots ON index_roots.id = entries.root_id
+					WHERE entries.content_id = media_metadata.content_id AND ${OUTSIDE_DOWNLOADS_SQL}
+				)`
+			: ''
+		// The long videos somewhere else that the lane has down as done ...
 		const done = (await this.#selectDatabase(
 			async (database) =>
 				database
 					.prepare(
-						`SELECT model_work.content_id AS id, lower(hex(contents.blake3)) AS hash
+						`SELECT model_work.content_id AS id, lower(hex(contents.blake3)) AS hash,
+							media_metadata.duration_ms AS durationMs
 						FROM media_metadata
 						JOIN model_work ON model_work.content_id = media_metadata.content_id
-							AND model_work.model = 'speech' AND model_work.state = 'ready'
+							AND model_work.model = ? AND model_work.state = 'ready'
+							-- Not one left unread for its folder: that has its own way back (see #queueNoLongerExcluded)
+							AND model_work.excluded = 0
 						JOIN contents ON contents.id = media_metadata.content_id
 						WHERE media_metadata.kind = 'video' AND media_metadata.duration_ms > ?
-							AND EXISTS (
-								SELECT 1 FROM entries JOIN index_roots ON index_roots.id = entries.root_id
-								WHERE entries.content_id = media_metadata.content_id AND ${OUTSIDE_DOWNLOADS_SQL}
-							)`,
+							${readNow}`,
 					)
-					.all(FETCHED_FILM_MS),
+					.all(work, FETCHED_FILM_MS),
 			BACKGROUND_DATABASE_PRIORITY,
-		)) as Array<{id: number; hash: string}>
-		// ... of which the ones nothing was written down of were left as films
-		const moved = done.filter(({hash}) => !store.wasRead(Buffer.from(hash, 'hex'), 'speech'))
+		)) as Array<{id: number; hash: string; durationMs: number}>
+		// ... of which the ones it has not read through were left as films
+		const moved = done.filter(({hash, durationMs}) => {
+			const content = Buffer.from(hash, 'hex')
+			if (work === 'embedding') return store.count(content) < videoMoments(durationMs).length
+			return !store.wasRead(content, work)
+		})
 		if (moved.length === 0) return false
 		await this.#withDatabase((database) => {
 			const queue = database.prepare(
-				`UPDATE model_work SET state = 'pending' WHERE model = 'speech' AND state = 'ready'
+				`UPDATE model_work SET state = 'pending' WHERE model = ? AND state = 'ready'
 				AND content_id = (SELECT id FROM contents WHERE id = ? AND blake3 = ?)`,
 			)
-			for (const {id, hash} of moved) queue.run(id, Buffer.from(hash, 'hex'))
+			for (const {id, hash} of moved) queue.run(work, id, Buffer.from(hash, 'hex'))
 		}, BACKGROUND_DATABASE_PRIORITY)
 		return true
 	}
@@ -1954,6 +2115,7 @@ export default class FileIndexEnrichment {
 		// Short of memory, speech is written down on the CPU, where its models
 		// take a third of what they do on a GPU that shares the device's memory.
 		return (
+			this.#modelsOnGpu &&
 			this.#speechOnGpu &&
 			!this.#stopping &&
 			!this.#modelsNarrow &&
@@ -2289,7 +2451,7 @@ export default class FileIndexEnrichment {
 								taken_at_offset_minutes = ?, created_at = ?, width = ?, height = ?, duration_ms = ?, tint = COALESCE(?, tint),
 								camera_make = ?, camera_model = ?, lens = ?, focal_length = ?, aperture = ?, exposure = ?,
 								iso = ?, latitude = ?, longitude = ?, altitude = ?, user_comment = ?, live_identifier = ?, search_text = ?,
-								place_city = ?, place_region = ?, place_country = ?, failure_count = 0, retry_at = NULL,
+								place_city = ?, place_region = ?, place_country = ?, film = ?, failure_count = 0, retry_at = NULL,
 								last_error = NULL, updated_at = ? WHERE content_id = ?`,
 							)
 							.run(
@@ -2318,6 +2480,7 @@ export default class FileIndexEnrichment {
 									[metadata.cameraMake, metadata.cameraModel, metadata.userComment].filter(Boolean).join(' '),
 								),
 								...[place?.city ?? null, place?.region ?? null, place?.country ?? null],
+								metadata.film ? 1 : 0,
 								Date.now(),
 								content.id,
 							)
@@ -3782,12 +3945,25 @@ async function extractVideoMetadata(
 	let exifMetadata: ExtractedExifMetadata = {metadata: {}, spherical: false}
 	if (exif.status === 'fulfilled') exifMetadata = exif.value
 	else onOptionalMetadataFailure?.(exif.reason)
+	// A long video with the tracks or the name of a film, in which no camera
+	// has written its name or where it was, is a film or an episode wherever
+	// it is kept, and whatever it is called afterwards. Only where ExifTool
+	// read it: a camera's name is its to find.
+	const {cameraMake, cameraModel, latitude} = exifMetadata.metadata
+	const film =
+		(video.filmTracks || FILM_NAME.test(nodePath.basename(systemPath))) &&
+		(video.durationMs ?? 0) > FETCHED_FILM_MS &&
+		exif.status === 'fulfilled' &&
+		!cameraMake &&
+		!cameraModel &&
+		latitude === undefined
 	return {
 		kind: 'video',
 		...(exifMetadata.spherical ? {subKind: 'spherical' as const} : {}),
 		width: video.width,
 		height: video.height,
 		...(video.durationMs === undefined ? {} : {durationMs: video.durationMs}),
+		...(film ? {film} : {}),
 		...exifMetadata.metadata,
 	}
 }
@@ -3995,11 +4171,18 @@ async function probeVideoStream(sourceFileDescriptor: number) {
 	const displayHeight = croppedHeight > 0 ? croppedHeight : stream.height
 	const rotated = Math.abs(rotation) % 180 === 90
 	const durationSeconds = [stream.duration, probe.format?.duration].map(Number).find(Number.isFinite)
+	// What films and episodes are passed around with: a track of subtitles, or
+	// more than one of sound. A camera's own tracks, of where it was and how it
+	// moved, are data. The kind of file is no sign: a recording of a screen is
+	// as often a Matroska file as an episode is.
+	const tracks = (type: string) => probe.streams?.filter(({codec_type}) => codec_type === type).length ?? 0
+	const filmTracks = tracks('subtitle') > 0 || tracks('audio') > 1
 	return {
 		width: rotated ? displayHeight : displayWidth,
 		height: rotated ? displayWidth : displayHeight,
 		rotated,
 		pixelAspectRatio,
+		filmTracks,
 		...(durationSeconds === undefined ? {} : {durationMs: Math.max(0, Math.round(durationSeconds * 1000))}),
 	}
 }
@@ -4527,15 +4710,13 @@ async function runMediaTool(
 			writablePaths: [],
 			memoryLimit: 4 * GiB,
 			cpuLimit: 1,
-			...(sourceAtPath ? {user: 'root' as const, readableFile: {descriptor: 3, path: SOURCE_PATH}} : {}),
+			...(sourceAtPath ? {user: 'root' as const, readablePaths: [{path: SOURCE_PATH, descriptor: source.fd}]} : {}),
 		}
 		process = sandboxed(command, arguments_, sandbox, {
 			detached: true,
 			timeout: THUMBNAIL_GENERATION_TIMEOUT_MS,
 			killSignal: 'SIGKILL',
-			stdio: sourceAtPath
-				? ['ignore', 'pipe', 'pipe', source.fd]
-				: [source.fd, 'pipe', 'pipe', ...outputFileDescriptors],
+			stdio: sourceAtPath ? ['ignore', 'pipe', 'pipe'] : [source.fd, 'pipe', 'pipe', ...outputFileDescriptors],
 			// What the tool writes is a file's bytes, not text
 			...(binary ? {encoding: null} : {}),
 		} as ExecaOptions)

@@ -3,11 +3,11 @@ ARG DEBIAN_VERSION=trixie
 # and apt repositories independently. Base images are also pinned by digest
 # because tags can be re-pushed, which would silently change the build. Pin
 # every stage's base image this way.
-ARG DEBIAN_IMAGE_SNAPSHOT_DATE=20261027
-ARG DEBIAN_IMAGE_DIGEST=sha256:2dc419c6d7fe3dad0a2f9fd469c34cc90b0f9ba642d8fde837fe3d7d34a0e7f1
-ARG APT_SNAPSHOT_DATE=20261031
+ARG DEBIAN_IMAGE_SNAPSHOT_DATE=20261123
+ARG DEBIAN_IMAGE_DIGEST=sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+ARG APT_SNAPSHOT_DATE=20261201
 # amd64 and generic arm64 take their kernel, ZFS, and firmware from trixie-backports (see umbrelos-base below), pinned to their own snapshot
-ARG KERNEL_BACKPORTS_SNAPSHOT_DATE=20261028T000000Z
+ARG KERNEL_BACKPORTS_SNAPSHOT_DATE=20261201T000000Z
 ARG BASE_VARIANT=""
 
 # Build tools that record the current time (user creation in package scripts,
@@ -27,9 +27,9 @@ ARG LIBNVIDIA_CONTAINER_TOOLS_SHA256_amd64=8bd131b8977a3db667982024850ae7b50cfa0
 ARG NVIDIA_CONTAINER_TOOLKIT_BASE_SHA256_amd64=e01964a064fbdb62425ab22ec5832349f92c5b0b50c8f23fdf14dad004db4fb2
 ARG NVIDIA_CONTAINER_TOOLKIT_SHA256_amd64=a95c9d206a7ecd6a90adff9290635271fa167a86b5767b17eaa0478a552eb02c
 
-ARG YQ_VERSION=4.54.1
-ARG YQ_SHA256_amd64=8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f
-ARG YQ_SHA256_arm64=189088da0c6429ec5178dfaab1a114805f6cab0b61b165ab236efedf1d57a71b
+ARG YQ_VERSION=4.54.3
+ARG YQ_SHA256_amd64=129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+ARG YQ_SHA256_arm64=89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
 
 ARG NODE_VERSION=26.13.1
 ARG NODE_IMAGE_DIGEST=sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1
@@ -149,6 +149,63 @@ RUN skopeo copy --override-arch "${TARGETARCH}" docker://ghcr.io/getumbrel/tor@s
 
 
 #########################################################################
+# zfs-dkms build stage
+#########################################################################
+
+# The kernel comes from trixie-backports (see umbrelos-base below), which
+# ships 7.3. No OpenZFS release supports 7.3 yet: trixie's 2.3.9 and backports'
+# 2.4.4 both stop at 7.2. OpenZFS has the changes for 7.3 queued for 2.4.5
+# (https://github.com/openzfs/zfs/pull/19838), so we rebuild trixie's zfs-dkms,
+# the package DKMS builds the kernel module from, with those commits
+# backported. They only touch the code between ZFS and the kernel, so this is
+# still ZFS 2.3.9.
+#
+# We stay on 2.3.9 rather than taking 2.4.4 with the same patches, because
+# 2.4.4 has bugs that affect the RAID-Z arrays and encrypted datasets umbrelOS
+# creates, with fixes that are also only queued for 2.4.5 or still missing:
+# https://github.com/openzfs/zfs/issues/19243
+# https://github.com/openzfs/zfs/issues/19643
+# https://github.com/openzfs/zfs/pull/19026
+#
+# This can be removed once a ZFS that supports the backports kernel is safe to
+# take from Debian.
+#
+# zfs-dkms only holds source, so build it on the builder's native architecture.
+FROM --platform=$BUILDPLATFORM debian:${DEBIAN_VERSION}-${DEBIAN_IMAGE_SNAPSHOT_DATE}@${DEBIAN_IMAGE_DIGEST} AS zfs-dkms-build
+
+ARG APT_SNAPSHOT_DATE
+
+COPY packages/os/build-steps /build-steps
+
+RUN /build-steps/initialize.sh "${APT_SNAPSHOT_DATE}"
+
+RUN apt-get install --yes dpkg-dev
+
+COPY packages/os/zfs-patches /zfs-patches
+
+# zfs-dkms is one of the source package's architecture-independent packages,
+# so only build those.
+WORKDIR /build
+RUN apt-get source zfs-linux && \
+    cd zfs-linux-*/ && \
+    apt-get build-dep --yes ./ && \
+    for patch in /zfs-patches/*.patch; do \
+        cp "${patch}" debian/patches/ && \
+        basename "${patch}" >> debian/patches/series; \
+    done && \
+    { \
+        printf 'zfs-linux (%s+umbrel1) %s; urgency=medium\n\n' "$(dpkg-parsechangelog --show-field Version)" "$(dpkg-parsechangelog --show-field Distribution)" && \
+        printf '  * Backport upstream Linux 7.3 compatibility.\n\n' && \
+        printf ' -- umbrelOS <noreply@umbrel.com>  %s\n\n' "$(dpkg-parsechangelog --show-field Date)" && \
+        cat debian/changelog; \
+    } > debian/changelog.new && \
+    mv debian/changelog.new debian/changelog && \
+    dpkg-buildpackage --build=all --no-sign && \
+    mkdir /debs && \
+    mv ../zfs-dkms_*.deb /debs/
+
+
+#########################################################################
 # umbrelos-base build stage (amd64 and generic arm64)
 #########################################################################
 
@@ -180,10 +237,10 @@ RUN mkdir -p /etc/dkms/framework.conf.d && \
 # backports kernel. Generic arm64 (dev VMs) takes the same kernel so it matches
 # what amd64 devices run.
 #
-# ZFS stays on trixie for now. trixie's ZFS builds against kernels up to its
-# upstream Linux-Maximum (7.2 for 2.3.9) and refuses anything newer. To build
-# against newer kernels, add src:zfs-linux to the pin to take ZFS from
-# backports too.
+# ZFS stays on trixie. trixie's ZFS builds against kernels up to its upstream
+# Linux-Maximum (7.2 for 2.3.9) and refuses anything newer, so zfs-dkms is our
+# rebuild of trixie's package with support for the backports kernel (see the
+# zfs-dkms build stage above).
 #
 # Pin the source packages that have to come from backports, rather than using
 # --target-release, which would also pull in whatever other backports packages
@@ -195,6 +252,7 @@ RUN mkdir -p /etc/dkms/framework.conf.d && \
 # Newer kernels depend on dracut | initramfs-tools, and apt picks dracut on
 # arm64. umbrelOS builds its initramfs with initramfs-tools, so install it
 # explicitly.
+COPY --from=zfs-dkms-build /debs /tmp/zfs-dkms
 RUN set -e; \
     echo "deb http://snapshot.debian.org/archive/debian/${KERNEL_BACKPORTS_SNAPSHOT_DATE} trixie-backports main contrib non-free non-free-firmware" \
         >/etc/apt/sources.list.d/trixie-backports.list; \
@@ -205,7 +263,7 @@ RUN set -e; \
         >/etc/apt/preferences.d/trixie-backports-kernel; \
     apt-get update --yes; \
     apt-get install --yes \
-        zfs-dkms \
+        /tmp/zfs-dkms/*.deb \
         zfsutils-linux \
         linux-headers-${TARGETARCH} \
         linux-image-${TARGETARCH} \
@@ -214,7 +272,8 @@ RUN set -e; \
         firmware-intel-graphics \
         firmware-intel-misc \
         firmware-mediatek \
-        firmware-nvidia-graphics
+        firmware-nvidia-graphics; \
+    rm -rf /tmp/zfs-dkms
 
 # Install amd64-specific microcode and firmware
 #

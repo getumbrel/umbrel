@@ -13,13 +13,15 @@ import {useIsPhone} from '@/hooks/use-is-mobile'
 function WindowContent({
 	children,
 	withScroll,
+	onOpenAutoFocus,
 }: {
 	children: React.ReactNode
 	fullHeight?: boolean
 	withScroll?: boolean
+	onOpenAutoFocus?: (event: Event) => void
 }) {
 	return (
-		<DialogContent className='max-h-[min(800px,calc(100%-16px))] px-5 py-6'>
+		<DialogContent className='max-h-[min(800px,calc(100%-16px))] px-5 py-6' onOpenAutoFocus={onOpenAutoFocus}>
 			{withScroll ? <DrawerScroller>{children}</DrawerScroller> : children}
 		</DialogContent>
 	)

@@ -7,7 +7,9 @@ import {photosIndexingSchema} from '../../photos/indexing-schema.ts'
 import {
 	photosReadModelSchema,
 	photosReadModelDirtySchema,
+	photosReadModelDirtySharesSchema,
 	photosReadModelIndexTriggers,
+	photosSharedReadModelSchema,
 } from '../../photos/read-model-schema.ts'
 
 import {PHOTO_EXTENSIONS, VIDEO_EXTENSIONS} from '../../photos/types.ts'
@@ -636,6 +638,79 @@ export const fileIndexMigrations: FileIndexMigration[] = [
 				const place = places().at(latitude, longitude)
 				if (place) name.run(place.city ?? null, place.region ?? null, place.country, content_id)
 			}
+		},
+	},
+	{
+		version: 27,
+		up: (database) => {
+			// A long video put together the way films and episodes are passed
+			// around is marked as one, and is read by no model wherever it is
+			// kept. Every long video already indexed is probed again in the
+			// background to find the ones that are.
+			database.exec(`
+				ALTER TABLE media_metadata ADD COLUMN film INTEGER NOT NULL DEFAULT 0 CHECK (film IN (0, 1));
+				INSERT INTO media_metadata_refresh
+				SELECT content_id FROM media_metadata
+				WHERE state = 'ready' AND kind = 'video' AND duration_ms > ${18 * 60_000}
+				ON CONFLICT DO NOTHING;
+			`)
+		},
+	},
+	{
+		version: 28,
+		up: (database) => {
+			// What a model left unread for being kept only in folders it is to
+			// leave alone is marked, so that it is found again, and read after
+			// all, once it is kept somewhere else or its folder is no longer one.
+			database.exec(`
+				ALTER TABLE model_work ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0 CHECK (excluded IN (0, 1));
+				CREATE INDEX model_work_excluded ON model_work(model, content_id) WHERE excluded = 1;
+			`)
+		},
+	},
+	{
+		version: 29,
+		up: (database) => {
+			// What another account shares with one is kept beside its own library,
+			// marked with whose it is (see photos/read-model-schema.ts)
+			database.exec(photosSharedReadModelSchema + photosReadModelDirtySharesSchema)
+		},
+	},
+	{
+		version: 30,
+		up: (database) => {
+			// Hidden (see ../../photos/migrations.ts v15), as the library reads it.
+			// Every read of the library asks for what is hidden or what isn't, so
+			// the column leads the indexes right after the root: a timeline is
+			// still walked in order and counted from the index alone. Whose each
+			// row is still ends them (see v29). Nothing is hidden before this, so
+			// every row starts visible.
+			database.exec(`
+				ALTER TABLE photos_library_items ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;
+
+				DROP INDEX photos_library_items_favorite;
+				DROP INDEX photos_library_items_kind;
+				DROP INDEX photos_library_items_subkind;
+				DROP INDEX photos_library_items_summary;
+				DROP INDEX photos_library_items_timeline;
+
+				CREATE INDEX photos_library_items_favorite ON photos_library_items(
+					account_id, root_kind, is_hidden, is_favorite, logical_taken_at DESC, id, shared_owner_id
+				);
+				CREATE INDEX photos_library_items_kind ON photos_library_items(
+					account_id, root_kind, is_hidden, kind, logical_taken_at DESC, id, shared_owner_id
+				);
+				CREATE INDEX photos_library_items_subkind ON photos_library_items(
+					account_id, root_kind, is_hidden, logical_sub_kind, logical_taken_at DESC, id, shared_owner_id
+				);
+				CREATE INDEX photos_library_items_summary ON photos_library_items(
+					account_id, root_kind, is_hidden, logical_sub_kind, kind, is_favorite, size, logical_taken_at, content_hash,
+					shared_owner_id
+				);
+				CREATE INDEX photos_library_items_timeline ON photos_library_items(
+					account_id, root_kind, is_hidden, logical_taken_at DESC, id, shared_owner_id
+				);
+			`)
 		},
 	},
 ]

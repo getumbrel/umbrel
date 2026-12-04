@@ -2,9 +2,13 @@ import {motion} from 'motion/react'
 import {useLocation} from 'react-router-dom'
 
 import {OnboardingBackground} from '@/components/onboarding-background'
+import {useCoversAppWallpaper} from '@/providers/wallpaper'
 
 export function OnboardingPage({children}: {children: React.ReactNode}) {
 	const location = useLocation()
+	// Its own background covers the window. Used under the app's shared wallpaper
+	// too (the storage read error), which then needn't draw anything
+	useCoversAppWallpaper()
 
 	// First arrival: the card settles in gently (fade + slight grow); the
 	// content inside then follows in sequence (see Layout's `animate`).

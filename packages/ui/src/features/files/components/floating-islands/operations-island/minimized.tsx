@@ -2,6 +2,7 @@ import {useTranslation} from 'react-i18next'
 import {RiFileCopyFill, RiFileTransferFill, RiTimeLine} from 'react-icons/ri'
 
 import {CircularProgress} from '@/features/files/components/shared/circular-progress'
+import {IslandPill} from '@/modules/floating-island/pill'
 import {formatNumberI18n} from '@/utils/number'
 
 export function MinimizedContent({
@@ -22,24 +23,22 @@ export function MinimizedContent({
 }) {
 	const {t, i18n} = useTranslation()
 	return (
-		<div className='flex h-full w-full items-center gap-2 px-2'>
-			<CircularProgress progress={progress}>
-				{type === 'copy' && <RiFileCopyFill className='h-3 w-3 text-white/60' />}
-				{type === 'move' && <RiFileTransferFill className='h-3 w-3 text-white/60' />}
-				{type === 'mixed' && <RiTimeLine className='h-3 w-3 text-white/60' />}
-			</CircularProgress>
-			<div className='min-w-0 flex-1'>
-				<span className='block truncate text-center text-xs text-white/90'>
-					{label ??
-						t('files-listing.item-count', {
-							formattedCount: formatNumberI18n({n: count, showDecimals: false, locale: i18n.language}),
-							count,
-						})}
-				</span>
-			</div>
-			<div className='flex flex-shrink-0 items-center gap-2'>
-				<span className='text-xs text-white/60'>{isPreparing ? t('files-operations-island.preparing') : eta}</span>
-			</div>
-		</div>
+		<IslandPill
+			glyph={
+				<CircularProgress progress={progress}>
+					{type === 'copy' && <RiFileCopyFill className='h-3 w-3 text-white/60' />}
+					{type === 'move' && <RiFileTransferFill className='h-3 w-3 text-white/60' />}
+					{type === 'mixed' && <RiTimeLine className='h-3 w-3 text-white/60' />}
+				</CircularProgress>
+			}
+			label={
+				label ??
+				t('files-listing.item-count', {
+					formattedCount: formatNumberI18n({n: count, showDecimals: false, locale: i18n.language}),
+					count,
+				})
+			}
+			detail={isPreparing ? t('files-operations-island.preparing') : eta}
+		/>
 	)
 }

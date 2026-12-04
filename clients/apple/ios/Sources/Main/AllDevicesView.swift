@@ -3,13 +3,18 @@ import UmbrelKit
 
 // The device switcher: a black screen with the Umbrel mark, a "+"
 // to add another device, and a card per saved device showing that device's wallpaper,
-// render, name and current status. Tapping a card opens that device.
+// render, name and current status. Tapping a card opens that device; long-pressing it
+// offers to remove it.
 struct AllDevicesView: View {
 	let devices: [SavedDevice]
 	@Binding var connectionSnapshots: [String: DeviceConnectionSnapshot]
 	var onConfigStorageIssue: (Config.StorageIssue) -> Void
 	var onSelect: (SavedDevice) -> Void
 	var onAdd: () -> Void
+	let removingDeviceId: String?
+	var onRemove: (SavedDevice) -> Void
+
+	@State private var confirmingRemoval: SavedDevice?
 
 	// iPhone Duo puts the + in the side column, which would leave the mark alone in
 	// an empty top bar, so there it heads the list instead.
@@ -32,7 +37,21 @@ struct AllDevicesView: View {
 					ToolbarItem(placement: .primaryAction) {
 						Button(action: onAdd) { Label("Add Umbrel", systemImage: "plus") }
 							.tint(.white)
+							.disabled(removingDeviceId != nil)
 					}
+				}
+				.alert(
+					RemoveUmbrel.confirmTitle,
+					isPresented: Binding(
+						get: { confirmingRemoval != nil },
+						set: { if !$0 { confirmingRemoval = nil } }
+					),
+					presenting: confirmingRemoval
+				) { device in
+					Button("Remove", role: .destructive) { onRemove(device) }
+					Button("Cancel", role: .cancel) {}
+				} message: { _ in
+					Text(RemoveUmbrel.confirmMessage)
 				}
 		}
 	}
@@ -69,11 +88,20 @@ struct AllDevicesView: View {
 								DeviceCard(
 									device: device,
 									signedIn: isSignedIn(device),
+									removing: device.id == removingDeviceId,
 									connectionSnapshot: connectionSnapshot(for: device.id),
 									onConfigStorageIssue: onConfigStorageIssue
 								)
 							}
 							.buttonStyle(.plain)
+							.disabled(removingDeviceId != nil)
+							.contextMenu {
+								if removingDeviceId == nil {
+									Button(RemoveUmbrel.action, systemImage: "trash", role: .destructive) {
+										confirmingRemoval = device
+									}
+								}
+							}
 						}
 					}
 					.trackingFold($fold)
@@ -105,6 +133,7 @@ struct AllDevicesView: View {
 private struct DeviceCard: View {
 	let device: SavedDevice
 	let signedIn: Bool
+	let removing: Bool
 	let onConfigStorageIssue: (Config.StorageIssue) -> Void
 	@Binding private var connectionSnapshot: DeviceConnectionSnapshot
 
@@ -118,11 +147,13 @@ private struct DeviceCard: View {
 	init(
 		device: SavedDevice,
 		signedIn: Bool,
+		removing: Bool,
 		connectionSnapshot: Binding<DeviceConnectionSnapshot>,
 		onConfigStorageIssue: @escaping (Config.StorageIssue) -> Void
 	) {
 		self.device = device
 		self.signedIn = signedIn
+		self.removing = removing
 		self.onConfigStorageIssue = onConfigStorageIssue
 		_connectionSnapshot = connectionSnapshot
 		_userName = State(initialValue: device.userName)
@@ -244,7 +275,12 @@ private struct DeviceCard: View {
 
 	private var statusLine: some View {
 		HStack(spacing: 4) {
-			if !sessionAvailable {
+			if removing {
+				ProgressView()
+					.controlSize(.small)
+					.tint(.white.opacity(0.7))
+				Text("Removing…")
+			} else if !sessionAvailable {
 				StatusDot(color: Theme.gray)
 				Text("Signed out")
 			} else if connectionSnapshot.state == .unverified {

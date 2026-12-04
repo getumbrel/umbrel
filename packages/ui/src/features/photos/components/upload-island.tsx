@@ -7,6 +7,7 @@ import {formatFilesystemSize} from '@/features/files/utils/format-filesystem-siz
 import {LightboxButton} from '@/features/photos/components/viewer/lightbox-button'
 import {photosUploads, usePhotosUploads} from '@/features/photos/hooks/use-upload'
 import {Island, IslandExpanded, IslandMinimized, type IslandSizes} from '@/modules/floating-island/bare-island'
+import {IslandPill} from '@/modules/floating-island/pill'
 import {formatNumberI18n} from '@/utils/number'
 import {secondsToEta} from '@/utils/seconds-to-eta'
 
@@ -35,7 +36,7 @@ export function PhotosUploadIsland() {
 			edgeInset={20}
 			// overflow-visible lets the current photo float past the pill's top
 			// edge once the card has opened
-			expandedClassName='overflow-visible bg-black/25 settings-edge-material backdrop-blur-xl backdrop-saturate-150 contrast-more:bg-black contrast-more:backdrop-blur-none contrast-more:backdrop-saturate-100'
+			expandedClassName='overflow-visible bg-black/25 shadow-floating-island settings-edge-material backdrop-blur-xl backdrop-saturate-150 contrast-more:bg-black contrast-more:backdrop-blur-none contrast-more:backdrop-saturate-100'
 		>
 			<IslandMinimized>
 				<MinimizedContent />
@@ -59,21 +60,19 @@ function MinimizedContent() {
 	const addedText = useAddedText(done, total)
 
 	return (
-		<div className='flex h-full w-full items-center gap-2 px-2'>
-			<CircularProgress progress={progress * 100}>
-				{status === 'paused' ? (
-					<RiPauseFill className='h-2.5 w-2.5 text-white/60' />
-				) : (
-					<RiArrowUpLine className='h-3 w-3 text-white/60' />
-				)}
-			</CircularProgress>
-			<div className='min-w-0 flex-1'>
-				<span className='block truncate text-center text-xs text-white/90'>{addedText}</span>
-			</div>
-			{status === 'uploading' && etaSeconds !== undefined && (
-				<span className='shrink-0 text-xs text-white/60'>{secondsToEta(etaSeconds, {compact: true})}</span>
-			)}
-		</div>
+		<IslandPill
+			glyph={
+				<CircularProgress progress={progress * 100}>
+					{status === 'paused' ? (
+						<RiPauseFill className='h-2.5 w-2.5 text-white/60' />
+					) : (
+						<RiArrowUpLine className='h-3 w-3 text-white/60' />
+					)}
+				</CircularProgress>
+			}
+			label={addedText}
+			detail={status === 'uploading' && etaSeconds !== undefined && secondsToEta(etaSeconds, {compact: true})}
+		/>
 	)
 }
 

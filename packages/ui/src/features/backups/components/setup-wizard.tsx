@@ -443,8 +443,10 @@ function DestinationStep({
 	const switchTab = (tab: 'nas' | 'external' | 'umbrel-private-cloud') => {
 		setTab(tab)
 		const search = addLinkSearchParams({'backups-setup-tab': tab})
-		// Update URL without navigating
-		window.history.replaceState(null, '', search)
+		// Update URL without navigating. The search needs its `?`, or it replaces the
+		// path's last segment, and the router's history entry state is kept so Back
+		// and Forward still work
+		window.history.replaceState(window.history.state, '', `?${search}`)
 	}
 
 	return (

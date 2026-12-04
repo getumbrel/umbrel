@@ -35,7 +35,7 @@ from romanise import romanised  # noqa: I001 (before numpy, which it sets up)
 import numpy as np
 import onnxruntime
 
-from serving import serve
+from serving import background_threads, serve
 
 os.environ.setdefault('TRANSCRIBE_LIBRARY', '/opt/transcribe/libtranscribe.so')
 sys.path.insert(0, '/opt/transcribe')
@@ -48,9 +48,8 @@ parser.add_argument('--idle-seconds', type=float, help='exit after this long wit
 arguments = parser.parse_args()
 
 RATE = 16000
-# On the CPU: a quarter of the cores, which is what umbreld's background work
-# has between all it does (see faces.py)
-THREADS = max(1, len(os.sched_getaffinity(0)) // 4)
+# On the CPU: as many threads as a model in the background has (see serving.py)
+THREADS = background_threads()
 # The detector hears 32 ms at a time, after the end of the 32 ms before
 FRAME = 512
 CONTEXT = 64

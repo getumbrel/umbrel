@@ -2,7 +2,7 @@ import {useEffect} from 'react'
 import {useLocation, useNavigate} from 'react-router-dom'
 
 import {useCmdkOpen} from '@/components/cmdk'
-import {getLastFilesPath} from '@/features/files/utils/last-files-path'
+import {getFilesEntryPath} from '@/features/files/utils/last-files-path'
 import {useQueryParams} from '@/hooks/use-query-params'
 import {systemAppsKeyed} from '@/providers/apps'
 import {trpcReact} from '@/trpc/trpc'
@@ -38,7 +38,6 @@ export function NavigationShortcuts() {
 	const {open: cmdkOpen} = useCmdkOpen()
 
 	const {data: user} = trpcReact.user.get.useQuery()
-	const userId = user?.userId
 	const isOwner = user?.role === 'owner'
 
 	useEffect(() => {
@@ -63,9 +62,7 @@ export function NavigationShortcuts() {
 			// pushed onto the history stack.
 			const actions: Record<string, (() => void) | null | undefined> = {
 				// Files reopens where the user left off, same as the dock icon
-				[NAV_SHORTCUTS.files]: pathname.startsWith('/files')
-					? null
-					: () => navigate(getLastFilesPath(userId) || systemAppsKeyed['UMBREL_files'].systemAppTo),
+				[NAV_SHORTCUTS.files]: pathname.startsWith('/files') ? null : () => navigate(getFilesEntryPath(user)),
 				[NAV_SHORTCUTS.photos]: pathname.startsWith(systemAppsKeyed['UMBREL_photos'].systemAppTo)
 					? null
 					: () => navigate(systemAppsKeyed['UMBREL_photos'].systemAppTo),
@@ -98,7 +95,7 @@ export function NavigationShortcuts() {
 
 		document.addEventListener('keydown', handler)
 		return () => document.removeEventListener('keydown', handler)
-	}, [pathname, params, linkToDialog, navigate, userId, isOwner, cmdkOpen])
+	}, [pathname, params, linkToDialog, navigate, user, isOwner, cmdkOpen])
 
 	return null
 }

@@ -40,6 +40,7 @@ import {
 	reboot,
 } from './modules/system/system.ts'
 import {cleanupFactoryResetBackups} from './modules/system/factory-reset.ts'
+import {applySshSettings, readWhatSshGoesBy, type SshSettings} from './modules/system/ssh.ts'
 
 type StoreSchema = {
 	version: string
@@ -85,9 +86,21 @@ type StoreSchema = {
 		}
 		externalDns?: boolean
 		hostname?: string
+		// SSH access to the device. An install registered before this existed
+		// has none stored and keeps what it had (see modules/system/ssh.ts).
+		ssh?: Partial<SshSettings>
 		// Whether the models read the library so that it is found by what is
 		// in it: on unless its owner has turned it off
 		searchIndexing?: boolean
+		// The folders the models are to leave alone, by their virtual paths:
+		// each account's own, in its home (see modules/search)
+		searchExcludedFolders?: string[]
+		// Whether the models leave alone the long videos that look like films
+		// and episodes: they do unless the owner has had them read those too
+		searchExcludeFilms?: boolean
+		// Whether the models read on a GPU where there is one: they do unless
+		// the owner has had them leave it alone
+		searchIndexingOnGpu?: boolean
 		staticIp?: Record<
 			string,
 			{
@@ -258,6 +271,10 @@ export default class Umbreld {
 		// Cleanup old factory reset state backups early to free up disk space ASAP (non-blocking)
 		cleanupFactoryResetBackups(this)
 
+		// What the OS started SSH by, before umbreld was running. An umbrel.yaml
+		// that can't be read may be about to be replaced by a restore.
+		const whatSshWentBy = await readWhatSshGoesBy(this).catch(() => undefined)
+
 		// Run migration module before anything else
 		// TODO: think through if we want to allow the server module to run before migration.
 		// It might be useful if we add more complicated migrations so we can signal progress.
@@ -294,8 +311,14 @@ export default class Umbreld {
 		// Restore configured hostname after boot/update (non-blocking)
 		restoreHostname(this)
 
-		// Synchronize the system password after OTA update (non-blocking)
-		this.user.syncSystemPassword()
+		// The OS applied the SSH settings and the owner's password before umbreld
+		// started. Apply them again only if a migration or a restore has since
+		// replaced what they were read from. SSH is otherwise left as it is, so
+		// that umbreld starting doesn't drop connections that are logging in, or
+		// start SSH that the owner has stopped some other way (non-blocking)
+		if ((await readWhatSshGoesBy(this)) !== whatSshWentBy) {
+			applySshSettings().catch((error) => this.logger.error('Failed to apply SSH settings', error))
+		}
 
 		// Restore WiFi connection after OTA update (non-blocking)
 		restoreWiFi(this)
@@ -340,6 +363,9 @@ export default class Umbreld {
 		// The models leave a library alone whose owner has had them do so, from
 		// before the index starts its background work
 		this.files.fileIndex.setModelWork((await this.store.get('settings.searchIndexing')) !== false)
+		this.files.fileIndex.setExcludedFolders((await this.store.get('settings.searchExcludedFolders')) ?? [])
+		this.files.fileIndex.setFilmsExcluded((await this.store.get('settings.searchExcludeFilms')) !== false)
+		this.files.fileIndex.setModelsOnGpu((await this.store.get('settings.searchIndexingOnGpu')) !== false)
 
 		// Initialise modules
 		await Promise.all([

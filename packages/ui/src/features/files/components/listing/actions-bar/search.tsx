@@ -8,6 +8,7 @@ import {SearchArc} from '@/features/search/search-arc'
 import {useSearchStatus} from '@/features/search/use-search'
 import {useSearchArc} from '@/features/search/use-search-footnote'
 import {cn} from '@/lib/utils'
+import {useWindowActiveCheck} from '@/modules/window-manager/use-window-active'
 import {isBeneathModal} from '@/utils/is-beneath-modal'
 import {useBreakpoint} from '@/utils/tw'
 
@@ -31,10 +32,13 @@ export function SearchPill() {
 	const breakpoint = useBreakpoint()
 	const slim = breakpoint !== 'xl' && breakpoint !== '2xl'
 	const inputRef = useRef<HTMLInputElement>(null)
+	// Files is rendered ahead while out of sight: its "/" is only Files' when Files is in front
+	const isWindowActive = useWindowActiveCheck()
 
 	useEffect(() => {
 		const handleKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+			if (!isWindowActive()) return
 			const target = event.target as HTMLElement
 			if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable)
 				return
@@ -45,7 +49,7 @@ export function SearchPill() {
 		}
 		window.addEventListener('keydown', handleKeyDown)
 		return () => window.removeEventListener('keydown', handleKeyDown)
-	}, [])
+	}, [isWindowActive])
 
 	if (!search) return null
 	return (

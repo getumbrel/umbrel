@@ -5,6 +5,7 @@ import {embedQuery, embeddingsAvailable, romanise} from '../files/embeddings.ts'
 import {modelsDirectory, modelsInstalled} from '../files/models.ts'
 import {videoStill} from '../files/file-index-enrichment.ts'
 import type {File} from '../files/files.ts'
+import {lookupMimeType} from '../files/mime.ts'
 import {readableKind} from '../files/readable.ts'
 import type {PhotoFilter} from '../photos/types.ts'
 import {photoKind} from '../photos/types.ts'
@@ -12,15 +13,16 @@ import {photoKind} from '../photos/types.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import {NEAR, nameMatches, nameStrength} from './names.ts'
 import {asTyped, leftOf, readWords, typedWords, type Read} from './query.ts'
-import type {
-	SearchFound,
-	SearchInsights,
-	SearchResponse,
-	SearchResult,
-	SearchResultKind,
-	SearchScope,
-	SearchStatus,
-	SearchIndexing,
+import {
+	SHARED_PHOTO_PATH_PREFIX,
+	type SearchFound,
+	type SearchInsights,
+	type SearchResponse,
+	type SearchResult,
+	type SearchResultKind,
+	type SearchScope,
+	type SearchStatus,
+	type SearchIndexing,
 } from './types.ts'
 
 // A still of a video at a moment a search found in it is this many pixels
@@ -107,6 +109,68 @@ export default class Search {
 		this.#umbreld.files.fileIndex.setModelWork(enabled)
 		// Nothing is waiting for memory that is not to read at all
 		if (!enabled) await this.#watchMemory().catch(() => {})
+		return enabled
+	}
+
+	// The folders an account has had the models leave alone. What is kept
+	// nowhere but in them is found by its name and by nothing else: no model
+	// reads it. What they had read of it before stays, and is still searched.
+	async excludedFolders(accountId: string) {
+		const folders = (await this.#umbreld.store.get('settings.searchExcludedFolders')) ?? []
+		return folders.filter((path) => this.#umbreld.files.ownerOfPath(path) === accountId)
+	}
+
+	// An account's folders are its own to leave out: each is a folder in its
+	// home. The other accounts' are kept as they are.
+	async setExcludedFolders(accountId: string, paths: string[]) {
+		const {files, store} = this.#umbreld
+		const home = accountId === OWNER_USER_ID ? '/Home' : `/Users/${accountId}`
+		const folders = [...new Set(paths.map((path) => files.normalizeVirtualPath(path)))]
+		// A member's Trash is in its home (the owner's is not: see Files' paths)
+		const inHome = (path: string) =>
+			path.startsWith(`${home}/`) &&
+			(accountId === OWNER_USER_ID || (path !== `${home}/Trash` && !path.startsWith(`${home}/Trash/`)))
+		if (!folders.every(inHome)) throw new Error('[search-invalid-excluded-folder]')
+		let all: string[] = []
+		await store.getWriteLock(async ({get, set}) => {
+			const others = ((await get('settings.searchExcludedFolders')) ?? []).filter(
+				(path) => files.ownerOfPath(path) !== accountId,
+			)
+			all = [...others, ...folders]
+			await set('settings.searchExcludedFolders', all)
+		})
+		files.fileIndex.setExcludedFolders(all)
+		return folders
+	}
+
+	// Whether the models leave alone the long videos that look like films and
+	// TV episodes (see the file index's enrichment for which those are), so
+	// that what is found is the library's own: they do unless the owner has
+	// had them read those like any other video. It is a guess for the whole
+	// device, and the owner's to change.
+	async filmsExcluded() {
+		return (await this.#umbreld.store.get('settings.searchExcludeFilms')) !== false
+	}
+
+	async setFilmsExcluded(excluded: boolean) {
+		await this.#umbreld.store.set('settings.searchExcludeFilms', excluded)
+		this.#umbreld.files.fileIndex.setFilmsExcluded(excluded)
+		return excluded
+	}
+
+	// Whether the models read the library on a GPU where the device has one
+	// they can use: they do unless the owner has had them leave it alone, to
+	// keep it for other things or to keep it quiet. They read on the CPU
+	// then, which takes several times as long. What they have read is the
+	// same either way. It is one GPU for the whole device, and the owner's
+	// to give or keep.
+	async indexingOnGpu() {
+		return (await this.#umbreld.store.get('settings.searchIndexingOnGpu')) !== false
+	}
+
+	async setIndexingOnGpu(enabled: boolean) {
+		await this.#umbreld.store.set('settings.searchIndexingOnGpu', enabled)
+		this.#umbreld.files.fileIndex.setModelsOnGpu(enabled)
 		return enabled
 	}
 
@@ -203,7 +267,9 @@ export default class Search {
 			found.slice(cursor, cursor + limit).map(async ({path, file, result}, index) => ({
 				...this.#result({
 					...result,
-					file: file ?? (await files.status(await files.virtualToSystemPath(path, accountId), accountId)),
+					// A photo someone else shares is no file of the one searching:
+					// Photos found it as theirs to see, and Files is not asked
+					file: file ?? (result.shared ? sharedPhotoFile(path, result.shared) : await files.statusOf(path, accountId)),
 				}),
 				// How far down the list a result is stands for how well it matched
 				score: Number((1 - (cursor + index) / found.length).toFixed(4)),
@@ -276,7 +342,9 @@ export default class Search {
 	) {
 		const {fileIndex} = this.#umbreld.files
 		const inPhotos = scope === 'photos'
-		const people = await fileIndex.photosSearch(accountId, {type: 'people'}).catch(() => [])
+		// In Hidden, the people and the places of what is hidden
+		const hidden = inPhotos && filter?.hidden === true
+		const people = await fileIndex.photosSearch(accountId, {type: 'people', hidden}).catch(() => [])
 		// What the view is narrowed by already is not read out of the words again
 		const narrowed = {
 			person: Boolean(filter?.personIds?.length),
@@ -292,7 +360,11 @@ export default class Search {
 			placeIds.length > 0 || open.length === 0
 				? undefined
 				: await fileIndex
-						.photosSearch(accountId, {type: 'place', text: open.map((index) => words[index]!.text).join(' ')})
+						.photosSearch(accountId, {
+							type: 'place',
+							text: open.map((index) => words[index]!.text).join(' '),
+							hidden,
+						})
 						.catch(() => undefined)
 		if (place) {
 			const {led, rest} = place.words
@@ -416,8 +488,9 @@ export default class Search {
 							startMs: hit.atMs,
 							...(hit.endMs === undefined ? {} : {endMs: hit.endMs}),
 							...(photo?.durationMs === undefined ? {} : {durationMs: photo.durationMs}),
-							// Named by when the file last changed, so a changed file's still is another URL
-							...(what === 'video'
+							// Named by when the file last changed, so a changed file's still is another URL.
+							// There is none of a video someone else shares, which has no path to ask by.
+							...(what === 'video' && !file.path.startsWith(SHARED_PHOTO_PATH_PREFIX)
 								? {
 										thumbnail: `/api/search/moment/${file.modified}.jpg?path=${encodeURIComponent(file.path)}&t=${hit.atMs}`,
 									}
@@ -451,6 +524,13 @@ export default class Search {
 			}
 		})) as Buffer
 	}
+}
+
+// A photo someone else shares as a search result names it: with what there
+// is to say of its file, nothing that can be done to it as one, and its
+// Photos id where its path would be
+function sharedPhotoFile(path: string, {name, size, modified}: NonNullable<SearchFound['shared']>): File {
+	return {name, path, type: lookupMimeType(name) || 'application/octet-stream', size, modified, operations: []}
 }
 
 function kind(name: string): SearchResultKind {

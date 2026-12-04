@@ -20,7 +20,7 @@ import {useAppUninstall} from '@/modules/apps/use-app-uninstall'
 import {useHasMembers} from '@/modules/user-sharing'
 import {useUserApp} from '@/providers/apps'
 import {AppStateOrLoading, progressBarStates, progressStates, trpcReact} from '@/trpc/trpc'
-import {useLinkToDialog} from '@/utils/dialog'
+import {useLinkToDialog, withDialog} from '@/utils/dialog'
 import {assertUnreachable} from '@/utils/misc'
 
 import {MemberAppUnavailableDialog} from './member-app-unavailable-dialog'
@@ -56,7 +56,7 @@ export function AppIcon({
 		<motion.button
 			onClick={onClick}
 			className={cn(
-				'group flex h-[var(--app-h)] w-[var(--app-w)] flex-col items-center gap-2.5 py-[var(--app-pad)] focus:outline-hidden',
+				'group flex h-[var(--app-h)] w-[var(--app-w)] flex-col items-center gap-[var(--app-gap,10px)] py-[var(--app-pad)] focus:outline-hidden',
 			)}
 			layout
 			initial={{
@@ -125,7 +125,7 @@ export function AppIcon({
 					</div>
 				)}
 			</div>
-			<div className='max-w-full text-[length:var(--app-label)] leading-normal drop-shadow-desktop-label'>
+			<div className='max-w-[var(--app-label-w,100%)] text-[length:var(--app-label)] leading-[var(--app-label-leading,1.5)] [font-weight:var(--app-label-weight,400)] drop-shadow-desktop-label'>
 				<div className='truncate contrast-more:-mx-1 contrast-more:rounded-4 contrast-more:bg-black contrast-more:px-1'>
 					<AppLabel state={state} label={label} />
 				</div>
@@ -167,6 +167,53 @@ export function AppLabel({state, label = ''}: {state: AppStateOrLoading; label?:
 	return assertUnreachable(state)
 }
 
+// The search params a dialog link is built from, read when it's needed rather
+// than subscribed to: every icon on Home subscribing to the URL re-rendered all
+// of them on each navigation, and their layout animation measures on every
+// render, in the click that opens or closes a window
+function linkToDialogNow(...args: Parameters<ReturnType<typeof useLinkToDialog>>) {
+	return {search: withDialog(new URLSearchParams(window.location.search), ...args).toString()}
+}
+
+// The icon menu's dialog links, which do follow the URL: they only render while
+// the menu is open
+function AppIconDialogItems({
+	appId,
+	hasMembers,
+	troubleshootDisabled,
+}: {
+	appId: string
+	hasMembers: boolean
+	troubleshootDisabled: boolean
+}) {
+	const {t} = useTranslation()
+	const navigate = useNavigate()
+	const linkToDialog = useLinkToDialog()
+	return (
+		<>
+			{/* App settings */}
+			<ContextMenuItem asChild>
+				<Link to={linkToDialog('app-settings', {for: appId})}>{t('desktop.app.context.settings')}</Link>
+			</ContextMenuItem>
+
+			{/* Troubleshoot */}
+			<ContextMenuItem
+				disabled={troubleshootDisabled}
+				onSelect={() => navigate(linkToDialog('troubleshoot', {for: appId}))}
+			>
+				{t('troubleshoot')}
+			</ContextMenuItem>
+
+			{/* Share with users */}
+			{hasMembers && (
+				<ContextMenuItem asChild>
+					<Link to={linkToDialog('app-share-users', {for: appId})}>{t('desktop.app.context.share-with-users')}</Link>
+				</ContextMenuItem>
+			)}
+		</>
+	)
+}
+
 export function AppIconConnected({appId}: {appId: string}) {
 	const {t} = useTranslation()
 	const navigate = useNavigate()
@@ -174,7 +221,6 @@ export function AppIconConnected({appId}: {appId: string}) {
 	const appInstall = useAppInstall(appId)
 	const {promptUninstall, dialogs: uninstallDialogs} = useAppUninstall(appId, appInstall)
 	const launchApp = useLaunchApp()
-	const linkToDialog = useLinkToDialog()
 	const hasMembers = useHasMembers()
 
 	// Members see shared apps but can't manage them
@@ -203,7 +249,7 @@ export function AppIconConnected({appId}: {appId: string}) {
 
 	const handleAppClick = async () => {
 		if (storageBlocked) {
-			return navigate(linkToDialog('app-settings', {for: appId, view: 'storage'}))
+			return navigate(linkToDialogNow('app-settings', {for: appId, view: 'storage'}))
 		}
 		// Launch the app if it's ready
 		if (state === 'ready') {
@@ -278,27 +324,7 @@ export function AppIconConnected({appId}: {appId: string}) {
 						{t('restart')}
 					</ContextMenuItem>
 
-					{/* App settings */}
-					<ContextMenuItem asChild>
-						<Link to={linkToDialog('app-settings', {for: appId})}>{t('desktop.app.context.settings')}</Link>
-					</ContextMenuItem>
-
-					{/* Troubleshoot */}
-					<ContextMenuItem
-						disabled={troubleshootDisabled}
-						onSelect={() => navigate(linkToDialog('troubleshoot', {for: appId}))}
-					>
-						{t('troubleshoot')}
-					</ContextMenuItem>
-
-					{/* Share with users */}
-					{hasMembers && (
-						<ContextMenuItem asChild>
-							<Link to={linkToDialog('app-share-users', {for: appId})}>
-								{t('desktop.app.context.share-with-users')}
-							</Link>
-						</ContextMenuItem>
-					)}
+					<AppIconDialogItems appId={appId} hasMembers={hasMembers} troubleshootDisabled={troubleshootDisabled} />
 
 					{/* Go to app store page */}
 					<ContextMenuItemLinkToAppStore appId={appId} />

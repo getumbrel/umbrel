@@ -18,7 +18,7 @@
 import nodePath from 'node:path'
 import {createHash, randomUUID} from 'node:crypto'
 import type {BigIntStats, Stats} from 'node:fs'
-import {cp, constants, link, lstat, open, rename, unlink, type FileHandle} from 'node:fs/promises'
+import {constants, link, lstat, open, realpath, rename, statfs, unlink, type FileHandle} from 'node:fs/promises'
 
 import fse from 'fs-extra'
 import {$, execa} from 'execa'
@@ -29,6 +29,8 @@ import PQueue from 'p-queue'
 
 import {copyWithProgress} from '../utilities/copy-with-progress.ts'
 import getLiveDirectorySize from '../utilities/get-directory-size.ts'
+import {holdDirectory, holdDirectoryMaking, type HeldDirectory} from '../utilities/held-directory.ts'
+import {sandboxed} from '../utilities/sandbox.ts'
 
 import {getDiskUsageByPath} from '../system/system.ts'
 
@@ -93,6 +95,10 @@ export type AuthorizedReadFile = {
 	name: string
 }
 
+// The entry at a virtual path, named through the directory it is in, which
+// umbreld holds open: see HeldDirectory
+export type HeldEntry = Awaited<ReturnType<Files['holdEntry']>>
+
 type Trashmeta = {
 	path: string
 }
@@ -113,6 +119,10 @@ type PublishedRevisionClaim = {
 	claimSystemPath: string
 	manifestSystemPath: string
 }
+
+// The filesystems that can copy a file by sharing its blocks: ZFS and Btrfs,
+// as statfs() names them
+const REFLINK_FILESYSTEMS = new Set([0x2fc12fc1, 0x9123683e])
 
 const TRASH_CLAIM_SUFFIX = '.umbrel-trash'
 const TRASH_CLAIM_MANIFEST_SUFFIX = `.json${TRASH_CLAIM_SUFFIX}`
@@ -199,7 +209,8 @@ export default class Files {
 			hiddenFiles: this.hiddenFiles,
 			hiddenExtensions: this.hiddenExtensions,
 			release: umbreld.version,
-			onPhotosChange: (accountIds) => this.#umbreld.eventBus.emit('photos:change', {accountIds}),
+			onPhotosChange: (accountIds, only) =>
+				this.#umbreld.eventBus.emit('photos:change', {accountIds, ...(only ? {only} : {})}),
 			onPhotosIndexingProgress: (progress) => {
 				for (const update of progress) this.#umbreld.eventBus.emit('photos:indexing-progress', update)
 			},
@@ -224,6 +235,7 @@ export default class Files {
 			umbreld,
 			resolveDestination: (destination, userId, options) =>
 				this.resolveStorageDestination(destination, userId, options),
+			holdDestination: (destination, userId) => this.holdDirectory(cloudDestinationPath(destination, userId), userId),
 			onActivity: (userId, activity) => this.#umbreld.eventBus.emit('files:cloud-progress', {userId, activity}),
 		})
 
@@ -578,7 +590,7 @@ export default class Files {
 		}
 		if (!destinationStats.isDirectory()) throw new Error('[cloud-invalid-destination]')
 
-		const canonicalPath = await fse.realpath(systemPath).catch(() => {
+		const canonicalPath = await realpath(systemPath).catch(() => {
 			throw new Error('[cloud-invalid-destination]')
 		})
 		if (canonicalPath !== nodePath.resolve(systemPath)) throw new Error('[cloud-invalid-destination]')
@@ -629,24 +641,29 @@ export default class Files {
 		if (!containingDirectoryAllowedOperations.includes('writable')) throw new Error('[operation-not-allowed]')
 
 		// Create the directory
-		try {
-			await fse.mkdir(path)
-		} catch (error) {
+		const failed = (error: unknown): never => {
 			const code = (error as NodeJS.ErrnoException).code
-			if (code === 'EEXIST' && (await fse.lstat(path).catch(() => undefined))?.isDirectory()) {
-				return {created: false as const}
-			}
 			if (code === 'ENOENT') throw new Error('[parent-not-exist]')
 			if (code === 'ENOTDIR') throw new Error('[parent-not-directory]')
 			throw new Error(`[mkdir-failed] ${(error as Error)?.message}`)
+		}
+		await using entry = await this.holdEntry(virtualPath, userId).catch(failed)
+		try {
+			await fse.mkdir(entry.path)
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code
+			if (code === 'EEXIST' && (await fse.lstat(entry.path).catch(() => undefined))?.isDirectory()) {
+				return {created: false as const}
+			}
+			failed(error)
 		}
 
 		// Set owner to the umbrel user
 		// We do nothing on fail because this isn't supported on all filesystems.
 		// e.g this is expected to throw on external exFAT drives.
-		await this.chownSystemPath(path).catch(() => {})
+		await this.chownSystemPath(entry.path).catch(() => {})
 
-		const {dev: device, ino: inode, birthtimeMs} = await fse.lstat(path)
+		const {dev: device, ino: inode, birthtimeMs} = await fse.lstat(entry.path)
 		this.#updateFileIndex(`create '${path}'`, () => this.fileIndex.reconcileCreatedDirectory(path))
 		return {created: true as const, identity: {device, inode, birthtimeMs}}
 	}
@@ -668,7 +685,8 @@ export default class Files {
 
 		const path = await this.virtualToSystemPath(virtualPath, userId)
 		try {
-			const stats = await fse.lstat(path)
+			await using entry = await this.holdEntry(virtualPath, userId)
+			const stats = await fse.lstat(entry.path)
 			if (
 				!stats.isDirectory() ||
 				stats.dev !== identity.device ||
@@ -677,7 +695,7 @@ export default class Files {
 			) {
 				return false
 			}
-			await fse.rmdir(path)
+			await fse.rmdir(entry.path)
 			this.#updateFileIndex(`remove '${path}'`, () => this.fileIndex.removePath(path))
 			return true
 		} catch (error) {
@@ -687,9 +705,10 @@ export default class Files {
 		}
 	}
 
-	// Set owner of system path to umbrel user
+	// Set owner of system path to umbrel user. A link is handed over itself,
+	// never what it points to.
 	async chownSystemPath(systemPath: string) {
-		await fse.chown(systemPath, this.fileOwner.userId, this.fileOwner.groupId)
+		await fse.lchown(systemPath, this.fileOwner.userId, this.fileOwner.groupId)
 	}
 
 	// Gets file status given a system path.
@@ -699,10 +718,16 @@ export default class Files {
 	// return value is cheap but converting a virtual path into a
 	// system path is expensive and we call this on every file in
 	// a directory.
+	//
+	// A request passes `heldPath`, the same entry named through the directory
+	// it holds open, which is where the entry is then read.
 	async status(
 		systemPath: string,
 		userId: string = OWNER_USER_ID,
-		{includeIndexedDirectorySize = true}: {includeIndexedDirectorySize?: boolean} = {},
+		{
+			includeIndexedDirectorySize = true,
+			heldPath = systemPath,
+		}: {includeIndexedDirectorySize?: boolean; heldPath?: string} = {},
 	): Promise<File> {
 		// Get the path and filename
 		const path = this.systemToVirtualPath(systemPath)
@@ -712,7 +737,7 @@ export default class Files {
 		// This will ensure that we complete these as fast as the slowest operation
 		const [stats, operations, thumbnail] = await Promise.all([
 			// We use lstat to ensure we don't follow symlinks
-			fse.lstat(systemPath),
+			fse.lstat(heldPath),
 
 			// Get the allowed operations for the requesting user
 			this.getAllowedOperations(path, userId),
@@ -753,6 +778,16 @@ export default class Files {
 			operations,
 			thumbnail,
 		}
+	}
+
+	// Gets file status given a virtual path, for a request made by `userId`
+	async statusOf(
+		virtualPath: string,
+		userId: string,
+		{includeIndexedDirectorySize}: {includeIndexedDirectorySize?: boolean} = {},
+	) {
+		await using entry = await this.holdEntry(virtualPath, userId)
+		return await this.status(entry.systemPath, userId, {includeIndexedDirectorySize, heldPath: entry.path})
 	}
 
 	async annotateIndexedDirectorySizes(files: readonly File[]) {
@@ -863,7 +898,7 @@ export default class Files {
 
 		// Get the system path and directory details
 		const systemPath = await this.virtualToSystemPath(virtualPath, userId)
-		const directoryDetails = await this.status(systemPath, userId).catch((error) => {
+		const directoryDetails = await this.statusOf(virtualPath, userId).catch((error) => {
 			if (error?.message?.includes('ENOENT')) throw new Error('[does-not-exist]')
 			throw error
 		})
@@ -875,13 +910,18 @@ export default class Files {
 		// and exit if it gets too big.
 		// Iterate over the directory contents
 		let count = 0
-		for await (const fileSystemPath of getDirectoryStream(systemPath)) {
+		await using directory = await this.holdDirectory(virtualPath, userId)
+		for await (const name of directory.names()) {
 			// Skip hidden files
-			if (this.isHidden(nodePath.basename(fileSystemPath))) continue
+			if (this.isHidden(name)) continue
 
 			// Push the file details job to the queue to limit concurrency
+			const fileSystemPath = nodePath.join(systemPath, name)
 			fileJobs.push(
-				this.status(fileSystemPath, userId, {includeIndexedDirectorySize: false}).catch((error) => {
+				this.status(fileSystemPath, userId, {
+					includeIndexedDirectorySize: false,
+					heldPath: directory.entry(name),
+				}).catch((error) => {
 					this.logger.error(`Failed to get status for '${fileSystemPath}'`, error)
 					return undefined
 				}),
@@ -964,6 +1004,7 @@ export default class Files {
 			destinationVirtualPath,
 			appId,
 			userId = OWNER_USER_ID,
+			heldSourcePath,
 		}: {
 			type: 'copy' | 'move'
 			sourceSystemPath: string
@@ -971,6 +1012,8 @@ export default class Files {
 			destinationVirtualPath?: string
 			appId?: string
 			userId?: string
+			// The source named through the directory a request holds open
+			heldSourcePath?: string
 		},
 		run: (
 			onProgress: (progress: {progress: number; bytesPerSecond: number; secondsRemaining?: number}) => void,
@@ -980,7 +1023,7 @@ export default class Files {
 			id: randomUUID(),
 			type,
 			userId,
-			file: await this.status(sourceSystemPath),
+			file: await this.status(sourceSystemPath, OWNER_USER_ID, {heldPath: heldSourcePath}),
 			destinationPath: destinationVirtualPath ?? this.systemToVirtualPath(destinationSystemPath),
 			appId,
 			percent: 0,
@@ -1002,37 +1045,99 @@ export default class Files {
 		}
 	}
 
+	// Copies a source a request holds into a directory it holds, as
+	// `destinationSystemPath`. A directory is passed with a trailing slash, as
+	// rsync takes one whose contents are to be copied.
 	async #copyWithProgress(
+		source: HeldEntry,
 		sourceSystemPath: string,
+		destination: HeldDirectory,
 		destinationSystemPath: string,
 		{move = false, userId = OWNER_USER_ID}: {move?: boolean; userId?: string} = {},
 	) {
 		// Error handling consistent with fse.copy and move
-		const destinationExists = await fse.exists(destinationSystemPath)
-		if (destinationExists) throw new Error('[destination-already-exists]')
+		if (await pathEntryExists(destination.entry(nodePath.basename(destinationSystemPath)))) {
+			throw new Error('[destination-already-exists]')
+		}
 		if (destinationSystemPath.startsWith(sourceSystemPath)) throw new Error('[subdir-of-self]')
 
-		await this.trackOperation(
-			{type: move ? 'move' : 'copy', sourceSystemPath, destinationSystemPath, userId},
-			async (onProgress) => {
-				// Attempt instant copy via reflink on supported filesystems (e.g. zfs)
-				try {
-					await cp(sourceSystemPath, destinationSystemPath, {
-						recursive: true,
-						preserveTimestamps: true,
-						mode: constants.COPYFILE_FICLONE_FORCE,
-					})
-					onProgress({progress: 100, bytesPerSecond: 0})
-				} catch {
-					// Reflink not supported, fall back to rsync with progress tracking
-					await copyWithProgress(sourceSystemPath, destinationSystemPath, onProgress)
-				}
-			},
-		)
+		// The copy is made by a sandboxed command, which is shown what is held
+		// open here and never what is at these paths by the time it starts. It
+		// writes to the directory the copy is made in. It reads the source and
+		// nothing beside it, where that is a directory or a file. Anything else,
+		// a link above all, only shows as what it is from the directory it is
+		// in, so it is shown that directory.
+		//
+		// It sees the two at places of their own, FROM and TO. At their real
+		// paths one can be inside the other, as a link is inside the folder it
+		// is copied into, and then one of them can't be put where it goes.
+		let readablePath = source.directory.at(COPY_FROM)
+		let from = `${COPY_FROM}/${source.name}`
+		let heldSource: {close(): Promise<void>} | undefined
+		if (sourceSystemPath.endsWith('/')) {
+			// The directory is held through the one the request holds it in, so
+			// what is copied is the entry that a move then removes. Only a copy
+			// follows a source that is a link, and looks it up again to do so.
+			const isLink = !move && (await fse.lstat(source.path)).isSymbolicLink()
+			const directory = (heldSource = isLink
+				? await this.holdDirectory(this.systemToVirtualPath(source.systemPath), userId)
+				: await source.directory.hold(source.name))
+			readablePath = directory.at(COPY_FROM)
+			from = `${COPY_FROM}/`
+		} else if (source.isRoot) {
+			// The top of what a request may reach is copied as the folder it is
+			throw new Error('[source-not-exists]')
+		} else if ((await fse.lstat(source.path)).isFile()) {
+			const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+			const file = (heldSource = await open(source.path, flags))
+			readablePath = {path: COPY_FROM, descriptor: file.fd}
+			from = COPY_FROM
+		}
+		try {
+			const writablePath = destination.at(COPY_TO)
+			const to = `${COPY_TO}/${nodePath.basename(destinationSystemPath)}`
+			await this.trackOperation(
+				{type: move ? 'move' : 'copy', sourceSystemPath, destinationSystemPath, userId, heldSourcePath: source.path},
+				async (onProgress) => {
+					// Attempt instant copy via reflink on supported filesystems (e.g. zfs)
+					if (await this.#canCopyByReflink(source, destination)) {
+						try {
+							await sandboxed('cp', ['--archive', '--reflink=always', '--no-target-directory', from, to], {
+								network: false,
+								gpu: false,
+								readablePaths: [readablePath],
+								writablePaths: [writablePath],
+								user: 'root',
+								deviceFiles: true,
+							})
+							return onProgress({progress: 100, bytesPerSecond: 0})
+						} catch {
+							// Reflink not supported after all, fall back to rsync
+						}
+					}
+					// Copy with rsync, which tracks progress
+					await copyWithProgress(from, to, onProgress, {readablePath, writablePath})
+				},
+			)
+		} finally {
+			await heldSource?.close()
+		}
 
 		// If we're moving, delete the source file or directory on completion
-		if (move) await fse.remove(sourceSystemPath)
+		if (move) await source.directory.remove(source.name)
 	}
+
+	// Whether a copy can be made by sharing the source's blocks, which is
+	// instant. The filesystem has to be one that does it, and both ends on it.
+	async #canCopyByReflink(source: HeldEntry, destination: HeldDirectory) {
+		const [sourceStats, destinationStats, {type}] = await Promise.all([
+			fse.lstat(source.path),
+			fse.stat(destination.path),
+			statfs(destination.path),
+		])
+		return sourceStats.dev === destinationStats.dev && REFLINK_FILESYSTEMS.has(type)
+	}
+
 	// Copies a file or directory from one virtual path to another.
 	async copy(
 		sourceVirtualPath: string,
@@ -1061,15 +1166,19 @@ export default class Files {
 		}
 
 		// Error if the source doesn't exist
-		const sourceExists = await fse.exists(sourceSystemPath)
-		if (!sourceExists) throw new Error('[source-not-exists]')
+		await using source = await this.holdEntry(sourceVirtualPath, userId).catch(() => {
+			throw new Error('[source-not-exists]')
+		})
+		const sourceStats = await fse.stat(source.path).catch(() => {
+			throw new Error('[source-not-exists]')
+		})
 
 		// Error if the destination directory doesn't exist
-		const targetExists = await fse.exists(destinationSystemDirectory)
-		if (!targetExists) throw new Error(`[destination-not-exist]`)
+		await using destination = await this.holdDirectory(destinationVirtualDirectory, userId).catch(() => {
+			throw new Error(`[destination-not-exist]`)
+		})
 
 		// Check we have enough free space on the destination
-		const sourceStats = await fse.stat(sourceSystemPath)
 		const diskUsage = await getDiskUsageByPath(destinationSystemDirectory)
 		const buffer = 1024 * 1024 * 1024 * 1 // 1GB
 		const neededSpace = sourceStats.size + buffer
@@ -1088,10 +1197,10 @@ export default class Files {
 
 		// Handle name collisions
 		if (collision === 'error') {
-			const destinationExists = await fse.pathExists(destinationSystemPath)
+			const destinationExists = await pathEntryExists(destination.entry(nodePath.basename(destinationSystemPath)))
 			if (destinationExists) throw new Error('[destination-already-exists]')
 		} else if (collision === 'keep-both') {
-			destinationSystemPath = await this.getUniqueName(destinationSystemPath)
+			destinationSystemPath = await this.getUniqueName(destinationSystemPath, {directory: destination})
 		}
 
 		// Collision handling can change the target path. Authorize the final path,
@@ -1106,11 +1215,11 @@ export default class Files {
 			// Remove the destination file/directory so that in the case of a directory, the contents are fully replaced
 			// This entire fse.remove and subsequent fse.copy action is not atomic. If the copy fails, the original destination content will not be restored.
 			await this.removeReferencesWithin(this.systemToVirtualPath(destinationSystemPath))
-			await fse.remove(destinationSystemPath)
+			await destination.remove(nodePath.basename(destinationSystemPath))
 		}
 
 		// Perform the copy operation
-		await this.#copyWithProgress(sourceSystemPath, destinationSystemPath, {userId})
+		await this.#copyWithProgress(source, sourceSystemPath, destination, destinationSystemPath, {userId})
 		// A replacement may leave stale descendants from the old destination.
 		// Clear them only after the filesystem copy so index scheduling cannot
 		// delay the actual operation.
@@ -1207,23 +1316,29 @@ export default class Files {
 		}
 
 		// Error if the source doesn't exist
-		const sourceStats = await fse.stat(sourceSystemPath).catch(() => {
+		await using source = await this.holdEntry(sourceVirtualPath, userId).catch(() => {
+			throw new Error('[source-not-exists]')
+		})
+		const sourceStats = await fse.stat(source.path).catch(() => {
 			throw new Error('[source-not-exists]')
 		})
 
 		// Error if the destination directory doesn't exist
-		const targetDirectoryStats = await fse.stat(destinationSystemDirectory).catch(() => {
+		await using destination = await this.holdDirectory(destinationVirtualDirectory, userId).catch(() => {
 			throw new Error('[destination-not-exist]')
 		})
+		const targetDirectoryStats = await fse.stat(destination.path)
 
 		// Add trailing slash to source path if it's a directoryso we only copy the contents
-		if ((await fse.lstat(sourceSystemPath)).isDirectory()) sourceSystemPath = `${sourceSystemPath}/`
+		if ((await fse.lstat(source.path)).isDirectory()) sourceSystemPath = `${sourceSystemPath}/`
 
 		// Build absolute destination path
 		let destinationSystemPath = nodePath.join(destinationSystemDirectory, nodePath.basename(sourceSystemPath))
 
 		// Handle name collisions
-		if (collision === 'keep-both') destinationSystemPath = await this.getUniqueName(destinationSystemPath)
+		if (collision === 'keep-both') {
+			destinationSystemPath = await this.getUniqueName(destinationSystemPath, {directory: destination})
+		}
 
 		// Collision handling can change the target path. Authorize the final path,
 		// and require permission to remove it before replacing existing content.
@@ -1231,9 +1346,10 @@ export default class Files {
 			replace: collision === 'replace',
 		})
 
+		const destinationName = nodePath.basename(destinationSystemPath)
 		if (collision === 'replace') {
 			await this.removeReferencesWithin(this.systemToVirtualPath(destinationSystemPath))
-			await fse.remove(destinationSystemPath)
+			await destination.remove(destinationName)
 		}
 
 		// Toggle move operation based on for cross fs moves.
@@ -1243,10 +1359,15 @@ export default class Files {
 		if (isMovingAcrossFilesystems || forceSlowMoveWithProgress) {
 			// If we're moving across filesystems there will be a slow copy and delete so
 			// we'll use our own implementation that reports progress.
-			await this.#copyWithProgress(sourceSystemPath, destinationSystemPath, {move: true, userId})
+			await this.#copyWithProgress(source, sourceSystemPath, destination, destinationSystemPath, {move: true, userId})
 		} else {
 			// Otherwise we can use native system move for instant atomic move on the same filesystem.
-			await move(sourceSystemPath, destinationSystemPath)
+			// Named through the directories held, the two no longer show as one
+			// inside the other, so that is checked on their paths.
+			if (sourceSystemPath.endsWith('/') && destinationSystemPath.startsWith(sourceSystemPath)) {
+				throw new Error('[subdir-of-self]')
+			}
+			await move(source.path, destination.entry(destinationName))
 		}
 		await this.removeReferencesWithin(sourceVirtualPath)
 		if (collision === 'replace') {
@@ -1288,7 +1409,10 @@ export default class Files {
 		const targetSystemPath = await this.authorizeDestinationSystemPath(nodePath.join(parentDirectory, newName), userId)
 
 		// Perform the renaming operation by moving the file/directory.
-		await move(sourceSystemPath, targetSystemPath)
+		await using source = await this.holdEntry(sourceVirtualPath, userId).catch(() => {
+			throw new Error('[source-not-exists]')
+		})
+		await move(source.path, source.directory.entry(newName))
 		await this.removeReferencesWithin(sourceVirtualPath)
 		this.#updateFileIndex(`rename '${sourceSystemPath}' to '${targetSystemPath}'`, () =>
 			this.fileIndex.movePath(sourceSystemPath, targetSystemPath),
@@ -1324,8 +1448,14 @@ export default class Files {
 		let claimedSystemPath = systemPath
 		let revisionClaim: PublishedRevisionClaim | undefined
 
+		// The entry leaves the directory it is in for the trash, both held open
+		await using source = await this.holdEntry(virtualPath, userId).catch(() => {
+			throw new Error('[source-not-exists]')
+		})
+		await using trash = await this.holdDirectoryMaking(trashSystemRoot, userId)
+
 		if (expectedRevision) {
-			revisionClaim = await this.#claimPublishedRevision(systemPath, userId, expectedRevision)
+			revisionClaim = await this.#claimPublishedRevision(source.directory, systemPath, userId, expectedRevision)
 			claimedSystemPath = revisionClaim.claimSystemPath
 		}
 
@@ -1336,11 +1466,11 @@ export default class Files {
 			await pRetry(
 				async () => {
 					// Get a unique trash system path
-					uniqueTrashSystemPath = await this.getUniqueName(trashSystemPath, {maxIndex: 1000})
+					uniqueTrashSystemPath = await this.getUniqueName(trashSystemPath, {maxIndex: 1000, directory: trash})
 
 					// Move the atomically-claimed revision, or the ordinary pathname for
 					// Files calls that do not carry an expected revision.
-					await move(claimedSystemPath, uniqueTrashSystemPath)
+					await move(source.directory.entryAt(claimedSystemPath), trash.entryAt(uniqueTrashSystemPath))
 				},
 				{
 					retries: 10,
@@ -1350,14 +1480,14 @@ export default class Files {
 				},
 			)
 		} catch (error) {
-			if (revisionClaim && (await fse.pathExists(revisionClaim.claimSystemPath))) {
-				await this.#restoreQuarantinedTrashSource(revisionClaim.claimSystemPath, systemPath)
+			if (revisionClaim && (await fse.pathExists(source.directory.entryAt(revisionClaim.claimSystemPath)))) {
+				await this.#restoreQuarantinedTrashSource(source.directory, revisionClaim.claimSystemPath, systemPath)
 			}
-			if (revisionClaim) await this.#removeTrashClaimManifest(revisionClaim.manifestSystemPath)
+			if (revisionClaim) await this.#removeTrashClaimManifest(source.directory, revisionClaim.manifestSystemPath)
 			throw error
 		}
-		if (revisionClaim) await this.#syncDirectory(trashSystemRoot)
-		if (revisionClaim) await this.#removeTrashClaimManifest(revisionClaim.manifestSystemPath)
+		if (revisionClaim) await trash.sync()
+		if (revisionClaim) await this.#removeTrashClaimManifest(source.directory, revisionClaim.manifestSystemPath)
 		// Write the meta data for the trashed file or directory
 		// TODO: Migrate this to SQLite
 		const trashMetaDirectory = this.trashMetaDirectoryForUser(userId)
@@ -1383,9 +1513,11 @@ export default class Files {
 			(await this.#trashClaimQueue.add(async () => {
 				virtualPath = normalizePath(virtualPath)
 				const systemPath = await this.virtualToSystemPath(virtualPath, userId)
-				const recovered = await this.#recoverTrashClaim(systemPath, userId)
+				await using entry = await this.holdEntry(virtualPath, userId).catch(unlessMissing)
+				if (!entry) return false
+				const recovered = await this.#recoverTrashClaim(entry.directory, systemPath, userId)
 				if (!recovered) return false
-				await this.#finishTrashClaimRecovery(recovered)
+				await this.#finishTrashClaimRecovery(entry.directory, recovered)
 				return true
 			})) ?? false
 		)
@@ -1401,11 +1533,19 @@ export default class Files {
 			(root) => root.kind === 'home' || root.kind === 'trash',
 		)
 		for (const root of roots) {
+			await using held = await holdDirectory(root.systemPath).catch(() => undefined)
+			if (!held) continue
 			for await (const manifestSystemPath of walkTrashClaimManifests(root.systemPath)) {
 				await this.#trashClaimQueue.add(async () => {
-					const manifest = await this.#readTrashClaimManifest(manifestSystemPath)
+					// A claim is recovered through the directory it is in, held open,
+					// which is reached from the root that was walked to find it
+					await using directory = await held
+						.descend(nodePath.relative(root.systemPath, nodePath.dirname(manifestSystemPath)), {followLinks: false})
+						.catch(() => undefined)
+					if (!directory) return
+					const manifest = await this.#readTrashClaimManifest(directory, manifestSystemPath)
 					if (!manifest) {
-						if (await fse.pathExists(manifestSystemPath)) {
+						if (await fse.pathExists(directory.entryAt(manifestSystemPath))) {
 							this.logger.error(`Ignoring invalid trash claim manifest '${manifestSystemPath}'`)
 						}
 						return
@@ -1417,14 +1557,18 @@ export default class Files {
 						this.logger.error(`Ignoring invalid trash claim manifest '${manifestSystemPath}'`)
 						return
 					}
-					const recovered = await this.#recoverTrashClaim(manifest.originalSystemPath, root.ownerId)
-					if (recovered) await this.#finishTrashClaimRecovery(recovered)
+					const recovered = await this.#recoverTrashClaim(directory, manifest.originalSystemPath, root.ownerId)
+					if (recovered) await this.#finishTrashClaimRecovery(directory, recovered)
 				})
 			}
 		}
 	}
 
+	// A claim is made, recovered and released through the directory the entry
+	// is in, which the caller holds open: the hidden claim and its manifest
+	// are its neighbours there.
 	async #claimPublishedRevision(
+		directory: HeldDirectory,
 		systemPath: string,
 		userId: string,
 		expectedRevision: PublishedFileRevision,
@@ -1432,88 +1576,93 @@ export default class Files {
 		// A stopped earlier attempt may have left its atomically-claimed entry
 		// hidden beside this path. Recover it before starting another claim; the
 		// caller retries after the index observes the restored pathname.
-		const recoveredClaim = await this.#recoverTrashClaim(systemPath, userId)
+		const recoveredClaim = await this.#recoverTrashClaim(directory, systemPath, userId)
 		if (recoveredClaim) {
-			await this.#finishTrashClaimRecovery(recoveredClaim)
+			await this.#finishTrashClaimRecovery(directory, recoveredClaim)
 			throw new Error('[trash-claim-recovered]')
 		}
 
 		// Atomically take this directory entry out of the visible namespace, then
 		// inspect the object we actually claimed. A check followed by a separate
 		// move or unlink could act on a replacement installed between those calls.
-		const claimDirectory = nodePath.dirname(systemPath)
 		const claim = trashClaimPaths(systemPath)
-		await this.#writeTrashClaimManifest(claim.manifestSystemPath, {
+		await this.#writeTrashClaimManifest(directory, claim.manifestSystemPath, {
 			version: 1,
 			originalSystemPath: systemPath,
 			revision: expectedRevision,
 		})
-		await rename(systemPath, claim.claimSystemPath).catch(async (error) => {
-			await this.#removeTrashClaimManifest(claim.manifestSystemPath).catch((cleanupError) =>
+		await rename(directory.entryAt(systemPath), directory.entryAt(claim.claimSystemPath)).catch(async (error) => {
+			await this.#removeTrashClaimManifest(directory, claim.manifestSystemPath).catch((cleanupError) =>
 				this.logger.error(`Failed to remove unused trash claim '${claim.manifestSystemPath}'`, cleanupError),
 			)
 			if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('[source-not-exists]')
 			throw error
 		})
-		await this.#syncDirectory(claimDirectory).catch(async (error) => {
-			await this.#restoreQuarantinedTrashSource(claim.claimSystemPath, systemPath)
-			await this.#removeTrashClaimManifest(claim.manifestSystemPath)
+		await directory.sync().catch(async (error) => {
+			await this.#restoreQuarantinedTrashSource(directory, claim.claimSystemPath, systemPath)
+			await this.#removeTrashClaimManifest(directory, claim.manifestSystemPath)
 			throw error
 		})
-		const stats = await lstat(claim.claimSystemPath, {bigint: true}).catch(() => undefined)
+		const stats = await lstat(directory.entryAt(claim.claimSystemPath), {bigint: true}).catch(() => undefined)
 		if (!matchesPublishedRevision(stats, expectedRevision)) {
-			await this.#restoreQuarantinedTrashSource(claim.claimSystemPath, systemPath)
-			await this.#removeTrashClaimManifest(claim.manifestSystemPath)
+			await this.#restoreQuarantinedTrashSource(directory, claim.claimSystemPath, systemPath)
+			await this.#removeTrashClaimManifest(directory, claim.manifestSystemPath)
 			throw new Error('[source-changed]')
 		}
 		return claim
 	}
 
-	async #recoverTrashClaim(systemPath: string, userId: string): Promise<RecoveredTrashClaim | undefined> {
+	async #recoverTrashClaim(
+		directory: HeldDirectory,
+		systemPath: string,
+		userId: string,
+	): Promise<RecoveredTrashClaim | undefined> {
 		const {claimSystemPath, manifestSystemPath} = trashClaimPaths(systemPath)
-		const manifest = await this.#readTrashClaimManifest(manifestSystemPath)
+		const [original, claim] = [directory.entryAt(systemPath), directory.entryAt(claimSystemPath)]
+		const manifest = await this.#readTrashClaimManifest(directory, manifestSystemPath)
 		if (!manifest || manifest.originalSystemPath !== systemPath) {
-			if (!(await fse.pathExists(manifestSystemPath))) return
-			if (await fse.pathExists(claimSystemPath)) throw new Error('[invalid-trash-claim]')
-			await this.#removeTrashClaimManifest(manifestSystemPath)
+			if (!(await fse.pathExists(directory.entryAt(manifestSystemPath)))) return
+			if (await fse.pathExists(claim)) throw new Error('[invalid-trash-claim]')
+			await this.#removeTrashClaimManifest(directory, manifestSystemPath)
 			return
 		}
-		if (!(await fse.pathExists(claimSystemPath))) {
+		if (!(await fse.pathExists(claim))) {
 			// Recovery may have durably restored the original pathname before the
 			// worker/index update completed. Keep the journal until that update is
 			// repeated so a retry cannot discard Photos state for a visible file.
-			const originalStats = await lstat(systemPath, {bigint: true}).catch(() => undefined)
+			const originalStats = await lstat(original, {bigint: true}).catch(() => undefined)
 			if (matchesPublishedRevision(originalStats, manifest.revision)) {
 				return {sourceSystemPath: claimSystemPath, destinationSystemPath: systemPath, manifestSystemPath}
 			}
 			// The claimed revision was already moved away and a different file now
 			// owns its former name. Never reconcile or trash that replacement.
-			await this.#removeTrashClaimManifest(manifestSystemPath)
+			await this.#removeTrashClaimManifest(directory, manifestSystemPath)
 			return
 		}
 		let destinationSystemPath = systemPath
 		const [claimStats, originalStats] = await Promise.all([
-			lstat(claimSystemPath, {bigint: true}),
-			lstat(systemPath, {bigint: true}).catch(() => undefined),
+			lstat(claim, {bigint: true}),
+			lstat(original, {bigint: true}).catch(() => undefined),
 		])
 		if (originalStats && claimStats.dev === originalStats.dev && claimStats.ino === originalStats.ino) {
 			// A stopped recovery may have created the original hard link but not yet
 			// removed the hidden claim. Complete that same recovery idempotently.
-			await unlink(claimSystemPath)
-			await this.#syncDirectory(nodePath.dirname(systemPath))
+			await unlink(claim)
+			await directory.sync()
 		} else if (originalStats) {
 			// A newer file now owns the original pathname. Keep both revisions by
 			// exposing the interrupted claim in Trash instead of overwriting either.
 			const originalVirtualPath = this.systemToVirtualPath(systemPath)
 			const trashRoot = this.trashRootForUser(userId)
 			const trashSystemRoot = this.virtualToSystemPathUnsafe(trashRoot)
+			await using trash = await this.holdDirectory(trashRoot, userId)
 			const recoveredTrashPath = await this.getUniqueName(
 				nodePath.join(trashSystemRoot, nodePath.basename(systemPath)),
-				{maxIndex: 1000},
+				{maxIndex: 1000, directory: trash},
 			)
-			await move(claimSystemPath, recoveredTrashPath)
+			await move(claim, trash.entryAt(recoveredTrashPath))
 			destinationSystemPath = recoveredTrashPath
-			await this.#syncDirectory(trashSystemRoot)
+			await trash.sync()
 			const trashMetaDirectory = this.trashMetaDirectoryForUser(userId)
 			await fse.ensureDir(trashMetaDirectory)
 			await fse.writeFile(
@@ -1521,76 +1670,76 @@ export default class Files {
 				JSON.stringify({path: originalVirtualPath} satisfies Trashmeta),
 			)
 		} else {
-			await link(claimSystemPath, systemPath)
-			await unlink(claimSystemPath)
-			await this.#syncDirectory(nodePath.dirname(systemPath))
+			await link(claim, original)
+			await unlink(claim)
+			await directory.sync()
 		}
 		return {sourceSystemPath: claimSystemPath, destinationSystemPath, manifestSystemPath}
 	}
 
-	async #finishTrashClaimRecovery(recovered: RecoveredTrashClaim) {
+	async #finishTrashClaimRecovery(directory: HeldDirectory, recovered: RecoveredTrashClaim) {
 		await this.fileIndex.movePathRequired(recovered.sourceSystemPath, recovered.destinationSystemPath)
-		await this.#removeTrashClaimManifest(recovered.manifestSystemPath)
+		await this.#removeTrashClaimManifest(directory, recovered.manifestSystemPath)
 	}
 
-	async #writeTrashClaimManifest(systemPath: string, manifest: TrashClaimManifest) {
-		const temporarySystemPath = trashClaimManifestTemporaryPath(systemPath)
-		await fse.remove(temporarySystemPath)
-		const handle = await open(temporarySystemPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600)
+	async #writeTrashClaimManifest(directory: HeldDirectory, systemPath: string, manifest: TrashClaimManifest) {
+		const temporaryName = nodePath.basename(trashClaimManifestTemporaryPath(systemPath))
+		const temporary = directory.entry(temporaryName)
+		await directory.remove(temporaryName)
+		const flags = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW
+		const handle = await open(temporary, flags, 0o600)
 		try {
 			await handle.writeFile(JSON.stringify(manifest))
 			await handle.sync()
 		} catch (error) {
-			await fse.remove(temporarySystemPath).catch(() => {})
+			await directory.remove(temporaryName).catch(() => {})
 			throw error
 		} finally {
 			await handle.close()
 		}
 		try {
-			await link(temporarySystemPath, systemPath)
-			await unlink(temporarySystemPath)
-			await this.#syncDirectory(nodePath.dirname(systemPath))
+			await link(temporary, directory.entryAt(systemPath))
+			await unlink(temporary)
+			await directory.sync()
 		} catch (error) {
-			await fse.remove(temporarySystemPath).catch(() => {})
+			await directory.remove(temporaryName).catch(() => {})
 			throw error
 		}
 	}
 
-	async #readTrashClaimManifest(systemPath: string): Promise<TrashClaimManifest | undefined> {
+	async #readTrashClaimManifest(directory: HeldDirectory, systemPath: string): Promise<TrashClaimManifest | undefined> {
 		try {
-			const stats = await lstat(systemPath)
+			// Read from the file that was checked, never one put at its name since
+			const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+			await using handle = await open(directory.entryAt(systemPath), flags)
+			const stats = await handle.stat()
 			if (!stats.isFile() || stats.size > MAX_TRASH_CLAIM_MANIFEST_BYTES) return
-			const value = JSON.parse(await fse.readFile(systemPath, 'utf8')) as unknown
+			const value = JSON.parse(await handle.readFile('utf8')) as unknown
 			if (!isTrashClaimManifest(value)) return
 			return value
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+			// A link in its place is no manifest, as before it was opened this way
+			const code = (error as NodeJS.ErrnoException).code
+			if (code === 'ENOENT' || code === 'ELOOP') return
 			this.logger.error(`Failed to read trash claim manifest '${systemPath}'`, error)
 			return
 		}
 	}
 
-	async #removeTrashClaimManifest(systemPath: string) {
-		await Promise.all([fse.remove(systemPath), fse.remove(trashClaimManifestTemporaryPath(systemPath))])
-		await this.#syncDirectory(nodePath.dirname(systemPath))
+	async #removeTrashClaimManifest(directory: HeldDirectory, systemPath: string) {
+		// One after the other: whoever called closes the directory once this fails
+		await directory.remove(nodePath.basename(systemPath))
+		await directory.remove(nodePath.basename(trashClaimManifestTemporaryPath(systemPath)))
+		await directory.sync()
 	}
 
-	async #syncDirectory(systemPath: string) {
-		const handle = await open(systemPath, constants.O_RDONLY)
-		try {
-			await handle.sync()
-		} finally {
-			await handle.close()
-		}
-	}
-
-	async #restoreQuarantinedTrashSource(quarantineSystemPath: string, systemPath: string) {
+	async #restoreQuarantinedTrashSource(directory: HeldDirectory, quarantineSystemPath: string, systemPath: string) {
 		try {
 			// Both names are in the same directory. link() claims the original name
 			// without replacing anything a concurrent writer may have put there;
 			// unlinking the quarantine then completes an identity-preserving restore.
-			await link(quarantineSystemPath, systemPath)
-			await unlink(quarantineSystemPath)
+			await link(directory.entryAt(quarantineSystemPath), directory.entryAt(systemPath))
+			await unlink(directory.entryAt(quarantineSystemPath))
 		} catch (error) {
 			this.logger.error(`Failed to restore a revision-mismatched trash source '${quarantineSystemPath}'`, error)
 			throw new Error('[trash-restore-failed]')
@@ -1615,7 +1764,10 @@ export default class Files {
 		const allowedOperations = await this.getAllowedOperations(trashVirtualPath, userId)
 		if (!allowedOperations.includes('restore')) throw new Error('[operation-not-allowed]')
 
-		if (!(await fse.pathExists(trashSystemPath))) throw new Error('[source-not-exists]')
+		await using source = await this.holdEntry(trashVirtualPath, userId).catch(() => {
+			throw new Error('[source-not-exists]')
+		})
+		if (!(await pathEntryExists(source.path))) throw new Error('[source-not-exists]')
 
 		// Read the meta data for the trashed file or directory. The trashed item's
 		// name is the segment right after the user's trash root (which is 1 segment
@@ -1641,11 +1793,26 @@ export default class Files {
 		targetSystemPath = await this.authorizeDestinationSystemPath(targetSystemPath, userId, {
 			replace: collision === 'replace',
 		})
-		const moveOptions = collision === 'replace' ? {overwrite: true} : {}
 
-		// Move the file or directory to the new location
-		if (collision === 'replace') await this.removeReferencesWithin(this.systemToVirtualPath(targetSystemPath))
-		await move(trashSystemPath, targetSystemPath, moveOptions)
+		// Move the file or directory to the new location, through the directory
+		// it goes back to, held open. What is gone of that one is made again.
+		await using target = await this.holdDirectoryMaking(nodePath.dirname(targetSystemPath), userId)
+		if (collision === 'replace') {
+			// Nothing is removed unless there is something to put in its place,
+			// and a folder is only ever replaced by a folder
+			const restored = await fse.lstat(source.path).catch(() => {
+				throw new Error('[source-not-exists]')
+			})
+			const replaced = await fse.lstat(target.entryAt(targetSystemPath)).catch(() => undefined)
+			if (replaced && replaced.isDirectory() !== restored.isDirectory()) {
+				throw new Error(
+					`[move-failed] Cannot replace a ${replaced.isDirectory() ? 'folder' : 'file'} with a ${restored.isDirectory() ? 'folder' : 'file'}`,
+				)
+			}
+			await this.removeReferencesWithin(this.systemToVirtualPath(targetSystemPath))
+			await target.remove(nodePath.basename(targetSystemPath))
+		}
+		await move(source.path, target.entryAt(targetSystemPath))
 
 		// Delete the meta data if we're recovering a root file or directory.
 		// This is part of the real trash operation, so finish it before waiting
@@ -1678,12 +1845,11 @@ export default class Files {
 		const trashDirectory = await this.virtualToSystemPath(trashRoot, userId)
 
 		// Stream the trash directory contents
-		for await (const systemPath of getDirectoryStream(trashDirectory)) {
-			await fse.remove(systemPath).catch((error) => {
-				this.logger.error(`Failed to remove '${nodePath.basename(systemPath)}' from trash`, error)
-				success = false
-			})
-		}
+		await using trash = await this.holdDirectory(trashRoot, userId)
+		await trash.empty().catch((error) => {
+			this.logger.error(`Failed to empty the trash`, error)
+			success = false
+		})
 		const trashMetaDirectory = this.trashMetaDirectoryForUser(userId)
 		if (await fse.pathExists(trashMetaDirectory)) {
 			for await (const systemPath of getDirectoryStream(trashMetaDirectory)) {
@@ -1763,31 +1929,38 @@ export default class Files {
 		// Delete the file or directory. Photos supplies the indexed revision for
 		// permanent deletion, so atomically claim and validate that exact file before
 		// unlinking it. A reboot before the unlink restores the visible Trash entry.
+		//
+		// It is deleted through the directory it is in, held open. Where that
+		// directory is gone, so is the entry.
 		let revisionClaim: PublishedRevisionClaim | undefined
 		let deletionSystemPath = systemPath
+		await using entry = await this.holdEntry(virtualPath, userId).catch(unlessMissing)
+		const directory = entry?.directory
 		try {
 			if (expectedRevision) {
-				revisionClaim = await this.#claimPublishedRevision(systemPath, userId, expectedRevision)
+				if (!directory) throw new Error('[source-not-exists]')
+				revisionClaim = await this.#claimPublishedRevision(directory, systemPath, userId, expectedRevision)
 				deletionSystemPath = revisionClaim.claimSystemPath
 			}
+			const remove = async () => await directory?.remove(nodePath.basename(deletionSystemPath))
 			if (cloudCandidate) {
-				await this.cloud.deleteSharedDestinationAsOwner(userId, cloudCandidate, () => fse.remove(deletionSystemPath))
+				await this.cloud.deleteSharedDestinationAsOwner(userId, cloudCandidate, remove)
 			} else {
-				await fse.remove(deletionSystemPath)
+				await remove()
 			}
-			if (revisionClaim) {
-				await this.#syncDirectory(nodePath.dirname(deletionSystemPath))
-				await this.#removeTrashClaimManifest(revisionClaim.manifestSystemPath)
+			if (revisionClaim && directory) {
+				await directory.sync()
+				await this.#removeTrashClaimManifest(directory, revisionClaim.manifestSystemPath)
 			}
 			await this.removeReferencesWithin(virtualPath)
 			const indexUpdate = this.#updateFileIndex(`delete '${systemPath}'`, () => this.fileIndex.removePath(systemPath))
 			if (waitForIndex) await indexUpdate
 			return true
 		} catch (error) {
-			if (revisionClaim && (await fse.pathExists(revisionClaim.claimSystemPath))) {
+			if (revisionClaim && directory && (await fse.pathExists(directory.entryAt(revisionClaim.claimSystemPath)))) {
 				try {
-					await this.#restoreQuarantinedTrashSource(revisionClaim.claimSystemPath, systemPath)
-					await this.#removeTrashClaimManifest(revisionClaim.manifestSystemPath)
+					await this.#restoreQuarantinedTrashSource(directory, revisionClaim.claimSystemPath, systemPath)
+					await this.#removeTrashClaimManifest(directory, revisionClaim.manifestSystemPath)
 				} catch (restoreError) {
 					// Keep the journal if a replacement owns the original pathname (or
 					// restoration otherwise fails) so startup recovery can preserve both.
@@ -2030,14 +2203,21 @@ export default class Files {
 	// the same path before the first one has created the file at the unique path
 	// it's possible that we will return the same "unique" name for both calls.
 	// We could implement some kind of cache to avoid this but it's unlikely to be an issue.
-	async getUniqueName(systemPath: string, {maxIndex = 100} = {}) {
+	//
+	// A request passes the directory the path is in, which it holds open, and
+	// that is where names are then looked for.
+	async getUniqueName(
+		systemPath: string,
+		{maxIndex = 100, directory}: {maxIndex?: number; directory?: HeldDirectory} = {},
+	) {
 		// TODO: Handle complex extensions like .tar.gz
 		const {name, extension} = this.splitExtension(systemPath)
 		const path = nodePath.dirname(systemPath)
+		const exists = (path: string) => pathEntryExists(directory ? directory.entry(nodePath.basename(path)) : path)
 
 		let index = 2
 		let uniquePath = systemPath
-		while (await pathEntryExists(uniquePath)) {
+		while (await exists(uniquePath)) {
 			if (index > maxIndex) throw new Error(`[unique-name-index-exceeded]`)
 			uniquePath = nodePath.join(path, `${name} (${index})${extension ? extension : ''}`)
 			index++
@@ -2206,73 +2386,184 @@ export default class Files {
 
 	// Resolve a virtual path to a system path for a request made by `userId`.
 	// Enforces authorization (the user owns the path, or the owner shared it
-	// with them) and that the resolved path doesn't escape its containment base
-	// via symlinks. `userId` is required so a request handler can't accidentally
-	// skip the authorization check.
+	// with them) and that the path doesn't lead out of what they may reach
+	// through a link. `userId` is required so a request handler can't
+	// accidentally skip the authorization check.
+	//
+	// The path it returns is still only a name. Whoever can write to a folder
+	// on the way can make it lead elsewhere before it is used, so a request
+	// reads and writes through holdDirectory() and holdEntry() instead.
 	async virtualToSystemPath(virtualPath: string, userId: string) {
+		const reach = await this.#authorize(virtualPath, userId)
+		// A base directory that is not there has nothing in it to lead anywhere
+		await using root = await this.#holdRoot(reach).catch((error) => {
+			if (reach.root !== reach.base || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+			return undefined
+		})
+		if (root) await this.#refuseLeadingOut(root, reach)
+		// Return the system path as-passed, with no link in it resolved, which
+		// would change copy/move semantics
+		return reach.systemPath
+	}
+
+	// Refuses a path that leads out of what the user may reach. It is followed
+	// from the root, held, as far as it is there. What is missing of it is the
+	// caller's to make.
+	//
+	// One link that leads out is let be: the last name of the path, where it
+	// leads to nothing, as an app's link to a path in its own container does.
+	// It can be renamed, trashed and deleted like any entry, as it always
+	// could. Whether it leads to anything is asked of the kernel, through the
+	// directory it is in, held. Nothing below such a link is let through, and
+	// no link that leads to something.
+	async #refuseLeadingOut(root: HeldDirectory, {systemPath, root: rootPath}: {systemPath: string; root: string}) {
+		const path = nodePath.relative(rootPath, systemPath)
+		const existing = await root.descend(path, {existing: true}).catch(async (ledOut) => {
+			if (!(ledOut as Error).message.startsWith('[escapes-base]')) throw ledOut
+			// The directory the last name is in has to be reached without leaving
+			const entry = await root.descendToEntry(path).catch(() => {
+				throw ledOut
+			})
+			// Only an answer that it is not there counts. The kernel gives up after
+			// 40 links, two of which the path to a held directory uses up, so a
+			// chain it gives up on here can still lead somewhere by its own name.
+			const nothing = await fse.stat(entry.path).then(
+				() => false,
+				(error) => error.code === 'ENOENT' || error.code === 'ENOTDIR',
+			)
+			await entry.directory.close()
+			if (!nothing) throw ledOut
+			return undefined
+		})
+		await existing?.close()
+	}
+
+	// Authorizes a virtual path for a request made by `userId`. Returns its
+	// system path and `root`, the top of what the user may reach there: their
+	// own base directory, or the folder the owner shared with them. `base` is
+	// the base directory that root is in, the owner's where it is a share.
+	async #authorize(virtualPath: string, userId: string) {
 		virtualPath = normalizePath(virtualPath)
 		const systemPath = this.virtualToSystemPathUnsafe(virtualPath)
 
-		let basePath: string
+		// The user's own path: contained to its base directory
 		if (this.ownerOfPath(virtualPath) === userId) {
-			// The user's own path: contained to its base directory
-			basePath = this.#physicalBaseOf(virtualPath)
-		} else {
-			// Not their path: members may access paths the owner shared with them
-			const share = await this.memberShares.shareGrantFor(virtualPath, userId)
-			if (!share) throw new Error(`[forbidden] '${virtualPath}'`)
-
-			// Contain to the physical shared subtree so a symlink inside the
-			// share can't lead outside of it. Re-validate the share root first
-			// because the filesystem may have changed since the share was saved.
-			try {
-				const shareSystemPath = this.virtualToSystemPathUnsafe(share.path)
-				await assertSystemPathInsideBase(shareSystemPath, this.#physicalBaseOf(share.path), {
-					virtualPath: share.path,
-					baseLabel: this.#physicalBaseOf(share.path),
-				})
-				basePath = await fse.realpath(shareSystemPath)
-			} catch {
-				throw new Error(`[forbidden] '${virtualPath}'`)
-			}
+			const base = this.#physicalBaseOf(virtualPath)
+			return {virtualPath, systemPath, base, root: base}
 		}
 
-		await assertSystemPathInsideBase(systemPath, basePath, {virtualPath, baseLabel: basePath})
-
-		// Return the system path as-passed (not the realpath) so we don't resolve
-		// symlinks in the path itself, which would change copy/move semantics.
-		return systemPath
+		// Not their path: members may access paths the owner shared with them,
+		// contained to the shared folder
+		const share = await this.memberShares.shareGrantFor(virtualPath, userId)
+		if (!share) throw new Error(`[forbidden] '${virtualPath}'`)
+		const base = this.#physicalBaseOf(share.path)
+		return {virtualPath, systemPath, base, root: this.virtualToSystemPathUnsafe(share.path)}
 	}
 
-	// Authorize and open one immutable file identity for streaming. Path-based
-	// authorization alone leaves a small gap in which a parent can be swapped
-	// before sendFile/open resolves it. We validate that the held descriptor is
-	// the same inode as the canonical, currently-authorized target and then let
-	// callers stream only from that descriptor.
-	async openFileForRead(virtualPath: string, userId: string): Promise<AuthorizedReadFile> {
+	// Holds the root of what a request may reach, or with `parent` the
+	// directory the root is in.
+	//
+	// A base directory and the directory it is in are umbreld's own, and nobody
+	// else can put a link at their names. A shared folder is somewhere among
+	// the owner's files, where they can. It is reached from the owner's base
+	// directory with no link followed, as the filesystem may have changed since
+	// the share was saved: what was shared is the folder, and not wherever a
+	// link at its name leads by now.
+	async #holdRoot(
+		{virtualPath, base, root}: {virtualPath: string; base: string; root: string},
+		{parent = false}: {parent?: boolean} = {},
+	) {
+		const path = parent ? nodePath.dirname(root) : root
+		if (!path.startsWith(`${base}/`)) return holdDirectory(path)
+		try {
+			await using owned = await holdDirectory(base)
+			return await owned.descend(nodePath.relative(base, path), {followLinks: false})
+		} catch {
+			throw new Error(`[forbidden] '${virtualPath}'`)
+		}
+	}
+
+	// Holds the directory at a virtual path open for a request made by
+	// `userId`. It is authorized as virtualToSystemPath() does, and then
+	// followed down from the root of what they may reach, which is held too.
+	// Where that ends is somewhere they may reach, and what the request does in
+	// it from there can't be led anywhere else: see HeldDirectory.
+	async holdDirectory(virtualPath: string, userId: string) {
+		const reach = await this.#authorize(virtualPath, userId)
+		await using root = await this.#holdRoot(reach)
+		return await root.descend(nodePath.relative(reach.root, reach.systemPath))
+	}
+
+	// The same for the directory at a system path, making what is missing of it
+	async holdDirectoryMaking(systemPath: string, userId: string) {
+		// A base directory of the user's own that is missing is umbreld's to make
+		const {base, root} = await this.#authorize(this.systemToVirtualPath(systemPath), userId)
+		if (root === base) await fse.ensureDir(base)
+		return holdDirectoryMaking(systemPath, (existing) => this.holdDirectory(this.systemToVirtualPath(existing), userId))
+	}
+
+	// Holds open the directory that the entry at a virtual path is in, for a
+	// request made by `userId`, and names the entry through it. The entry is
+	// whatever has that name when its path is used. With `followEntry`, one that
+	// is a link is followed, to the entry it leads to among what they may reach.
+	//
+	// Without, a link is an entry like any other and is not followed. One that
+	// leads out of what they may reach is still refused, whatever is asked of
+	// it, as virtualToSystemPath() refuses it.
+	async holdEntry(virtualPath: string, userId: string, {followEntry = false}: {followEntry?: boolean} = {}) {
+		const reach = await this.#authorize(virtualPath, userId)
+		const {systemPath, root} = reach
+		const entry = await (async () => {
+			if (systemPath !== root) {
+				await using held = await this.#holdRoot(reach)
+				const entry = await held.descendToEntry(nodePath.relative(root, systemPath), {followEntry})
+				try {
+					const isLink = !followEntry && (await fse.lstat(entry.path).catch(() => undefined))?.isSymbolicLink()
+					if (isLink) await this.#refuseLeadingOut(held, reach)
+				} catch (error) {
+					await entry.directory.close()
+					throw error
+				}
+				return entry
+			}
+			// The root itself is an entry of a directory they may not reach.
+			// Through it they can act on the root, by its name, and nothing else.
+			const directory = await this.#holdRoot(reach, {parent: true})
+			const name = nodePath.basename(root)
+			// What was shared is a folder. Anything else at its name was not.
+			const shared = root !== reach.base
+			if (shared && !(await fse.lstat(directory.entry(name)).catch(() => undefined))?.isDirectory()) {
+				await directory.close()
+				throw new Error(`[forbidden] '${reach.virtualPath}'`)
+			}
+			return {directory, name, path: directory.entry(name)}
+		})()
+		// `isRoot`: the entry is the top of what they may reach, which is a folder
+		const isRoot = systemPath === root
+		return {...entry, systemPath, isRoot, [Symbol.asyncDispose]: () => entry.directory.close()}
+	}
+
+	// Authorize and open one file for streaming. Callers stream only from the
+	// descriptor, which stays the file that was authorized whatever happens to
+	// its path. A link is refused unless `followLinks`, and then it is followed
+	// to a file the user may reach. With `expectedRevision`, the file opened
+	// has to be the one the caller knows by it, and is refused if it is another.
+	async openFileForRead(
+		virtualPath: string,
+		userId: string,
+		{followLinks = false, expectedRevision}: {followLinks?: boolean; expectedRevision?: PublishedFileRevision} = {},
+	): Promise<AuthorizedReadFile> {
 		virtualPath = normalizePath(virtualPath)
-		const systemPath = await this.virtualToSystemPath(virtualPath, userId)
-		const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
-		const handle = await open(systemPath, flags)
+		await using entry = await this.holdEntry(virtualPath, userId, {followEntry: followLinks})
+		// What is shared is a folder, so nothing at its name is a file to read,
+		// whatever is put there by the time it is opened
+		if (entry.isRoot) throw new Error('[not-a-file]')
+		const handle = await open(entry.path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
 		try {
 			const stats = await handle.stat({bigint: true})
 			if (!stats.isFile()) throw new Error('[not-a-file]')
-
-			const canonicalPath = await fse.realpath(systemPath)
-			const reauthorizedSystemPath = await this.virtualToSystemPath(virtualPath, userId)
-			const reauthorizedCanonicalPath = await fse.realpath(reauthorizedSystemPath)
-			if (nodePath.resolve(reauthorizedCanonicalPath) !== nodePath.resolve(canonicalPath)) {
-				throw new Error('[forbidden]')
-			}
-
-			const validationHandle = await open(reauthorizedCanonicalPath, flags)
-			try {
-				const canonicalStats = await validationHandle.stat({bigint: true})
-				if (canonicalStats.dev !== stats.dev || canonicalStats.ino !== stats.ino) throw new Error('[file-changed]')
-			} finally {
-				await validationHandle.close()
-			}
-
+			if (expectedRevision && !matchesPublishedRevision(stats, expectedRevision)) throw new Error('[revision-mismatch]')
+			const {systemPath} = entry
 			return {handle, stats, virtualPath, systemPath, name: nodePath.basename(systemPath)}
 		} catch (error) {
 			await handle.close().catch(() => {})
@@ -2345,7 +2636,14 @@ export function isPathInsideOrEqual(basePath: string, candidatePath: string): bo
 export async function resolveRealPathForValidation(systemPath: string): Promise<string> {
 	const absolutePath = nodePath.resolve(systemPath)
 	const deepestExistingPath = await getDeepestExistingPath(absolutePath)
-	const deepestExistingRealPath = await fse.realpath(deepestExistingPath)
+	// Where the kernel takes it. A walk of the path here that reads each link
+	// as text, as fs-extra's is, takes `..` off a path before following what
+	// comes before it, and reads a link that is not text as another. Either
+	// can find a path in here that leads out.
+	const location = await realpath(deepestExistingPath, {encoding: 'buffer'})
+	const deepestExistingRealPath = location.toString()
+	// Where it is has to be text to be compared as text
+	if (!Buffer.from(deepestExistingRealPath).equals(location)) throw new Error(`[escapes-base] '${systemPath}'`)
 	const missingTail = nodePath.relative(deepestExistingPath, absolutePath)
 	return nodePath.resolve(deepestExistingRealPath, missingTail)
 }
@@ -2460,6 +2758,14 @@ function isMemberTrashRoot(virtualPath: string) {
 	return segments.length === 3 && segments[0] === 'Users' && isValidSlug(segments[1]) && segments[2] === 'Trash'
 }
 
+// For an operation with nothing to do where a directory is gone: holding it
+// then gives nothing in place of failing
+function unlessMissing(error: unknown) {
+	const {code} = error as NodeJS.ErrnoException
+	if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
+	return undefined
+}
+
 // Unlike fs-extra's pathExists(), lstat sees dangling symlinks. A dangling
 // symlink still occupies its directory entry and must never be offered as a
 // unique destination that a later write could follow.
@@ -2492,6 +2798,11 @@ async function getDeepestExistingPath(path: string) {
 		currentPath = parentPath
 	}
 }
+
+// Where a command that copies sees what it copies and the directory the copy
+// is made in
+const COPY_FROM = '/copy/from'
+const COPY_TO = '/copy/to'
 
 // Wrap with our own method with nicer error handling
 async function move(sourceSystemPath: string, targetSystemPath: string, {overwrite = false} = {}) {

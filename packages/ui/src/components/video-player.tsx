@@ -63,7 +63,7 @@ export function VideoPlayer({
 				{onVideo && <ReportVideo onVideo={onVideo} />}
 				<FadeControlsOnPlay />
 				{keys === 'media' && <MediaKeys />}
-				{controls && <Video.Backdrop />}
+				{controls && <ControlsScrim />}
 				{controls && cues.length > 0 && <Captions cues={cues} keys={keys !== false} />}
 				{controls && (
 					<>
@@ -78,7 +78,7 @@ export function VideoPlayer({
 								<Video.Volume.Slider />
 							</div>
 						</Video.Header>
-						<Video.Center>
+						<Video.Center className={CENTER_CLASS}>
 							<Video.SeekBack seconds={10} />
 							<Video.PlayPause />
 							<Video.SeekForward seconds={10} />
@@ -226,6 +226,44 @@ function MediaKeys() {
 	})
 	return null
 }
+
+// Shade for the controls to be read against, whatever the picture: the
+// times and the timeline at the foot are small white type and a thin white
+// line, and on a bright frame (snow, a sky, a page of a document) they were
+// not there at all. The kit has a backdrop of its own for this, but its
+// gradient comes out clear at both ends: a faint diagonal band across the
+// middle, and nothing in the corners where the controls are. So this one is
+// laid where they are: a fall-off down from the top edge, a deeper one up
+// from the foot, each eased out over several stops so neither ends in a line
+// across the picture, and next to nothing over the middle, where the
+// picture is being looked at. Together they leave the middle of the picture clear, however
+// short the player.
+//
+// It comes and goes with the controls, in fullscreen too, at their pace.
+const SCRIM = [
+	'linear-gradient(to bottom, rgb(0 0 0 / 0.44), rgb(0 0 0 / 0.3) 24%, rgb(0 0 0 / 0.14) 54%, rgb(0 0 0 / 0.04) 82%, rgb(0 0 0 / 0)) top / 100% min(7.5rem, 30%) no-repeat',
+	'linear-gradient(to top, rgb(0 0 0 / 0.64), rgb(0 0 0 / 0.48) 22%, rgb(0 0 0 / 0.25) 50%, rgb(0 0 0 / 0.08) 78%, rgb(0 0 0 / 0)) bottom / 100% min(10.5rem, 42%) no-repeat',
+	'rgb(0 0 0 / 0.08)',
+].join(', ')
+
+function ControlsScrim() {
+	const {showControls, isFullscreen} = useVideoContext()
+	return (
+		<div
+			aria-hidden
+			className={cn(
+				'pointer-events-none absolute inset-0 transition-opacity duration-300 ease-in-out motion-reduce:transition-none',
+				!isFullscreen && 'rounded-xl',
+				showControls ? 'opacity-100' : 'opacity-0',
+			)}
+			style={{background: SCRIM}}
+		/>
+	)
+}
+
+// The buttons in the middle have no shade under them: each carries its own,
+// a soft shadow that is nothing over a dark picture and an edge over a white one
+const CENTER_CLASS = '[&_svg]:drop-shadow-[0_1px_5px_rgb(0_0_0/0.5)]'
 
 function ReportVideo({onVideo}: {onVideo: (video: HTMLVideoElement | null) => void}) {
 	const {videoRef} = useVideoContext()

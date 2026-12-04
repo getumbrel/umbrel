@@ -20,7 +20,7 @@ import os
 import subprocess
 import sys
 
-from serving import Rejected, serve
+from serving import Rejected, background_threads, serve
 
 sys.path.insert(0, '/opt/litert-lm')
 import litert_lm  # noqa: E402
@@ -35,10 +35,9 @@ arguments = parser.parse_args()
 
 litert_lm.set_min_log_severity(litert_lm.LogSeverity.WARNING)
 OPTIONS = litert_lm.EmbeddingOptions(normalize=True, input_overflow_strategy=litert_lm.InputOverflowStrategy.TRUNCATE)
-# A search is answered on every core. What is read in the background has the
-# cores background work has (see faces.py).
-CORES = len(os.sched_getaffinity(0))
-THREADS = max(1, CORES // 4) if arguments.background else CORES
+# A search is answered on every core. What is read in the background has as
+# many threads as a model in the background has (see serving.py).
+THREADS = background_threads() if arguments.background else len(os.sched_getaffinity(0))
 CPU = litert_lm.Backend.CPU(thread_count=THREADS)
 
 

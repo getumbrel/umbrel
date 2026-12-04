@@ -22,12 +22,14 @@ const isWebKit = navigator.vendor === 'Apple Computer, Inc.'
 // Shorter than this can't be seen (reduced motion collapses some to 0.01ms)
 const MIN_DURATION_MS = 50
 
-// What is held: menus and the like that Radix positions, drawers, and a window
-// on its way out. Safari only shows what follows the hold as fast as the page
-// gets its next frames out, so it pays off for what is light to draw, or already
-// on screen. Measured on an iPhone, an arriving window, dialog or page of content
-// came up later for it and no more animated.
-const HELD = '[data-side], [data-vaul-drawer], [data-vaul-overlay], .umbrel-sheet-zoom[data-state="closed"]'
+// What is held: menus and the like that Radix positions, and drawers. Safari
+// only shows what follows the hold as fast as the page gets its next frames
+// out, so it pays off for what is light to draw, or already on screen. Measured
+// on an iPhone, an arriving window, dialog or page of content came up later for
+// it and no more animated. Windows over Home are not CSS animations any more:
+// the presentation driver holds their start for a drawn frame itself (see
+// modules/window-manager/presentation.ts).
+const HELD = '[data-side], [data-vaul-drawer], [data-vaul-overlay]'
 
 export function startAnimationsOnFirstFrame() {
 	if (!isWebKit) return

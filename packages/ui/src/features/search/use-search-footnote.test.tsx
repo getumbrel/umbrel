@@ -7,7 +7,7 @@ import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
 import type {SearchSurface} from './status'
 import type {SearchStatus} from './types'
-import {useSearchArc, useSearchFootnote, useSearchWork} from './use-search-footnote'
+import {useSearchArc, useSearchFootnote, useSearchWork, useSearchWorkState} from './use-search-footnote'
 
 const count = (completed: number, total: number) => ({completed, total})
 const fixtures = vi.hoisted(() => ({
@@ -241,6 +241,56 @@ describe('useSearchFootnote', () => {
 		expect(arc!).toBeUndefined()
 		expect(faces!).toBeNull()
 		expect(fixtures.asked).toBe(0)
+	})
+
+	test("says when a surface knows its work: with this look's own count, or with nothing to count", async () => {
+		fixtures.progress.faces = count(100, 1000)
+		const seen: Array<ReturnType<typeof useSearchWorkState>> = []
+		function Faces({status}: {status: SearchStatus | undefined}) {
+			seen.push(useSearchWorkState('people', status))
+			return null
+		}
+		const look = (status: SearchStatus | undefined) =>
+			act(async () => {
+				root.render(
+					<QueryClientProvider client={client}>
+						<Faces status={status} />
+					</QueryClientProvider>,
+				)
+			})
+		// No status yet: not known
+		await look(undefined)
+		expect(seen.at(-1)).toEqual({work: null, settled: false})
+		// Reading, and the count not yet in: still not known
+		await look(UP)
+		expect(seen.at(-1)).toEqual({work: null, settled: false})
+		await pass(20)
+		expect(seen.at(-1)).toEqual({work: {completed: 100, total: 1000, percent: 10, substantial: true}, settled: true})
+		// Never known and then wrong: no frame says "settled, none" before the count
+		expect(seen.some(({work, settled}) => settled && work === null)).toBe(false)
+		// Nothing being read is known at once, without asking
+		const asked = fixtures.asked
+		await look({available: false, reason: 'unsupported-device', indexing: count(0, 0)})
+		expect(seen.at(-1)).toEqual({work: null, settled: true})
+		expect(fixtures.asked).toBe(asked)
+	})
+
+	test('knows there is no work to show when it could not be counted', async () => {
+		fixtures.failing = true
+		let faces: ReturnType<typeof useSearchWorkState>
+		function Faces() {
+			faces = useSearchWorkState('people', UP)
+			return null
+		}
+		await act(async () => {
+			root.render(
+				<QueryClientProvider client={client}>
+					<Faces />
+				</QueryClientProvider>,
+			)
+		})
+		await pass(20)
+		expect(faces!).toEqual({work: null, settled: true})
 	})
 
 	test('tells a device that only matches names so for its first search, and never again', async () => {

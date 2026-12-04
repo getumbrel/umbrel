@@ -18,6 +18,7 @@ import {getFileViewer} from '@/features/files/utils/get-file-viewer'
 import {isDirectoryANetworkShare} from '@/features/files/utils/is-directory-a-network-device-or-share'
 import {uiToVirtualPath, virtualToUiPath} from '@/features/files/utils/path-alias'
 import {withoutSearchResult} from '@/features/files/utils/without-search-result'
+import {useWindowStore} from '@/modules/window-manager/store'
 
 export function toFsPath(urlPath: string): string {
 	return decodeURIComponent(urlPath).replace(BASE_ROUTE_PATH, '')
@@ -79,6 +80,10 @@ export const useNavigate = () => {
 			// so we wait 500ms for the path change to complete => setSelectedItems([])
 			// to execute, and then set the selected item
 			setTimeout(() => {
+				// Files was closed again in the meantime (Escape right after picking a
+				// file in Cmd+K): selecting it now would open its viewer over Home, as
+				// Files is kept rendered behind it at that folder
+				if (!config.onNavigate && useWindowStore.getState().target !== 'files') return
 				// In its folder it is the file, not the search result it was found as
 				setSelectedItems([withoutSearchResult(item)])
 				afterReveal?.()

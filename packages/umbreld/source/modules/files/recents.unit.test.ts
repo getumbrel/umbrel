@@ -18,8 +18,8 @@ function fixture({available = true, indexError}: {available?: boolean; indexErro
 			virtualPath: candidate.virtualPath.replace('/Home', virtualRoot),
 		}))
 	})
-	const virtualToSystemPath = vi.fn(async (virtualPath: string) => `/data${virtualPath}`)
-	const status = vi.fn(async (systemPath: string) => {
+	const virtualToSystemPath = vi.fn(async (virtualPath: string, _userId?: string) => `/data${virtualPath}`)
+	const status = vi.fn(async (systemPath: string, _userId?: string) => {
 		if (systemPath.endsWith('/missing.txt')) throw new Error('ENOENT')
 		return {
 			name: systemPath.split('/').at(-1)!,
@@ -36,6 +36,9 @@ function fixture({available = true, indexError}: {available?: boolean; indexErro
 			fileIndex: {available, recentCandidates},
 			virtualToSystemPath,
 			status,
+			// The status of a path for an account: authorized, then read
+			statusOf: async (virtualPath: string, userId: string) =>
+				status(await virtualToSystemPath(virtualPath, userId), userId),
 		},
 	} as unknown as Umbreld
 	return {recents: new Recents(umbreld), recentCandidates, virtualToSystemPath, status}

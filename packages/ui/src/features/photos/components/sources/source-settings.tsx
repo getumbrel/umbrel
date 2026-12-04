@@ -1,45 +1,21 @@
-import {Check, ChevronDown, MinusCircle, PlusCircle} from 'lucide-react'
+import {Check, ChevronDown} from 'lucide-react'
 import {useState} from 'react'
 import {useTranslation} from 'react-i18next'
 
-import {Button} from '@/components/ui/button'
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
+import {PickList, PickListAdd, PickListHeading, PickListRow} from '@/components/ui/pick-list'
 import {MiniBrowser} from '@/features/files/components/mini-browser'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
+import {FolderTrail, useFolderTrail} from '@/features/files/components/shared/folder-trail'
 import {type ImportScopeMode, type SourceSettings} from '@/features/photos/hooks/use-photo-sources'
 
 // Settings for pull sources that can go stale (auto-import switch, per-drive
 // scope) return with the post-v1 source types (drives, shares)
 
-// A chosen folder, shown relative to the source root the way Backups lists
-// excluded paths: icon, path, and a minus to drop it. A row of the list card.
-function SourcePathRow({path, rootPath, onRemove}: {path: string; rootPath: string; onRemove: () => void}) {
-	const {t} = useTranslation()
-	const name = path.split('/').filter(Boolean).pop() ?? path
-	const displayPath = path.startsWith(`${rootPath}/`) ? path.slice(rootPath.length + 1) : path
-	return (
-		<div className='flex items-center justify-between gap-3 px-3.5 py-2.5'>
-			<div className='flex min-w-0 flex-1 items-center gap-2.5'>
-				<FileItemIcon item={{path, name, type: 'directory', modified: 0, size: 0, operations: []}} className='size-5' />
-				<span dir='ltr' className='min-w-0 flex-1 truncate text-left text-13' title={path}>
-					{displayPath}
-				</span>
-			</div>
-			<button
-				type='button'
-				onClick={onRemove}
-				aria-label={t('photos-source.scope-remove-folder', {name})}
-				className='-mr-1 inline-flex size-6 shrink-0 items-center justify-center text-destructive2-lightest transition-colors hover:text-destructive2-lighter'
-			>
-				<MinusCircle className='size-4' />
-			</button>
-		</div>
-	)
-}
-
-// The folders a scope choice is about — the label and Add over a card of
-// rows, with the picker over the source's own tree. Shared by the settings
-// here and the This-Umbrel step of the add dialog.
+// The folders a scope choice is about: what they are for, a row for each with the
+// way down to it from the source's root, and the row that adds another through the
+// picker over the source's own tree. Shared by the settings here and the This-Umbrel
+// step of the add dialog.
 export function ScopeFolderList({
 	rootPath,
 	scope,
@@ -50,6 +26,7 @@ export function ScopeFolderList({
 	onChange: (scope: SourceSettings['scope']) => void
 }) {
 	const {t} = useTranslation()
+	const folderTrail = useFolderTrail()
 	const [pickerOpen, setPickerOpen] = useState(false)
 	const isOnly = scope.mode === 'only'
 	const removePath = (path: string) => onChange({...scope, paths: scope.paths.filter((p) => p !== path)})
@@ -59,27 +36,48 @@ export function ScopeFolderList({
 	}
 
 	return (
-		<div className='flex flex-col gap-2'>
-			<div className='flex items-center justify-between gap-3'>
-				<div className='text-13 text-white/60'>
-					{isOnly ? t('photos-source.scope-only-folders') : t('photos-source.scope-except-folders')}
-				</div>
-				<Button size='sm' onClick={() => setPickerOpen(true)}>
-					{t('backups-exclusions.add')}
-					<PlusCircle className='h-3 w-3' />
-				</Button>
-			</div>
-			<div className='divide-y divide-white/6 rounded-xl border border-white/10 bg-white/5'>
-				{scope.paths.length === 0 ? (
-					<p className='px-3.5 py-3 text-13 text-white/50'>
-						{isOnly ? t('photos-source.scope-only-empty') : t('photos-source.scope-except-empty')}
-					</p>
-				) : (
-					scope.paths.map((path) => (
-						<SourcePathRow key={path} path={path} rootPath={rootPath} onRemove={() => removePath(path)} />
-					))
-				)}
-			</div>
+		<section className='flex flex-col gap-3'>
+			<PickListHeading
+				title={isOnly ? t('photos-source.scope-only-folders') : t('photos-source.scope-except-folders')}
+				// Either choice needs a folder to be about: said while none is chosen
+				description={
+					scope.paths.length > 0
+						? undefined
+						: isOnly
+							? t('photos-source.scope-only-empty')
+							: t('photos-source.scope-except-empty')
+				}
+			/>
+			{/* Bordered, as the cards around it in the Photos dialogs are */}
+			<PickList
+				className='border border-white/10 bg-white/5'
+				add={<PickListAdd onClick={() => setPickerOpen(true)}>{t('photos-source.scope-add-folder')}</PickListAdd>}
+			>
+				{scope.paths.map((path) => {
+					const segments = path.startsWith(`${rootPath}/`)
+						? path
+								.slice(rootPath.length + 1)
+								.split('/')
+								.filter(Boolean)
+						: folderTrail(path)
+					const name = segments.at(-1) ?? path
+					return (
+						<PickListRow
+							key={path}
+							icon={
+								<FileItemIcon
+									item={{path, name, type: 'directory', modified: 0, size: 0, operations: []}}
+									className='size-6'
+								/>
+							}
+							onRemove={() => removePath(path)}
+							removeLabel={t('photos-source.scope-remove-folder', {name})}
+						>
+							<FolderTrail segments={segments} />
+						</PickListRow>
+					)
+				})}
+			</PickList>
 			{/* Folder picker over the source's own tree */}
 			<MiniBrowser
 				open={pickerOpen}
@@ -94,7 +92,7 @@ export function ScopeFolderList({
 					setPickerOpen(false)
 				}}
 			/>
-		</div>
+		</section>
 	)
 }
 

@@ -126,7 +126,10 @@ export function photoLibraryCte(targetHashCount = 0, stages: string[] = []) {
 			media_metadata.altitude, media_metadata.user_comment, media_metadata.search_text,
 			substr(entries.relative_path, 1, length(entries.relative_path) - length(entries.name))
 				AS live_fallback_parent,
-			${LIVE_FALLBACK_STEM_SQL} AS live_fallback_stem
+			${LIVE_FALLBACK_STEM_SQL} AS live_fallback_stem,
+			-- An account's own rows. What others share with it is added from
+			-- theirs (see PhotosReadModel.refreshShared).
+			NULL AS shared_owner_id
 		${indexedFromSql}
 		${targeted ? 'JOIN media_metadata ON media_metadata.content_id = entries.content_id' : ''}
 		WHERE media_metadata.state = 'ready' AND index_roots.owner_id = ${accountSql} AND index_roots.kind IN ('home', 'trash')
@@ -256,6 +259,11 @@ export function photoLibraryCte(targetHashCount = 0, stages: string[] = []) {
 	logical_items AS (
 		SELECT canonical_locations.*,
 			COALESCE(umbrel.photos_content_state.is_favorite, 0) AS is_favorite,
+			-- Hidden takes an item out of the library, not out of Trash: Deleted
+			-- lists what is deleted whatever it was, and restoring it brings it
+			-- back hidden
+			CASE WHEN canonical_locations.root_kind = 'home'
+				THEN COALESCE(umbrel.photos_content_state.is_hidden, 0) ELSE 0 END AS is_hidden,
 			COALESCE(umbrel.photos_content_state.imported_at, canonical_locations.content_created_at) AS imported_at,
 			COALESCE(canonical_locations.taken_at, ${FALLBACK_DATE_SQL}) AS logical_taken_at,
 			COALESCE(canonical_locations.created_at, ${FALLBACK_DATE_SQL}) AS logical_created_at,

@@ -17,7 +17,13 @@ import {nativeClientSchema} from '../auth/native-client.ts'
 import * as totp from '../utilities/totp.ts'
 import clientAddress from '../server/client-address.ts'
 import type {Context} from '../server/trpc/context.ts'
-import {privateProcedure, privateProcedureWithMembers, publicProcedure, router} from '../server/trpc/trpc.ts'
+import {
+	privateProcedure,
+	privateProcedureWithMembers,
+	publicProcedure,
+	publicProcedureWhenNoUserExists,
+	router,
+} from '../server/trpc/trpc.ts'
 import {accountAvatarUrl, serializeAccountAvatar} from './avatar-api.ts'
 import {OWNER_USER_ID} from './constants.ts'
 import type {AccountLoginValidation} from './user.ts'
@@ -55,7 +61,9 @@ async function resolveOptionalAccountId(ctx: Context): Promise<string> {
 }
 
 export default router({
-	register: publicProcedure
+	// Open to anyone until the device has a user. After that it's refused before
+	// the input is read, so validating it can't be used to tie up a set up device.
+	register: publicProcedureWhenNoUserExists
 		.input(
 			z.object({
 				name: z.string(),

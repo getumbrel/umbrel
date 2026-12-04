@@ -1,5 +1,5 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import {Album, Download, Heart, Info, Plus, RotateCcw, Trash2, X} from 'lucide-react'
+import {Album, Download, Eye, EyeOff, Heart, ImagePlus, Info, Plus, RotateCcw, Trash2, X} from 'lucide-react'
 import {useReducedMotion} from 'motion/react'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
@@ -22,6 +22,8 @@ import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
 import {createTileLift} from '@/features/photos/components/listing/tile-lift'
 import {useListing} from '@/features/photos/components/listing/use-listing'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
+import {AlbumMenuLabel} from '@/features/photos/components/sharing/album-menu-label'
+import {useNotRemovedNotice, useSaveToLibrary} from '@/features/photos/components/sharing/use-shared-items'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {FaceOutlines, type FaceFocus} from '@/features/photos/components/viewer/face-outlines'
 import {Filmstrip, FilmstripPlaceholder} from '@/features/photos/components/viewer/filmstrip'
@@ -170,6 +172,7 @@ export function ItemViewer() {
 	const reduceMotion = useReducedMotion() ?? false
 	const {mode, filter, items, hasMore, before, loadMore, pending, snippets} = useListing({enabled: dialogProps.open})
 	const inDeleted = filter.deleted === true
+	const inHidden = filter.hidden === true
 	const confirm = useConfirmation()
 	const {data: item} = useItem(currentId, inDeleted)
 	const index = items.findIndex((candidate) => candidate.id === currentId)
@@ -183,8 +186,10 @@ export function ItemViewer() {
 	)
 	const prevId = index > 0 ? items[index - 1]!.id : apiNeighbors?.prevId
 	const nextId = index >= 0 && index < items.length - 1 ? items[index + 1]!.id : apiNeighbors?.nextId
-	const {setFavorite, deleteItems, restoreItems, deletePermanently} = useItemActions()
+	const {setFavorite, setHidden, deleteItems, restoreItems, deletePermanently} = useItemActions()
 	const {addToAlbum, removeFromAlbum} = useAlbumActions()
+	const {save: saveToLibrary, isSaving} = useSaveToLibrary()
+	const notRemoved = useNotRemovedNotice()
 	const selection = usePhotosSelection()
 	const navigate = useNavigate()
 	const linkToDialog = useLinkToDialog()
@@ -569,8 +574,17 @@ export function ItemViewer() {
 		if (target) goTo(target)
 		else void close()
 	}
-	const handleDelete = () => item && leaveList(deleteItems({ids: [item.id]}))
+	// Someone else's photo is not this account's to delete: it has a copy of
+	// its own to take instead
+	// (Known from the list's item while the detail is on its way)
+	const sharedItem = Boolean((item ?? shown)?.sharedBy)
+	const handleDelete = () => item && !sharedItem && leaveList(deleteItems({ids: [item.id]}))
 	const handleRestore = () => item && leaveList(restoreItems({ids: [item.id]}))
+	// (Not said in a toast, as it is from the grid: here the picture leaves
+	// from under the button, and a toast would lie over the buttons while the
+	// next one is hidden)
+	const handleHide = () => item && leaveList(setHidden({ids: [item.id], hidden: true}))
+	const handleUnhide = () => item && leaveList(setHidden({ids: [item.id], hidden: false}))
 	const handlePurge = async () => {
 		if (!item) return
 		const formattedCount = formatNumberI18n({n: 1, showDecimals: false, locale: i18n.language})
@@ -587,8 +601,23 @@ export function ItemViewer() {
 		)
 		if (ok) await leaveList(deletePermanently({ids: [item.id]}))
 	}
-	const handleRemoveFromAlbum = () =>
-		item && routeAlbumId && leaveList(removeFromAlbum({id: routeAlbumId, ids: [item.id]}))
+	const handleRemoveFromAlbum = async () => {
+		if (!item || !routeAlbumId) return
+		const target = nextId ?? prevId
+		let stayed: number
+		try {
+			;({stayed} = await removeFromAlbum({id: routeAlbumId, ids: [item.id]}))
+		} catch {
+			mutationFailed()
+			return
+		}
+		// In an album someone else shares, a photo this account did not add
+		// is not its to take out: it stays, on screen too
+		notRemoved(stayed)
+		if (stayed > 0) return
+		if (target) goTo(target)
+		else void close()
+	}
 	// New album… as from the tile's menu: the picture flies home, its tile is
 	// selected, and the new-album dialog takes it from the selection
 	// … and the menu keeps the keyboard from its button on the way out, whose
@@ -601,6 +630,19 @@ export function ItemViewer() {
 			selection.set([id])
 			navigate(linkToDialog('photos-create-album'))
 		})
+	}
+
+	// The heart pops for the picture the user just favorited, not for every
+	// favorite stepped onto: armed by the press, for that picture alone, and
+	// let go when it is unfavorited or another picture takes the stage. Armed
+	// before the list's item says it is a favorite (the optimistic write lands
+	// a tick after the press), so the fill is not what disarms it.
+	const [favoritePop, setFavoritePop] = useState<string>()
+	if (favoritePop && favoritePop !== item?.id) setFavoritePop(undefined)
+	const toggleFavorite = () => {
+		if (!item) return
+		setFavoritePop(item.isFavorite ? undefined : item.id)
+		setFavorite({ids: [item.id], favorite: !item.isFavorite}).catch(mutationFailed)
 	}
 
 	// From the list's item rather than the fetched detail, so a step shows the
@@ -628,6 +670,34 @@ export function ItemViewer() {
 			gestures.dismissing && 'opacity-0',
 		)
 
+	// The original, as a link the browser saves: a download needs no request first
+	const downloadAction = downloadUrl ? (
+		<DarkTooltip label={t('photos-item.download')} side='bottom'>
+			<a
+				href={downloadUrl}
+				download={item?.fileName}
+				aria-label={t('photos-item.download')}
+				title={t('photos-item.download')}
+				className={lightboxButtonClass}
+			>
+				<Download className='size-5' />
+			</a>
+		</DarkTooltip>
+	) : (
+		<LightboxButton icon={Download} label={t('photos-item.download')} disabled />
+	)
+	// What someone else shares is theirs to delete: a copy of one's own is
+	// offered where Delete would be
+	const deleteAction = sharedItem ? (
+		<LightboxButton
+			icon={ImagePlus}
+			label={t('photos-sharing.save-to-library')}
+			disabled={!item || isSaving}
+			onClick={() => item && void saveToLibrary(item.id)}
+		/>
+	) : (
+		<LightboxButton icon={Trash2} label={t('photos-item.delete')} disabled={!item} onClick={handleDelete} />
+	)
 	const actions = (
 		<div className='flex shrink-0 items-center gap-1'>
 			{inDeleted ? (
@@ -640,14 +710,26 @@ export function ItemViewer() {
 						onClick={() => void handlePurge()}
 					/>
 				</>
+			) : inHidden ? (
+				<>
+					<LightboxButton icon={Eye} label={t('photos-item.unhide')} disabled={!item} onClick={handleUnhide} />
+					{downloadAction}
+					{deleteAction}
+				</>
 			) : (
 				<>
 					<LightboxButton
 						icon={Heart}
 						label={item?.isFavorite ? t('photos-item.unfavorite') : t('photos-item.favorite')}
-						className={cn(item?.isFavorite && 'text-white [&>svg]:fill-current')}
+						className={cn(
+							'[&>svg]:fill-current [&>svg]:transition-[fill-opacity] [&>svg]:duration-200 motion-reduce:[&>svg]:transition-none',
+							item?.isFavorite ? 'text-white [&>svg]:[fill-opacity:1]' : '[&>svg]:[fill-opacity:0]',
+							item?.isFavorite &&
+								favoritePop === item.id &&
+								'motion-safe:[&>svg]:animate-[umbrel-photos-pop_300ms_ease-out]',
+						)}
 						disabled={!item}
-						onClick={() => item && setFavorite({ids: [item.id], favorite: !item.isFavorite}).catch(mutationFailed)}
+						onClick={toggleFavorite}
 					/>
 					<DropdownMenu>
 						{/* Tooltip and menu triggers compose onto one real button via asChild */}
@@ -685,27 +767,14 @@ export function ItemViewer() {
 									key={album.id}
 									onSelect={() => item && addToAlbum({id: album.id, ids: [item.id]}).catch(mutationFailed)}
 								>
-									{album.name}
+									<AlbumMenuLabel album={album} />
 								</DropdownMenuItem>
 							))}
 						</DropdownMenuContent>
 					</DropdownMenu>
-					{downloadUrl ? (
-						<DarkTooltip label={t('photos-item.download')} side='bottom'>
-							<a
-								href={downloadUrl}
-								download={item?.fileName}
-								aria-label={t('photos-item.download')}
-								title={t('photos-item.download')}
-								className={lightboxButtonClass}
-							>
-								<Download className='size-5' />
-							</a>
-						</DarkTooltip>
-					) : (
-						<LightboxButton icon={Download} label={t('photos-item.download')} disabled />
-					)}
-					<LightboxButton icon={Trash2} label={t('photos-item.delete')} disabled={!item} onClick={handleDelete} />
+					{downloadAction}
+					<LightboxButton icon={EyeOff} label={t('photos-item.hide')} disabled={!item} onClick={handleHide} />
+					{deleteAction}
 				</>
 			)}
 			<LightboxButton

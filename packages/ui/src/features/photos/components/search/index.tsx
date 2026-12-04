@@ -1,5 +1,5 @@
 import {Search, X} from 'lucide-react'
-import {motion} from 'motion/react'
+import {motion, useReducedMotion} from 'motion/react'
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {useParams} from 'react-router-dom'
@@ -10,7 +10,7 @@ import {suggest, type Suggestion} from '@/features/photos/components/search/sugg
 import {TokenIcon, TokenLabel, tokenLabel} from '@/features/photos/components/search/token-badge'
 import {tokenKey, usePhotosView, type SearchToken} from '@/features/photos/components/view-context'
 import {useAlbums, useLibrarySummary} from '@/features/photos/hooks/use-library'
-import {usePeople} from '@/features/photos/hooks/use-people'
+import {useHiddenPeople, usePeople} from '@/features/photos/hooks/use-people'
 import {usePhotoSources} from '@/features/photos/hooks/use-photo-sources'
 import {useSearchNoteArc} from '@/features/photos/hooks/use-search'
 import {SearchArc} from '@/features/search/search-arc'
@@ -57,22 +57,31 @@ export function useSearchEngaged() {
 // the stage first and the panel unfolds beneath it, already its full size.
 // A field that is already wide (tokens in it, refocused) never animates, so
 // its panel opens at once.
-export function SearchPill() {
+export function SearchPill({rest}: {rest?: number}) {
 	const engaged = useSearchEngaged()
 	const [settled, setSettled] = useState(true)
 	const breakpoint = useBreakpoint()
 	const slim = breakpoint !== 'xl' && breakpoint !== '2xl'
-	const width = engaged ? (slim ? EXPANDED_SLIM_WIDTH : EXPANDED_WIDTH) : slim ? COMPACT_ICON_WIDTH : COMPACT_WIDTH
+	// At rest it is as wide as the bar's room allows: its own width from xl, the
+	// glyph alone below, and wherever the bar has more to hold what the bar
+	// says (`rest`: see useNarrowedRoom), down to the glyph there too
+	const resting = slim
+		? COMPACT_ICON_WIDTH
+		: Math.min(COMPACT_WIDTH, Math.max(COMPACT_ICON_WIDTH, rest ?? COMPACT_WIDTH))
+	const glyph = resting === COMPACT_ICON_WIDTH
+	const width = engaged ? (slim ? EXPANDED_SLIM_WIDTH : EXPANDED_WIDTH) : resting
+	// (Without motion wanted it is the one width or the other)
+	const reduceMotion = useReducedMotion() ?? false
 	return (
 		<motion.div
 			className='shrink-0'
 			initial={false}
 			animate={{width}}
-			transition={{duration: 0.25, ease: EASE_OUT}}
+			transition={reduceMotion ? {duration: 0} : {duration: 0.25, ease: EASE_OUT}}
 			onAnimationStart={() => setSettled(false)}
 			onAnimationComplete={() => setSettled(true)}
 		>
-			<SearchBox variant='bar' expanded={engaged} slim={slim} panelReady={settled} />
+			<SearchBox variant='bar' expanded={engaged} slim={glyph} panelReady={settled} />
 		</motion.div>
 	)
 }
@@ -509,7 +518,15 @@ function useSuggestions(): Suggestion[] {
 	const {data: summary} = useLibrarySummary()
 	const {sources} = usePhotoSources()
 	const {data: albums} = useAlbums()
-	const {people} = usePeople()
+	const {people: shownPeople} = usePeople()
+	const {people: hiddenPeople} = useHiddenPeople()
+	// In Hidden, the people whose photos were hidden first, and then everyone
+	// in People: who is in a hidden photo with them is looked for there too
+	const people = useMemo(() => {
+		if (section !== 'hidden') return shownPeople
+		const first = new Set(hiddenPeople.map(({id}) => id))
+		return [...hiddenPeople, ...shownPeople.filter(({id}) => !first.has(id))]
+	}, [section, shownPeople, hiddenPeople])
 	return useMemo(() => {
 		// On a section whose type is already pinned (Photos, Videos, or any
 		// subKind view) type chips can only contradict the page
@@ -552,17 +569,19 @@ function useSuggestions(): Suggestion[] {
 						count: inLibrary ? summary?.bySource[source.id] : undefined,
 					}))
 		// Freshest albums first for browsing, and never an empty one — a token
-		// that can only find nothing is not worth offering
-		const offeredAlbums = albumId
-			? []
-			: (albums ?? [])
-					.filter((album) => album.count > 0)
-					.sort((a, b) => b.createdAt - a.createdAt)
-					.map((album) => ({
-						id: album.id,
-						name: album.name,
-						count: inLibrary ? album.count : undefined,
-					}))
+		// that can only find nothing is not worth offering. Nor in Hidden,
+		// whose items are in no album's grid.
+		const offeredAlbums =
+			albumId || section === 'hidden'
+				? []
+				: (albums ?? [])
+						.filter((album) => album.count > 0)
+						.sort((a, b) => b.createdAt - a.createdAt)
+						.map((album) => ({
+							id: album.id,
+							name: album.name,
+							count: inLibrary ? album.count : undefined,
+						}))
 		// People by name — a face with no name has nothing to be typed — in the
 		// People page's own order, the most photographed first
 		const offeredPeople = personId

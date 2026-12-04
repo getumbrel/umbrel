@@ -384,18 +384,17 @@ test('extracts oriented photo metadata, capture offset, GPS, and Apple live iden
 		{
 			network: false,
 			gpu: false,
-			readablePaths: [],
+			readablePaths: [{path: '/source', descriptor: expect.any(Number)}],
 			writablePaths: [],
 			memoryLimit: 4 * 1024 ** 3,
 			cpuLimit: 1,
 			user: 'root',
-			readableFile: {descriptor: 3, path: '/source'},
 		},
 		{
 			detached: true,
 			timeout: THUMBNAIL_GENERATION_TIMEOUT_MS,
 			killSignal: 'SIGKILL',
-			stdio: ['ignore', 'pipe', 'pipe', expect.any(Number)],
+			stdio: ['ignore', 'pipe', 'pipe'],
 		},
 	)
 	const arguments_ = vi.mocked(sandboxed).mock.calls[0]![1] as string[]
@@ -670,7 +669,7 @@ test('combines descriptor-backed FFprobe structure with ExifTool video semantics
 		detached: true,
 		timeout: THUMBNAIL_GENERATION_TIMEOUT_MS,
 		killSignal: 'SIGKILL',
-		stdio: ['ignore', 'pipe', 'pipe', expect.any(Number)],
+		stdio: ['ignore', 'pipe', 'pipe'],
 	})
 	const exifToolArguments = argumentsOf('exiftool')
 	expect(exifToolArguments).toEqual(
@@ -700,6 +699,66 @@ test.each([
 	tool('exiftool').mockResolvedValueOnce(exifMetadata() as never)
 
 	await expect(extractMediaMetadata('/home/camcorder.mp4', source.fd)).resolves.toMatchObject(dimensions)
+})
+
+test.each([
+	['a Matroska file and nothing else of a film', false, 'video.mkv', {}, [{codec_type: 'audio'}], {}],
+	['a track of subtitles', true, 'video.mp4', {}, [{codec_type: 'audio'}, {codec_type: 'subtitle'}], {}],
+	['two tracks of sound', true, 'video.mp4', {}, [{codec_type: 'audio'}, {codec_type: 'audio'}], {}],
+	["the name of an episode's release", true, 'Show.S01E02.720p.mp4', {}, [{codec_type: 'audio'}], {}],
+	["the name of a film's release", true, 'Film.2019.1080p.BluRay.x264.AAC.mp4', {}, [{codec_type: 'audio'}], {}],
+	['the name an app gives a film', true, 'Film (2019) WEBDL-1080p.mp4', {}, [{codec_type: 'audio'}], {}],
+	['a name that only says how many lines it has', false, 'wedding 1080p.mp4', {}, [{codec_type: 'audio'}], {}],
+	['a name that a sign of a film is only part of', false, 'websdl remixes.mp4', {}, [{codec_type: 'audio'}], {}],
+	["one track of sound and a camera's data", false, 'video.mp4', {}, [{codec_type: 'audio'}, {codec_type: 'data'}], {}],
+	['a track of subtitles that is not long', false, 'video.mp4', {duration: '1080'}, [{codec_type: 'subtitle'}], {}],
+	[
+		'two tracks of sound and the name of a camera',
+		false,
+		'video.mp4',
+		{},
+		[{codec_type: 'audio'}, {codec_type: 'audio'}],
+		{'Keys:Camera:Make': 'Apple'},
+	],
+	[
+		"the name of an episode's release and the name of a camera",
+		false,
+		'Show.S01E02.720p.mp4',
+		{},
+		[{codec_type: 'audio'}],
+		{'Keys:Camera:Model': 'iPhone 15'},
+	],
+	[
+		'a track of subtitles and where it was shot',
+		false,
+		'video.mp4',
+		{},
+		[{codec_type: 'subtitle'}],
+		{'Composite:Location:GPSLatitude': 51.5, 'Composite:Location:GPSLongitude': -0.1},
+	],
+])('whether a long video with %s is a film: %s', async (_name, film, fileName, format, streams, tags) => {
+	tool('ffprobe').mockResolvedValueOnce({
+		stdout: JSON.stringify({
+			streams: [{codec_type: 'video', width: 1920, height: 1080}, ...streams],
+			format: {duration: '1081', ...format},
+		}),
+	} as never)
+	tool('exiftool').mockResolvedValueOnce(exifMetadata(tags) as never)
+
+	const metadata = await extractMediaMetadata(`/home/${fileName}`, source.fd)
+	expect(metadata.film ?? false).toBe(film)
+})
+
+test('does not take a video for a film when ExifTool could not look for a camera in it', async () => {
+	tool('ffprobe').mockResolvedValueOnce({
+		stdout: JSON.stringify({
+			streams: [{codec_type: 'video', width: 1920, height: 1080}, {codec_type: 'subtitle'}],
+			format: {duration: '1081'},
+		}),
+	} as never)
+	tool('exiftool').mockRejectedValueOnce(new Error('unsupported trailer'))
+
+	await expect(extractMediaMetadata('/home/video.mkv', source.fd)).resolves.not.toHaveProperty('film')
 })
 
 test('extracts common iPhone MOV location, focal length, aperture, and lens VideoKeys', async () => {

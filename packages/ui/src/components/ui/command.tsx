@@ -55,8 +55,9 @@ const CommandDialog = ({children, contentClassName, commandProps, onEscapeKeyDow
 				// Inline, to win over the `pointer-events: auto` Radix sets on the content
 				style={{pointerEvents: 'none'}}
 				className={cn(
-					'cmdk-stage fixed left-1/2 z-[999] flex -translate-x-1/2 flex-col items-center outline-hidden',
-					'top-[calc(16px+var(--safe-top))] max-h-[calc(100dvh-32px-var(--safe-top))] w-full max-w-[calc(100%-32px)] sm:max-w-[720px] lg:top-[calc(8%+var(--safe-top))] lg:max-h-[calc(84dvh-var(--safe-top))]',
+					// Centred in the safe area, and no wider than it
+					'cmdk-stage fixed left-[calc(50%+var(--safe-center-shift))] z-[999] flex -translate-x-1/2 flex-col items-center outline-hidden',
+					'top-[calc(16px+var(--safe-top))] max-h-[calc(100dvh-32px-var(--safe-top))] w-[calc(100%-32px-var(--safe-x))] max-w-[720px] lg:top-[calc(8%+var(--safe-top))] lg:max-h-[calc(84dvh-var(--safe-top))]',
 					contentClassName,
 				)}
 			>

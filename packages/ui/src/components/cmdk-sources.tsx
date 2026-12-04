@@ -24,7 +24,7 @@ import {
 	TRASH_PATH as FILES_TRASH_PATH,
 } from '@/features/files/constants'
 import {useNavigate as useFilesNavigate} from '@/features/files/hooks/use-navigate'
-import {getLastFilesPath} from '@/features/files/utils/last-files-path'
+import {getFilesEntryPath} from '@/features/files/utils/last-files-path'
 import {useMachinesCmdkEntries} from '@/features/machines/cmdk-entries'
 import type {Item as PhotoItem} from '@/features/photos/hooks/use-items'
 import {takenAtClock} from '@/features/photos/utils/taken-at'
@@ -674,7 +674,7 @@ export function useCmdkEntries(): CmdkEntry[] | null {
 				// We need a better approach to track the last visited path (possibly scroll position too?)
 				// inside every page. We do this right now for the File app because it's has the most
 				// UX-advantage (eg. user accidentally clicking close while they're in a deeply nested path)
-				onSelect: () => navigate(getLastFilesPath(userId) || files.systemAppTo),
+				onSelect: () => navigate(getFilesEntryPath(userQ.data)),
 			},
 			filesEntry('recents', t('files-sidebar.recents'), FILES_RECENTS_PATH),
 			filesEntry('apps', t('files-sidebar.apps'), FILES_APPS_PATH),

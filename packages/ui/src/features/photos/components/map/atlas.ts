@@ -61,6 +61,28 @@ export function useAtlas() {
 	return atlas
 }
 
+// Where a point is, as far as the atlas can say: its country (the one whose
+// outline holds it, else the one of a town close by), and the nearest town
+// with its region when there is one within reach. What the names below are
+// made of, and what Years and Months tell a trip from home by.
+export function locate(atlas: OfflineMapData, lat: number, lng: number) {
+	let nearest: {place: Place; distance: number} | undefined
+	for (const place of atlas.p) {
+		const distance = haversineKm(lat, lng, place[1], place[0])
+		if (!nearest || distance < nearest.distance) nearest = {place, distance}
+	}
+
+	const country = atlas.c.find(([, , bounds, rings]) => pointInPolygon([lng, lat], bounds, rings))
+	const town = nearest && nearest.distance <= 180 ? nearest.place : undefined
+	return {
+		iso2: country?.[1] || (nearest?.distance !== undefined && nearest.distance <= 250 ? nearest.place[4] : ''),
+		// The atlas's own name for the country, for a locale that has none
+		country: country?.[0] ?? '',
+		town: town?.[2],
+		region: town?.[3],
+	}
+}
+
 // A place's name, as finely as asked: the nearest town with its region and
 // country (the inspector), the town and country (the map, close in), or the
 // country alone (the map, further out)
@@ -71,20 +93,12 @@ export function locationName(
 	locale: string,
 	detail: 'full' | 'city' | 'country' = 'full',
 ) {
-	let nearest: {place: Place; distance: number} | undefined
-	for (const place of atlas.p) {
-		const distance = haversineKm(lat, lng, place[1], place[0])
-		if (!nearest || distance < nearest.distance) nearest = {place, distance}
-	}
-
-	const country = atlas.c.find(([, , bounds, rings]) => pointInPolygon([lng, lat], bounds, rings))
-	const countryCode =
-		country?.[1] || (nearest?.distance !== undefined && nearest.distance <= 250 ? nearest.place[4] : '')
-	const countryName = countryDisplayName(countryCode, locale) || country?.[0] || ''
+	const {iso2, country, town, region} = locate(atlas, lat, lng)
+	const countryName = countryDisplayName(iso2, locale) || country
 	const parts: string[] = []
-	if (detail !== 'country' && nearest && nearest.distance <= 180) {
-		parts.push(nearest.place[2])
-		if (detail === 'full' && nearest.place[3] && nearest.place[3] !== nearest.place[2]) parts.push(nearest.place[3])
+	if (detail !== 'country' && town !== undefined) {
+		parts.push(town)
+		if (detail === 'full' && region && region !== town) parts.push(region)
 	}
 	if (countryName && !parts.includes(countryName)) parts.push(countryName)
 	return parts.join(', ')

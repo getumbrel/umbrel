@@ -59,6 +59,37 @@ type SmartData = {
 	smartStatus: 'healthy' | 'unhealthy' | 'unknown'
 }
 
+// The NVMe critical warning bit a drive sets while it is hotter (or colder) than its threshold
+const NVME_CRITICAL_WARNING_TEMPERATURE = 0x02
+
+// Read the values we use out of smartctl's JSON output
+export function parseSmartData(data: any): SmartData {
+	// Temperature is reported directly in Celsius
+	let temperature: number | undefined
+	if (typeof data.temperature?.current === 'number') {
+		temperature = data.temperature.current
+	}
+
+	// NVMe drives report percentage_used in their SMART health log
+	let lifetimeUsed: number | undefined
+	if (typeof data.nvme_smart_health_information_log?.percentage_used === 'number') {
+		lifetimeUsed = data.nvme_smart_health_information_log.percentage_used
+	}
+
+	// Overall health assessment. For NVMe smartctl fails it when any critical warning bit is set,
+	// and one of those bits only says the drive is too hot right now and clears once it cools. That
+	// isn't a failing drive and the temperature is reported on its own, so we read the bits
+	// ourselves and leave that one out.
+	const criticalWarning = data.nvme_smart_health_information_log?.critical_warning
+	const failed =
+		typeof criticalWarning === 'number'
+			? (criticalWarning & ~NVME_CRITICAL_WARNING_TEMPERATURE) !== 0
+			: data.smart_status?.passed === false
+	const smartStatus = failed ? 'unhealthy' : 'healthy'
+
+	return {temperature, lifetimeUsed, smartStatus}
+}
+
 // Get SMART data for any device using smartctl
 async function getSmartData(devicePath: string): Promise<SmartData> {
 	try {
@@ -66,24 +97,7 @@ async function getSmartData(devicePath: string): Promise<SmartData> {
 		// so it can return non-zero even on success. We need to accept any exit code and parse
 		// the JSON output regardless.
 		const {stdout} = await $({reject: false})`smartctl -a ${devicePath} --json`
-		const data = JSON.parse(stdout)
-
-		// Temperature is reported directly in Celsius
-		let temperature: number | undefined
-		if (typeof data.temperature?.current === 'number') {
-			temperature = data.temperature.current
-		}
-
-		// NVMe drives report percentage_used in their SMART health log
-		let lifetimeUsed: number | undefined
-		if (typeof data.nvme_smart_health_information_log?.percentage_used === 'number') {
-			lifetimeUsed = data.nvme_smart_health_information_log.percentage_used
-		}
-
-		// Overall health assessment
-		const smartStatus = data.smart_status?.passed === false ? 'unhealthy' : 'healthy'
-
-		return {temperature, lifetimeUsed, smartStatus}
+		return parseSmartData(JSON.parse(stdout))
 	} catch {
 		return {smartStatus: 'unknown'}
 	}

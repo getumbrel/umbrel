@@ -5,7 +5,7 @@ import {LivePhotoIcon} from '@/features/photos/components/live-photo-icon'
 import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
 import {SourceIcon} from '@/features/photos/components/sources/source-icon'
 import type {SearchToken} from '@/features/photos/components/view-context'
-import {usePeople} from '@/features/photos/hooks/use-people'
+import {useHiddenPeople, usePeople} from '@/features/photos/hooks/use-people'
 import {usePhotoSources} from '@/features/photos/hooks/use-photo-sources'
 import {cn} from '@/lib/utils'
 
@@ -37,15 +37,17 @@ export function TokenIcon({token, className, size = 14}: {token: SearchToken; cl
 // The same device artwork the sidebar shows for this source
 function SearchSourceIcon({id, size}: {id: string; size: number}) {
 	const {sources} = usePhotoSources()
-	const type = sources.find((source) => source.id === id)?.type
-	if (!type) return null
-	return <SourceIcon type={type} size={size} />
+	const source = sources.find((source) => source.id === id)
+	if (!source) return null
+	return <SourceIcon type={source.type} accountId={source.accountId} size={size} />
 }
 
 // The person's own face; a quiet circle until the people list has it
 function SearchPersonAvatar({id, size}: {id: string; size: number}) {
 	const {people} = usePeople()
-	const person = people.find((candidate) => candidate.id === id)
+	// (someone whose photos are all hidden is only among the people there)
+	const {people: hiddenPeople} = useHiddenPeople()
+	const person = [...people, ...hiddenPeople].find((candidate) => candidate.id === id)
 	if (!person) return <span className='shrink-0 rounded-full bg-white/10' style={{width: size, height: size}} />
 	return <PersonAvatar person={person} size={size} />
 }

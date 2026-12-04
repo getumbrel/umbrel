@@ -3,7 +3,7 @@
 import {QueryClient, QueryClientProvider, QueryObserver, type InfiniteData} from '@tanstack/react-query'
 import {act} from 'react'
 import {createRoot, type Root} from 'react-dom/client'
-import {MemoryRouter} from 'react-router-dom'
+import {MemoryRouter, Route, Routes} from 'react-router-dom'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 
 import {moveActivity} from './move-activity'
@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
 	list: vi.fn(),
 	summary: undefined as unknown,
 	invalidateSummary: vi.fn(),
+	setHidden: vi.fn<(input: {ids: string[]; hidden: boolean}) => Promise<boolean>>(),
+	hiddenStatus: undefined as unknown,
 }))
 
 vi.mock('@/features/photos/components/view-context', () => ({usePhotosView: () => ({})}))
@@ -24,18 +26,27 @@ vi.mock('@/trpc/trpc', () => ({
 	trpcClient: {photos: {items: {list: {query: mocks.list}}}},
 	trpcReact: {
 		useUtils: () => ({
-			client: {photos: {items: {delete: {mutate: mocks.remove}}}},
+			client: {photos: {items: {delete: {mutate: mocks.remove}, setHidden: {mutate: mocks.setHidden}}}},
 			photos: {
 				library: {
 					summary: {
 						invalidate: mocks.invalidateSummary,
-						setData: (_input: undefined, update: (summary: unknown) => unknown) => {
-							mocks.summary = update(mocks.summary)
+						// (One summary for each way the library is looked at: this is the whole of it)
+						setData: (input: {mine?: boolean} | undefined, update: (summary: unknown) => unknown) => {
+							if (input === undefined) mocks.summary = update(mocks.summary)
 						},
 					},
 				},
-				albums: {list: {setData: vi.fn()}},
+				albums: {list: {setData: vi.fn()}, invalidate: vi.fn()},
 				items: {get: {invalidate: vi.fn()}},
+				hidden: {
+					status: {
+						invalidate: vi.fn(),
+						setData: (_input: undefined, status: unknown) => {
+							mocks.hiddenStatus = status
+						},
+					},
+				},
 			},
 		}),
 	},
@@ -69,19 +80,27 @@ beforeEach(() => {
 		bySubKind: {live: 0, panorama: 0, screenshot: 0, spherical: 0},
 		months: [{year: 2024, month: 6, count: 6000}],
 	}
+	mocks.hiddenStatus = undefined
 	container = document.createElement('div')
 	document.body.appendChild(container)
 	root = createRoot(container)
+	render('/photos')
+})
+
+function render(path: string) {
 	act(() =>
 		root.render(
 			<QueryClientProvider client={client}>
-				<MemoryRouter initialEntries={['/photos']}>
-					<Probe />
+				<MemoryRouter key={path} initialEntries={[path]}>
+					<Routes>
+						<Route path='/photos' element={<Probe />} />
+						<Route path='/photos/:section' element={<Probe />} />
+					</Routes>
 				</MemoryRouter>
 			</QueryClientProvider>,
 		),
 	)
-})
+}
 
 afterEach(() => {
 	act(() => root.unmount())
@@ -136,11 +155,11 @@ it('carries on past what the server cannot delete, shows it again and hands it b
 		staleTime: Infinity,
 	}).subscribe(() => {})
 	try {
-		let result!: {failed: string[]}
+		let result!: {failed: string[]; kept: number}
 		await act(async () => {
 			result = await actions.deleteItems({ids: library})
 		})
-		expect(result).toEqual({failed: [stuck]})
+		expect(result).toEqual({failed: [stuck], kept: 0})
 		expect(deleted.size).toBe(5999)
 		await vi.waitFor(() => expect(listed()).toBe(1))
 		expect(moveActivity.isRunning()).toBe(false)
@@ -173,6 +192,47 @@ it('fails as a whole, and reads the list back, when the server takes none of it'
 	}
 })
 
+const hiddenKey = [['photos', 'items', 'list'], {input: {filter: {hidden: true}, limit: 200}, type: 'infinite'}]
+const listedIn = (queryKey: unknown[]) => client.getQueryData<InfiniteData<ItemsPage>>(queryKey)!.pages[0]!
+
+it('hides items out of every list and the library’s counts, and says Hidden holds something', async () => {
+	mocks.setHidden.mockResolvedValue(true)
+	const hiding = library.slice(0, 10)
+	await act(async () => {
+		await actions.setHidden({ids: hiding, hidden: true})
+	})
+	expect(mocks.setHidden).toHaveBeenCalledWith({ids: hiding, hidden: true})
+	expect(listedIn(key).items).toHaveLength(5990)
+	expect(listedIn(key).total).toBe(5990)
+	expect((mocks.summary as Summary).counts).toMatchObject({items: 5990, photos: 5990, deleted: 0})
+	expect(mocks.hiddenStatus).toEqual({hasItems: true})
+})
+
+it('unhides items out of Hidden’s list alone, and back into the counts', async () => {
+	mocks.setHidden.mockResolvedValue(true)
+	const hidden = ['hidden-0', 'hidden-1', 'hidden-2']
+	client.setQueryData(hiddenKey, {pages: [page(hidden)], pageParams: [null]})
+	render('/photos/hidden')
+	await act(async () => {
+		await actions.setHidden({ids: hidden.slice(0, 2), hidden: false})
+	})
+	expect(listedIn(hiddenKey).items.map((item) => item.id)).toEqual(['hidden-2'])
+	expect(listedIn(hiddenKey).total).toBe(1)
+	expect(listedIn(key).items).toHaveLength(6000)
+	expect((mocks.summary as Summary).counts).toMatchObject({items: 6002, photos: 6002})
+})
+
+it('counts what is deleted from Hidden into the Trash without taking it from the library', async () => {
+	mocks.remove.mockResolvedValue(1)
+	client.setQueryData(hiddenKey, {pages: [page(['hidden-0'])], pageParams: [null]})
+	render('/photos/hidden')
+	await act(async () => {
+		await actions.deleteItems({ids: ['hidden-0']})
+	})
+	expect(listedIn(hiddenKey).items).toHaveLength(0)
+	expect((mocks.summary as Summary).counts).toMatchObject({items: 6000, photos: 6000, deleted: 1})
+})
+
 it('takes a deleted item out of a search that found it, whichever shape its answer is cached in', async () => {
 	mocks.remove.mockImplementation(async ({ids}) => ids.length)
 	const found = (...ids: string[]) => ({
@@ -196,4 +256,36 @@ it('takes a deleted item out of a search that found it, whichever shape its answ
 	expect(pages.map((answer) => answer.total)).toEqual([2, 2])
 	expect(idsOf(client.getQueryData<Answer>(whole)!)).toEqual(['item-1', 'item-3'])
 	expect(listed()).toBe(5999)
+})
+
+it("deletes only what is the account's own, and leaves what others share where it is", async () => {
+	mocks.remove.mockImplementation(async ({ids}) => ids.length)
+	// Two of the library are someone else's photos, shared with this account
+	const shared = ['item-10', 'item-20']
+	client.setQueryData<InfiniteData<ItemsPage>>(key, (data) => ({
+		...data!,
+		pages: data!.pages.map((entry) => ({
+			...entry,
+			items: entry.items.map((item) => (shared.includes(item.id) ? {...item, sharedBy: 'sarah'} : item)),
+		})),
+	}))
+	let result!: {failed: string[]; kept: number}
+	await act(async () => {
+		result = await actions.deleteItems({ids: ['item-9', 'item-10', 'item-11', 'item-20']})
+	})
+	// The server is only asked for the account's own, and how many were kept is handed back
+	expect(mocks.remove.mock.calls.map(([input]) => input.ids)).toEqual([['item-9', 'item-11']])
+	expect(result).toEqual({failed: [], kept: 2})
+	expect(listed()).toBe(5998)
+	expect((mocks.summary as Summary).counts).toMatchObject({items: 5998, deleted: 2})
+
+	// Nothing of one's own among them: nothing is asked of the server at all
+	mocks.remove.mockClear()
+	await act(async () => {
+		result = await actions.deleteItems({ids: shared})
+	})
+	expect(mocks.remove).not.toHaveBeenCalled()
+	expect(result).toEqual({failed: [], kept: 2})
+	expect(listed()).toBe(5998)
+	expect(moveActivity.isRunning()).toBe(false)
 })

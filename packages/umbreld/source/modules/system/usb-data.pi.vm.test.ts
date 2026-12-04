@@ -195,6 +195,23 @@ findmnt -n -o SOURCE --target '${hookPath}' | tail -n 1 > '${bootMarkerPath}'
 			const uuidAfterReboot = (await umbreld.vm.ssh('lsblk -no UUID /dev/disk/by-label/umbrel')).trim()
 			expect(uuidAfterReboot).toBe(uuidBeforeReboot)
 
+			// SSH takes the owner's settings and password from the USB installation,
+			// so it first started in this boot once that was mounted
+			const mountedAt = Number(
+				await umbreld.vm.ssh(
+					'systemctl show --property ExecMainExitTimestampMonotonic --value umbrel-external-storage.service',
+				),
+			)
+			const sshFirstStarted = JSON.parse(
+				(
+					await umbreld.vm.sshAsRoot(
+						`journalctl --boot --unit ssh.service --grep 'Starting ssh.service' --output json | head -n 1`,
+					)
+				).trim(),
+			) as {__MONOTONIC_TIMESTAMP: string}
+			expect(mountedAt).toBeGreaterThan(0)
+			expect(Number(sshFirstStarted.__MONOTONIC_TIMESTAMP)).toBeGreaterThan(mountedAt)
+
 			await umbreld.login()
 			const homeListing = await umbreld.client.files.list.query({path: '/Home'})
 			expect(homeListing.files).toContainEqual(expect.objectContaining({name: 'created-before-reboot'}))

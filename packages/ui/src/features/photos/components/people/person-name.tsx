@@ -3,8 +3,9 @@ import {useTranslation} from 'react-i18next'
 
 import {Popover, PopoverAnchor, PopoverContent} from '@/components/ui/popover'
 import {toast} from '@/components/ui/toast'
+import {confirmMerge} from '@/features/photos/components/people/merge-confirm'
+import {failMergeFlight, startMergeFlight} from '@/features/photos/components/people/merge-flight'
 import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
-import {useConfirmMerge} from '@/features/photos/components/people/use-confirm-merge'
 import {findNamesake, usePeople, usePeopleActions, type Person} from '@/features/photos/hooks/use-people'
 import {cn} from '@/lib/utils'
 
@@ -37,47 +38,16 @@ export function PersonName({
 	className?: string
 }) {
 	const {t} = useTranslation()
-	const {people} = usePeople()
-	const {renamePerson, mergePeople} = usePeopleActions()
-	const confirmMerge = useConfirmMerge()
 	const [editingState, setEditingState] = useState(false)
 	const editing = editingProp ?? editingState
 	const setEditing = (next: boolean) => {
 		setEditingState(next)
 		onEditingChange?.(next)
 	}
-	const [draft, setDraft] = useState('')
-	const inputRef = useRef<HTMLInputElement>(null)
-	const popoverRef = useRef<HTMLDivElement>(null)
-	// Each edit starts from the name as it stands — decided as the edit
-	// begins, in render: set from an effect, the field would show the last
-	// edit's leftovers for a frame first — selected, ready to replace
-	const [wasEditing, setWasEditing] = useState(false)
-	if (editing !== wasEditing) {
-		setWasEditing(editing)
-		if (editing) setDraft(person.name ?? '')
-	}
-	useEffect(() => {
-		if (!editing) return
-		inputRef.current?.focus()
-		inputRef.current?.select()
-	}, [editing])
 
-	const namesake = editing ? findNamesake(people, draft, person.id) : undefined
-	const failed = () => toast.error(t('photos-selection.failed'), {area: 'photos'})
-	const rename = () => {
-		const name = draft.trim()
-		setEditing(false)
-		if (name !== (person.name ?? '')) renamePerson({id: person.id, name}).catch(failed)
-	}
-	const merge = async (into: Person) => {
-		setEditing(false)
-		if (!(await confirmMerge(2, into))) return
-		mergePeople({into: into.id, ids: [person.id]})
-			.then(() => onMerged?.(into.id))
-			.catch(failed)
-	}
-
+	// The label is all a name is until it is edited: everything the field
+	// needs (everyone's names, to offer a merge; the changes it can make) is
+	// the field's, and is not set up under every face in a grid of them
 	if (!editing)
 		return (
 			<button
@@ -98,6 +68,64 @@ export function PersonName({
 		)
 
 	return (
+		<NameField
+			person={person}
+			align={align}
+			className={className}
+			onMerged={onMerged}
+			onDone={() => setEditing(false)}
+		/>
+	)
+}
+
+// The name being edited: there from the moment the edit begins, starting
+// from the name as it stands, selected and ready to replace
+function NameField({
+	person,
+	align,
+	className,
+	onMerged,
+	onDone,
+}: {
+	person: Pick<Person, 'id' | 'name'>
+	align: 'center' | 'left'
+	className?: string
+	onMerged?: (intoId: string) => void
+	onDone: () => void
+}) {
+	const {t} = useTranslation()
+	const {people} = usePeople()
+	const {renamePerson, mergePeople} = usePeopleActions()
+	const [draft, setDraft] = useState(person.name ?? '')
+	const inputRef = useRef<HTMLInputElement>(null)
+	const popoverRef = useRef<HTMLDivElement>(null)
+	useEffect(() => {
+		inputRef.current?.focus()
+		inputRef.current?.select()
+	}, [])
+
+	const namesake = findNamesake(people, draft, person.id)
+	const failed = () => toast.error(t('photos-selection.failed'), {area: 'photos'})
+	const rename = () => {
+		const name = draft.trim()
+		onDone()
+		if (name !== (person.name ?? '')) renamePerson({id: person.id, name}).catch(failed)
+	}
+	const merge = async (into: Person) => {
+		onDone()
+		// (Their face comes from the list: all a name is given of them is who they are)
+		const joining = people.find((other) => other.id === person.id) ?? person
+		if (!(await confirmMerge({people: [joining, into], into: into.id}))) return
+		startMergeFlight({into: into.id, ids: [person.id]})
+		mergePeople({into: into.id, ids: [person.id]})
+			.then(() => onMerged?.(into.id))
+			.catch(() => {
+				failMergeFlight()
+				failed()
+			})
+	}
+
+	return (
 		<Popover open={namesake !== undefined}>
 			<PopoverAnchor asChild>
 				<input
@@ -113,7 +141,7 @@ export function PersonName({
 						// that ends a composition is not composing, but gives it this code.)
 						if (event.nativeEvent.isComposing || event.keyCode === 229) return
 						if (event.key === 'Enter') rename()
-						else if (event.key === 'Escape') setEditing(false)
+						else if (event.key === 'Escape') onDone()
 					}}
 					onBlur={(event) => {
 						// Another window looked at is not the name left: it is still being typed
@@ -121,7 +149,7 @@ export function PersonName({
 						// Into the merge offer is not away from the name
 						if (popoverRef.current?.contains(event.relatedTarget)) return
 						// Leaving with a duplicate typed decides nothing: the offer was not taken
-						if (namesake) setEditing(false)
+						if (namesake) onDone()
 						else rename()
 					}}
 					placeholder={t('photos-people.name-placeholder')}
@@ -143,9 +171,10 @@ export function PersonName({
 					sideOffset={8}
 					onOpenAutoFocus={(event) => event.preventDefault()}
 					onCloseAutoFocus={(event) => event.preventDefault()}
-					className='flex w-auto items-center gap-2.5 rounded-full py-1.5 pr-1.5 pl-2'
+					className='flex w-auto items-center gap-2.5 rounded-full py-1.5 pr-1.5 pl-1.5'
 				>
-					<PersonAvatar person={namesake} size={24} />
+					{/* Large enough to be sure it is them: a merge cannot be undone */}
+					<PersonAvatar person={namesake} size={36} />
 					<span className='text-13 whitespace-nowrap text-white/90'>
 						{t('photos-people.merge-with', {name: namesake.name})}
 					</span>

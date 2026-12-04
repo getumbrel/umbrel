@@ -10,6 +10,7 @@ import got from 'got'
 import {afterAll, beforeAll, beforeEach, describe, expect, test, vi} from 'vitest'
 
 import type Umbreld from '../../index.ts'
+import {heldFiles} from '../test-utilities/held-files.ts'
 import {Blake3Hasher} from '../files/blake3.ts'
 import UploadDiskPreflight from '../server/upload-disk-preflight.ts'
 import temporaryDirectory from '../utilities/temporary-directory.ts'
@@ -23,13 +24,20 @@ const fileDurability = vi.hoisted(() => ({syncedPaths: [] as string[], failSyncP
 vi.mock('node:fs/promises', async (importOriginal) => {
 	const original = await importOriginal<typeof import('node:fs/promises')>()
 	const {Writable} = await import('node:stream')
+	const {constants} = await import('node:fs')
 	const originalOpen = original.open
 	return {
 		...original,
 		open: async (...args: Parameters<typeof originalOpen>) => {
 			const file = await originalOpen(...args)
-			const path = String(args[0])
-			const code = fileWriteFailure.code
+			// An upload is written through the directory it goes in, held open,
+			// which names its files through a descriptor. What matters here is
+			// where the file is.
+			const openedAt = String(args[0])
+			const path = openedAt.startsWith('/proc/self/fd/') ? await original.realpath(openedAt) : openedAt
+			// Only writing the upload fails, not holding its directory
+			const written = typeof args[1] === 'number' && (args[1] & constants.O_WRONLY) !== 0
+			const code = written ? fileWriteFailure.code : undefined
 			if (!code) {
 				const sync = file.sync.bind(file)
 				file.sync = async () => {
@@ -231,6 +239,10 @@ describe('photo backup API', () => {
 			claimBackupResources,
 		}
 		const files = {
+			...heldFiles(
+				() => mediaDirectory,
+				(path) => path.replace('/Home', mediaDirectory),
+			),
 			virtualToSystemPath: async (path: string) => path.replace('/Home', mediaDirectory),
 			authorizeWritableDestinationSystemPath: async (path: string) => path,
 			systemToVirtualPath: (path: string) => path.replace(mediaDirectory, '/Home'),

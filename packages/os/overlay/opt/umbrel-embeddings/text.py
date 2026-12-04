@@ -12,13 +12,12 @@ serving.py for how this listens).
 """
 
 import argparse
-import os
 
 import numpy as np
 import onnxruntime
 
 from pictures import decode, scaled, warp
-from serving import serve
+from serving import background_threads, serve
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--detector', required=True)
@@ -64,8 +63,8 @@ MIN_SCORE = 0.5
 MIN_LETTERS = 4
 
 options = onnxruntime.SessionOptions()
-# A quarter of the cores, as the face models have and for the same reason (see faces.py)
-options.intra_op_num_threads = max(1, len(os.sched_getaffinity(0)) // 4)
+# As many threads as the face models have (see serving.py)
+options.intra_op_num_threads = background_threads()
 # A picture is read a line at a time, in many short runs. Left to, the threads
 # spin between them while they wait for the next (see faces.py).
 options.add_session_config_entry('session.intra_op.allow_spinning', '0')

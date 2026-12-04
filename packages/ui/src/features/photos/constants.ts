@@ -16,6 +16,7 @@ export const PHOTOS_SECTIONS = [
 	'panoramas',
 	'screenshots',
 	'360',
+	'hidden',
 	'deleted',
 	'sources',
 	'albums',
@@ -51,10 +52,11 @@ export const SECTION_FILTERS = {
 	panoramas: {subKind: 'panorama'},
 	screenshots: {subKind: 'screenshot'},
 	'360': {subKind: 'spherical'},
+	hidden: {hidden: true},
 	deleted: {deleted: true},
 } as const satisfies Record<
 	string,
-	{kind?: 'photo' | 'video'; subKind?: PhotoSubKind; favorite?: boolean; deleted?: boolean}
+	{kind?: 'photo' | 'video'; subKind?: PhotoSubKind; favorite?: boolean; hidden?: boolean; deleted?: boolean}
 >
 export type FilterSection = keyof typeof SECTION_FILTERS
 export const isFilterSection = (section: string | undefined): section is FilterSection =>

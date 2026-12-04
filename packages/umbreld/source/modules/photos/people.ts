@@ -21,6 +21,23 @@ import type {PhotoPerson, PhotoPersonFace, PhotoPersonSuggestion} from './types.
 // `suggestions` offers; mixing two people into one cannot be repaired without
 // going through every picture.
 //
+// Two things about a face are kept beside who it belongs to, copied from the
+// face when it is placed and never changing after: how clear it is (how sure
+// the detector is of it, times how much of the picture it fills) and, for a
+// face in a video, when in it. Someone's clearest faces are then the first
+// few of an index, and telling who is in a frame together reads no face.
+// The faces themselves each carry a 2 KB embedding, and going to them for
+// every face of every person made listing people take seconds. A face that
+// has neither yet (its content gone, and its faces with it, when they were
+// first kept) stands for nobody until its faces are there again.
+//
+// A person is hidden in two ways that have nothing to do with each other.
+// `is_hidden` keeps their face out of People and leaves the library as it is.
+// `hides_photos` keeps everything they are in in Hidden (see repository.ts
+// setPeoplePhotosHidden): what they are in when it is set, and what they are
+// recognised in afterwards, as their face is placed. That is once for each
+// content, so what the user brings back by hand stays back.
+//
 // The similarities are cosines between buffalo_l (ArcFace) embeddings, where
 // pictures of one person mostly score 0.4 to 0.8 and of two people rarely
 // above 0.25. They were set by matching, on the same pairs of faces, the
@@ -31,10 +48,12 @@ const SAME_PERSON = 0.38
 // and one who has only been seen a few times this much. With little to go on
 // an average is one or two faces, and whoever joins it shapes who it becomes.
 const SAME_NEW_PERSON = 0.46
-// A person is someone seen at least this often, in more than one picture.
-// Everyone seen less is a stranger in the background, kept but not shown.
+// A person is someone seen at least this often, in at least this many
+// pictures. A video is looked at in several frames, and whoever is in a few
+// of them has still only been seen once. Everyone seen less is a stranger in
+// the background, kept but not shown.
 const MIN_FACES = 3
-const MIN_ITEMS = 2
+const MIN_ITEMS = 3
 // What the detector is this unsure of, or finds this small, is too often not
 // a face or too little of one to tell whose: it belongs to nobody
 const MIN_FACE_SCORE = 0.6
@@ -71,6 +90,26 @@ export function facesAvailable(database: Database) {
 
 type Average = {sum: Float32Array; faces: number}
 
+// Summed four abreast. One sum waits for itself between every two numbers,
+// which made this half as fast, and it is run for every voter with every
+// named person (see votesOf).
+function dot(first: Float32Array, second: Float32Array) {
+	let a = 0
+	let b = 0
+	let c = 0
+	let d = 0
+	const length = second.length
+	let index = 0
+	for (; index + 3 < length; index += 4) {
+		a += first[index] * second[index]
+		b += first[index + 1] * second[index + 1]
+		c += first[index + 2] * second[index + 2]
+		d += first[index + 3] * second[index + 3]
+	}
+	for (; index < length; index++) a += first[index] * second[index]
+	return a + b + (c + d)
+}
+
 function similarity(face: Float32Array, {sum}: Average) {
 	let dot = 0
 	let length = 0
@@ -86,14 +125,20 @@ function add(average: Average, face: Float32Array) {
 	average.faces++
 }
 
-// Every person of an account with the average of their faces
-function averages(database: Database, accountId: string) {
+// Every person of an account with the average of their faces, or only
+// those with a `named` person: every face averaged is its embedding read
+function averages(database: Database, accountId: string, named = false) {
 	const people = new Map<string, Average>()
 	const faces = database
 		.prepare(
-			`SELECT assigned.person_id AS personId, face.embedding FROM umbrel.photos_faces AS assigned
-			JOIN embeddings.faces AS face ON face.hash = assigned.content_hash AND face.face = assigned.face
-			WHERE assigned.account_id = ? AND assigned.person_id IS NOT NULL`,
+			named
+				? `SELECT assigned.person_id AS personId, face.embedding FROM umbrel.photos_people AS person
+					JOIN umbrel.photos_faces AS assigned ON assigned.person_id = person.id
+					JOIN embeddings.faces AS face ON face.hash = assigned.content_hash AND face.face = assigned.face
+					WHERE person.account_id = ? AND person.name IS NOT NULL`
+				: `SELECT assigned.person_id AS personId, face.embedding FROM umbrel.photos_faces AS assigned
+					JOIN embeddings.faces AS face ON face.hash = assigned.content_hash AND face.face = assigned.face
+					WHERE assigned.account_id = ? AND assigned.person_id IS NOT NULL`,
 		)
 		.iterate(accountId) as Iterable<{personId: string; embedding: Buffer}>
 	for (const {personId, embedding} of faces) {
@@ -120,43 +165,86 @@ export class PeopleAssigner {
 		this.#accounts.clear()
 	}
 
-	// Resolves to the accounts whose people changed
+	// Resolves to the accounts whose people changed, and to what was placed
+	// just now in front of someone whose photos are hidden, by account
 	assign(database: Database, hashes: Buffer[]) {
 		const accounts = database.prepare("SELECT DISTINCT owner_id FROM index_roots WHERE kind = 'home'").pluck().all()
+		const hides = database
+			.prepare(
+				`SELECT EXISTS (SELECT 1 FROM umbrel.photos_faces AS assigned
+					JOIN umbrel.photos_people AS person ON person.id = assigned.person_id
+					WHERE assigned.account_id = ? AND assigned.content_hash = ? AND person.hides_photos = 1)`,
+			)
+			.pluck()
 		const changed = new Set<string>()
+		const toHide = new Map<string, Buffer[]>()
 		for (const hash of hashes) {
 			for (const accountId of accounts as string[]) {
-				if (this.#assignContent(database, accountId, hash)) changed.add(accountId)
+				const assigned = this.#assignContent(database, accountId, hash)
+				if (assigned) changed.add(accountId)
+				if (assigned !== 'placed' || !hides.get(accountId, hash)) continue
+				const hidden = toHide.get(accountId)
+				if (hidden) hidden.push(hash)
+				else toHide.set(accountId, [hash])
 			}
 		}
-		return [...changed]
+		return {changed: [...changed], toHide}
 	}
 
 	// Contents with faces that an account has in its library and has not
 	// placed: the ones missed when a model finished while nobody was told, or
-	// that arrived in a second account after the first
+	// that arrived in a second account after the first. And the ones it has
+	// placed with nothing kept beside a face that is there to copy it from:
+	// placed before any of that was kept, when the faces could not be read.
 	unassigned(database: Database, limit: number) {
 		return database
 			.prepare(
 				`SELECT DISTINCT item.content_hash FROM photos_library_items AS item
 				WHERE item.root_kind = 'home'
 					AND EXISTS (SELECT 1 FROM embeddings.faces AS face WHERE face.hash = item.content_hash)
-					AND NOT EXISTS (SELECT 1 FROM umbrel.photos_faces AS assigned
-						WHERE assigned.account_id = item.account_id AND assigned.content_hash = item.content_hash)
+					AND (
+						NOT EXISTS (SELECT 1 FROM umbrel.photos_faces AS assigned
+							WHERE assigned.account_id = item.account_id AND assigned.content_hash = item.content_hash)
+						OR EXISTS (SELECT 1 FROM umbrel.photos_faces AS assigned
+							JOIN embeddings.faces AS face ON face.hash = assigned.content_hash AND face.face = assigned.face
+							WHERE assigned.account_id = item.account_id AND assigned.content_hash = item.content_hash
+								AND assigned.clarity IS NULL)
+					)
 				LIMIT ?`,
 			)
 			.pluck()
 			.all(limit) as Buffer[]
 	}
 
-	#assignContent(database: Database, accountId: string, hash: Buffer) {
+	// Resolves to whether its faces were placed, or ones placed before were
+	// given what is kept beside them
+	#assignContent(database: Database, accountId: string, hash: Buffer): 'placed' | 'described' | undefined {
 		const inLibrary = database
 			.prepare("SELECT 1 FROM photos_library_items WHERE account_id = ? AND content_hash = ? AND root_kind = 'home'")
 			.get(accountId, hash)
 		const placed = database
 			.prepare('SELECT 1 FROM umbrel.photos_faces WHERE account_id = ? AND content_hash = ? LIMIT 1')
 			.get(accountId, hash)
-		if (!inLibrary || placed) return false
+		if (!inLibrary) return
+		// Placed already. Those of its faces placed while there was nothing to
+		// copy from (see the migration that added what is kept beside them) are
+		// given theirs, now that there is.
+		if (placed) {
+			const described =
+				database
+					.prepare(
+						`UPDATE umbrel.photos_faces SET (clarity, at_ms) = (
+							SELECT face.score * face.width * face.height, face.at_ms FROM embeddings.faces AS face
+							WHERE face.hash = photos_faces.content_hash AND face.face = photos_faces.face
+						)
+						WHERE account_id = ? AND content_hash = ? AND clarity IS NULL AND EXISTS (
+							SELECT 1 FROM embeddings.faces AS face
+							WHERE face.hash = photos_faces.content_hash AND face.face = photos_faces.face
+						)`,
+					)
+					.run(accountId, hash).changes > 0
+			return described ? 'described' : undefined
+		}
 		const faces = database
 			.prepare(
 				'SELECT face, at_ms AS atMs, width, height, score, embedding FROM embeddings.faces WHERE hash = ? ORDER BY face',
@@ -169,18 +257,21 @@ export class PeopleAssigner {
 			score: number
 			embedding: Buffer
 		}>
-		if (faces.length === 0) return false
+		if (faces.length === 0) return
 		let people = this.#accounts.get(accountId)
 		if (!people) this.#accounts.set(accountId, (people = averages(database, accountId)))
-		const place = database.prepare(
-			'INSERT INTO umbrel.photos_faces(account_id, content_hash, face, person_id) VALUES (?, ?, ?, ?)',
+		const insert = database.prepare(
+			`INSERT INTO umbrel.photos_faces(account_id, content_hash, face, person_id, clarity, at_ms)
+			VALUES (?, ?, ?, ?, ?, ?)`,
 		)
 		// Nobody is in one picture twice: the faces of one photo, or of one frame
 		// of a video, are different people
 		const taken = new Map<number | null, Set<string>>()
 		for (const {face, atMs, width, height, score, embedding} of faces) {
+			const place = (personId: string | null) =>
+				insert.run(accountId, hash, face, personId, score * width * height, atMs)
 			if (score < MIN_FACE_SCORE || Math.min(width, height) < MIN_FACE_SIDE) {
-				place.run(accountId, hash, face, null)
+				place(null)
 				continue
 			}
 			const here = taken.get(atMs) ?? new Set()
@@ -206,9 +297,9 @@ export class PeopleAssigner {
 				people.set(personId, {sum: vector, faces: 1})
 			}
 			here.add(personId)
-			place.run(accountId, hash, face, personId)
+			place(personId)
 		}
-		return true
+		return 'placed'
 	}
 }
 
@@ -223,44 +314,79 @@ type PersonRow = {
 }
 
 // The faces of a person that can stand for them, clearest first: a face in a
-// photo, since a video's is in a frame that no still of the video shows
-function clearestFaces(database: Database, accountId: string, personId: string, limit: number, hash?: Buffer | null) {
-	const rows = database
-		.prepare(
-			`SELECT lower(hex(item.content_hash)) AS itemId, face.x, face.y, face.width AS faceWidth, face.height AS faceHeight,
-				item.width, item.height, item.tint
-			FROM umbrel.photos_faces AS assigned
-			JOIN embeddings.faces AS face ON face.hash = assigned.content_hash AND face.face = assigned.face
-			JOIN photos_library_items AS item ON item.account_id = assigned.account_id
-				AND item.content_hash = assigned.content_hash AND item.root_kind = 'home'
-			WHERE assigned.account_id = ? AND assigned.person_id = ? AND face.at_ms IS NULL
-				AND (? IS NULL OR assigned.content_hash = ?)
-			ORDER BY face.score * face.width * face.height DESC LIMIT ?`,
-		)
-		.all(accountId, personId, hash ?? null, hash ?? null, limit) as Array<{
-		itemId: string
-		x: number
-		y: number
-		faceWidth: number
-		faceHeight: number
-		width: number
-		height: number
-		tint: number | null
-	}>
-	return rows.map(
-		({itemId, x, y, faceWidth, faceHeight, width, height, tint}): PhotoPersonFace => ({
-			itemId,
-			face: {x, y, width: faceWidth, height: faceHeight},
-			width,
-			height,
-			...(tint === null ? {} : {tint}),
-		}),
+// photo, since a video's is in a frame that no still of the video shows.
+//
+// Their faces are gone through from the clearest (photos_faces_by_clarity)
+// and no further than the first `limit` that are in the library, in that
+// order of tables whatever the planner makes of them: only the faces shown
+// are read. `inContent` is for their faces in one content, which are few
+// (the `+` keeps the planner off the rest of the person's). With `hidden`
+// they are the faces in what is hidden, and otherwise none of those.
+function clearestFaces(database: Database, {inContent = false, hidden = false} = {}) {
+	const faces = database.prepare(
+		`SELECT lower(hex(item.content_hash)) AS itemId, face.x, face.y, face.width AS faceWidth, face.height AS faceHeight,
+			item.width, item.height, item.tint
+		FROM umbrel.photos_faces AS assigned
+		CROSS JOIN photos_library_items AS item ON item.account_id = assigned.account_id
+			AND item.content_hash = assigned.content_hash AND item.root_kind = 'home' AND item.is_hidden = ${Number(hidden)}
+		CROSS JOIN embeddings.faces AS face ON face.hash = assigned.content_hash AND face.face = assigned.face
+		WHERE assigned.account_id = ? AND ${inContent ? '+' : ''}assigned.person_id = ?
+			${inContent ? 'AND assigned.content_hash = ?' : ''}
+			AND assigned.at_ms IS NULL AND assigned.clarity IS NOT NULL
+		ORDER BY assigned.clarity DESC LIMIT ?`,
 	)
+	return (accountId: string, personId: string, limit: number, hash?: Buffer) => {
+		const rows = faces.all(accountId, personId, ...(inContent ? [hash] : []), limit) as Array<{
+			itemId: string
+			x: number
+			y: number
+			faceWidth: number
+			faceHeight: number
+			width: number
+			height: number
+			tint: number | null
+		}>
+		return rows.map(
+			({itemId, x, y, faceWidth, faceHeight, width, height, tint}): PhotoPersonFace => ({
+				itemId,
+				face: {x, y, width: faceWidth, height: faceHeight},
+				width,
+				height,
+				...(tint === null ? {} : {tint}),
+			}),
+		)
+	}
 }
 
 // An account's people, the ones in the most pictures first. Someone unnamed
 // is only listed once they have been seen often enough to be someone.
+// `hidden` lists the ones kept out of People.
 export function listPeople(database: Database, accountId: string, hidden: boolean): PhotoPerson[] {
+	return peopleWhere(database, accountId, {
+		sql: `person.is_hidden = ${Number(hidden)}`,
+		enough: ENOUGH_SEEN,
+	})
+}
+
+// The people whose photos have been hidden, by their faces in what is hidden:
+// this is where that is taken back. Only them, however little they have been
+// seen, and not everyone who happens to be in something hidden by hand.
+export function listHiddenPeople(database: Database, accountId: string): PhotoPerson[] {
+	return peopleWhere(database, accountId, {
+		sql: 'person.hides_photos = 1',
+		enough: 'TRUE',
+		hidden: true,
+	})
+}
+
+const ENOUGH_SEEN = `person.name IS NOT NULL OR (COUNT(*) >= ${MIN_FACES} AND count >= ${MIN_ITEMS})`
+
+function peopleWhere(
+	database: Database,
+	accountId: string,
+	{sql, enough, hidden = false}: {sql: string; enough: string; hidden?: boolean},
+): PhotoPerson[] {
+	const inHidden = Number(hidden)
 	const rows = database
 		.prepare(
 			`SELECT person.id, person.name, person.is_hidden, person.cover_content_hash,
@@ -269,18 +395,20 @@ export function listPeople(database: Database, accountId: string, hidden: boolea
 			FROM umbrel.photos_people AS person
 			JOIN umbrel.photos_faces AS assigned ON assigned.person_id = person.id
 			JOIN photos_library_items AS item ON item.account_id = person.account_id
-				AND item.content_hash = assigned.content_hash AND item.root_kind = 'home'
-			WHERE person.account_id = ? AND person.is_hidden = ?
+				AND item.content_hash = assigned.content_hash AND item.root_kind = 'home' AND item.is_hidden = ${inHidden}
+			WHERE person.account_id = ? AND ${sql}
 			GROUP BY person.id
-			HAVING person.name IS NOT NULL OR (COUNT(*) >= ${MIN_FACES} AND count >= ${MIN_ITEMS})
+			HAVING ${enough}
 			ORDER BY person.name IS NULL, count DESC, person.created_at, person.id`,
 		)
-		.all(accountId, Number(hidden)) as PersonRow[]
+		.all(accountId) as PersonRow[]
 	const people: PhotoPerson[] = []
+	const clearest = clearestFaces(database, {hidden})
+	const clearestIn = clearestFaces(database, {hidden, inContent: true})
 	for (const row of rows) {
 		const cover =
-			(row.cover_content_hash && clearestFaces(database, accountId, row.id, 1, row.cover_content_hash)[0]) ||
-			clearestFaces(database, accountId, row.id, 1)[0]
+			(row.cover_content_hash && clearestIn(accountId, row.id, 1, row.cover_content_hash)[0]) ||
+			clearest(accountId, row.id, 1)[0]
 		// Someone only ever seen in videos has no face to show yet
 		if (!cover) continue
 		people.push({
@@ -332,7 +460,12 @@ export function suggestions(database: Database, accountId: string): PhotoPersonS
 	const named = listed.filter((person) => person.name !== undefined)
 	const unnamed = listed.filter((person) => person.name === undefined)
 	if (named.length === 0 || unnamed.length === 0) return []
-	const people = averages(database, accountId)
+	const votes = votesOf(
+		database,
+		accountId,
+		named.map(({id}) => id),
+		unnamed.map(({id}) => id),
+	)
 	const ruledOut = new Set(
 		database
 			.prepare(
@@ -342,6 +475,72 @@ export function suggestions(database: Database, accountId: string): PhotoPersonS
 			.pluck()
 			.all(accountId) as string[],
 	)
+	const counts = new Map(listed.map(({id, count}) => [id, count]))
+	const clearest = clearestFaces(database)
+	const found: Array<PhotoPersonSuggestion & {share: number}> = []
+	for (const candidate of unnamed) {
+		const vote = votes.get(candidate.id)
+		if (
+			!vote ||
+			vote.faces < MIN_FACES ||
+			vote.items < MIN_ITEMS ||
+			vote.faces * 2 < vote.voters ||
+			vote.faces < vote.nextFaces * 2 ||
+			ruledOut.has(`${vote.personId} ${candidate.id}`) ||
+			ruledOut.has(`${candidate.id} ${vote.personId}`) ||
+			vote.together > MAX_TOGETHER_SHARE * Math.min(candidate.count, counts.get(vote.personId) ?? 0)
+		) {
+			continue
+		}
+		found.push({
+			person: {id: vote.personId, name: named.find((person) => person.id === vote.personId)!.name!},
+			candidate: {...candidate, faces: clearest(accountId, candidate.id, SUGGESTION_FACES)},
+			share: vote.faces / vote.voters,
+		})
+	}
+	return found.sort((first, second) => second.share - first.share).map(({share, ...suggestion}) => suggestion)
+}
+
+// Who the clearest faces of someone unnamed voted for: the named person the
+// most of them would have joined, with how many of the `voters` did, in how
+// many pictures, how many chose the next most chosen, and how many pictures
+// the two are in together
+type Vote = {personId: string; faces: number; items: number; voters: number; nextFaces: number; together: number}
+
+// The votes last counted on a connection for each account, and what they were
+// counted from. Counting compares every voter with every named person's
+// average face, which is seconds where many people are named, and it comes
+// out the same until a face is placed, or someone is named, merged or
+// corrected. They are counted again more often than that: whenever either
+// file has been written to at all, which the library changing does as well
+// (its sync is noted in umbrel.db). Never less often.
+const counted = new WeakMap<Database, Map<string, {from: string; votes: Map<string, Vote>}>>()
+
+// The vote of each of the `unnamed`, where any of their faces voted, among
+// the `named`: both in the order they are listed
+function votesOf(database: Database, accountId: string, named: string[], unnamed: string[]) {
+	// Neither file has been written to since they were counted, by anyone else
+	// or from here, and they would be counted for the same people
+	const from = [
+		database.pragma('umbrel.data_version', {simple: true}),
+		database.pragma('embeddings.data_version', {simple: true}),
+		database.prepare('SELECT total_changes()').pluck().get(),
+		...named,
+		'',
+		...unnamed,
+	].join(' ')
+	const accounts = counted.get(database) ?? new Map<string, {from: string; votes: Map<string, Vote>}>()
+	counted.set(database, accounts)
+	const last = accounts.get(accountId)
+	if (last?.from === from) return last.votes
+
+	// Each named person's faces summed, and how long the sum is: the same
+	// for every face compared with it
+	const averaged = averages(database, accountId, true)
+	const people = named.flatMap((id) => {
+		const sum = averaged.get(id)?.sum
+		return sum ? [{id, sum, length: Math.sqrt(dot(sum, sum))}] : []
+	})
 	// How many pictures each named person is in with each other person: in
 	// the same photo, or the same frame of a video
 	const together = new Map(
@@ -353,62 +552,54 @@ export function suggestions(database: Database, accountId: string): PhotoPersonS
 					JOIN umbrel.photos_faces AS first ON first.person_id = person.id
 					JOIN umbrel.photos_faces AS second ON second.account_id = first.account_id
 						AND second.content_hash = first.content_hash AND second.person_id != first.person_id
-					JOIN embeddings.faces AS first_face ON first_face.hash = first.content_hash AND first_face.face = first.face
-					JOIN embeddings.faces AS second_face ON second_face.hash = second.content_hash AND second_face.face = second.face
-					WHERE person.account_id = ? AND person.name IS NOT NULL AND first_face.at_ms IS second_face.at_ms
+					-- Only that the content's faces are still there is asked, which their index
+					-- answers, and of one of the two: a content's faces come and go together
+					JOIN embeddings.faces AS still ON still.hash = first.content_hash AND still.face = first.face
+					WHERE person.account_id = ? AND person.name IS NOT NULL AND first.at_ms IS second.at_ms
+						AND first.clarity IS NOT NULL AND second.clarity IS NOT NULL
 					GROUP BY first.person_id, second.person_id`,
 				)
 				.all(accountId) as Array<{pair: string; items: number}>
 		).map(({pair, items}) => [pair, items]),
 	)
-	const counts = new Map(listed.map(({id, count}) => [id, count]))
+	// From the clearest, and no further than the voters (see clearestFaces)
 	const facesOf = database.prepare(
 		`SELECT assigned.content_hash AS hash, face.embedding FROM umbrel.photos_faces AS assigned
-		JOIN embeddings.faces AS face ON face.hash = assigned.content_hash AND face.face = assigned.face
-		WHERE assigned.account_id = ? AND assigned.person_id = ?
-		ORDER BY face.score * face.width * face.height DESC LIMIT ${SUGGESTION_VOTERS}`,
+		CROSS JOIN embeddings.faces AS face ON face.hash = assigned.content_hash AND face.face = assigned.face
+		WHERE assigned.account_id = ? AND assigned.person_id = ? AND assigned.clarity IS NOT NULL
+		ORDER BY assigned.clarity DESC LIMIT ${SUGGESTION_VOTERS}`,
 	)
-	const found: Array<PhotoPersonSuggestion & {share: number}> = []
-	for (const candidate of unnamed) {
-		const votes = new Map<string, {faces: number; items: Set<string>}>()
-		const faces = facesOf.all(accountId, candidate.id) as Array<{hash: Buffer; embedding: Buffer}>
+	const votes = new Map<string, Vote>()
+	for (const candidateId of unnamed) {
+		const chosen = new Map<string, {faces: number; items: Set<string>}>()
+		const faces = facesOf.all(accountId, candidateId) as Array<{hash: Buffer; embedding: Buffer}>
 		for (const {hash, embedding} of faces) {
 			const face = faceEmbedding(embedding)
 			let best: {id: string; likeness: number} | undefined
-			for (const person of named) {
-				const average = people.get(person.id)
-				if (!average) continue
-				const likeness = similarity(face, average)
-				if (likeness >= SAME_PERSON && likeness > (best?.likeness ?? 0)) best = {id: person.id, likeness}
+			for (const {id, sum, length} of people) {
+				const likeness = dot(face, sum) / length || 0
+				if (likeness >= SAME_PERSON && likeness > (best?.likeness ?? 0)) best = {id, likeness}
 			}
 			if (!best) continue
-			const vote = votes.get(best.id) ?? {faces: 0, items: new Set()}
-			votes.set(best.id, vote)
-			vote.faces++
-			vote.items.add(hash.toString('hex'))
+			const choice = chosen.get(best.id) ?? {faces: 0, items: new Set()}
+			chosen.set(best.id, choice)
+			choice.faces++
+			choice.items.add(hash.toString('hex'))
 		}
-		const [first, second] = [...votes].sort(([, a], [, b]) => b.faces - a.faces)
+		const [first, second] = [...chosen].sort(([, a], [, b]) => b.faces - a.faces)
 		if (!first) continue
-		const [personId, vote] = first
-		if (
-			vote.faces < MIN_FACES ||
-			vote.items.size < MIN_ITEMS ||
-			vote.faces * 2 < faces.length ||
-			vote.faces < (second?.[1].faces ?? 0) * 2 ||
-			ruledOut.has(`${personId} ${candidate.id}`) ||
-			ruledOut.has(`${candidate.id} ${personId}`) ||
-			(together.get(`${personId} ${candidate.id}`) ?? 0) >
-				MAX_TOGETHER_SHARE * Math.min(candidate.count, counts.get(personId) ?? 0)
-		) {
-			continue
-		}
-		found.push({
-			person: {id: personId, name: named.find((person) => person.id === personId)!.name!},
-			candidate: {...candidate, faces: clearestFaces(database, accountId, candidate.id, SUGGESTION_FACES)},
-			share: vote.faces / faces.length,
+		const [personId, choice] = first
+		votes.set(candidateId, {
+			personId,
+			faces: choice.faces,
+			items: choice.items.size,
+			voters: faces.length,
+			nextFaces: second?.[1].faces ?? 0,
+			together: together.get(`${personId} ${candidateId}`) ?? 0,
 		})
 	}
-	return found.sort((first, second) => second.share - first.share).map(({share, ...suggestion}) => suggestion)
+	accounts.set(accountId, {from, votes})
+	return votes
 }
 
 // The user's changes. Each resolves to whether there was anything to change.
@@ -429,6 +620,72 @@ export function setPersonHidden(database: Database, accountId: string, id: strin
 	)
 }
 
+// What these people are in, each once: in the account's library or its Trash,
+// or only what is in the library and `hidden` (1) or not (0)
+export function contentsOfPeople(database: Database, accountId: string, ids: string[], hidden?: number) {
+	return database
+		.prepare(
+			`SELECT DISTINCT item.content_hash FROM json_each(?) AS wanted
+			CROSS JOIN umbrel.photos_people AS person ON person.id = wanted.value
+			CROSS JOIN umbrel.photos_faces AS assigned ON assigned.person_id = person.id
+			CROSS JOIN photos_library_items AS item ON item.account_id = person.account_id
+				AND item.content_hash = assigned.content_hash
+				${hidden === undefined ? '' : `AND item.root_kind = 'home' AND item.is_hidden = ${hidden}`}
+			WHERE person.account_id = ?`,
+		)
+		.pluck()
+		.all(JSON.stringify(ids), accountId) as Buffer[]
+}
+
+// Which of these contents someone else is in whose photos stay hidden
+export function keptHidden(database: Database, accountId: string, hashes: Buffer[], except: string[]) {
+	const kept = database
+		.prepare(
+			`SELECT EXISTS (SELECT 1 FROM umbrel.photos_faces AS assigned
+				JOIN umbrel.photos_people AS person ON person.id = assigned.person_id
+				WHERE assigned.account_id = ? AND assigned.content_hash = ? AND person.hides_photos = 1
+					AND person.id NOT IN (SELECT value FROM json_each(?)))`,
+		)
+		.pluck()
+	const exceptIds = JSON.stringify(except)
+	return new Set(hashes.filter((hash) => kept.get(accountId, hash, exceptIds)).map((hash) => hash.toString('hex')))
+}
+
+export function setPeopleHidePhotos(database: Database, accountId: string, ids: string[], hides: boolean) {
+	return database
+		.prepare(
+			`UPDATE umbrel.photos_people SET hides_photos = ?
+			WHERE account_id = ? AND id IN (SELECT value FROM json_each(?)) AND hides_photos IS NOT ?`,
+		)
+		.run(Number(hides), accountId, JSON.stringify(ids), Number(hides)).changes
+}
+
+// Someone whose photos were hidden and who has been brought back by hand,
+// photo by photo, until there is nothing of them in Hidden: they are no longer
+// hidden there. `hashes` are what was brought back last.
+export function stopHidingPhotos(database: Database, accountId: string, hashes: Buffer[]) {
+	const hiding = database
+		.prepare('SELECT id FROM umbrel.photos_people WHERE account_id = ? AND hides_photos = 1')
+		.pluck()
+		.all(accountId) as string[]
+	if (hiding.length === 0) return
+	const isIn = database
+		.prepare('SELECT 1 FROM umbrel.photos_faces WHERE account_id = ? AND content_hash = ? AND person_id = ?')
+		.pluck()
+	const inHidden = database
+		.prepare(
+			`SELECT EXISTS (SELECT 1 FROM umbrel.photos_faces AS assigned
+				CROSS JOIN photos_library_items AS item ON item.account_id = assigned.account_id
+					AND item.content_hash = assigned.content_hash AND item.root_kind = 'home' AND item.is_hidden = 1
+				WHERE assigned.account_id = ? AND assigned.person_id = ?)`,
+		)
+		.pluck()
+	const done = hiding.filter(
+		(id) => hashes.some((hash) => isIn.get(accountId, hash, id)) && !inHidden.get(accountId, id),
+	)
+	if (done.length > 0) setPeopleHidePhotos(database, accountId, done, false)
+}
+
 // Without a content, the cover goes back to the clearest face
 export function setPersonCover(database: Database, accountId: string, id: string, hash?: Buffer) {
 	return (
@@ -438,7 +695,8 @@ export function setPersonCover(database: Database, accountId: string, id: string
 	)
 }
 
-// Folds `ids` into `into`: one person afterwards, who keeps `into`'s name
+// Folds `ids` into `into`: one person afterwards, who keeps `into`'s name, and
+// whose photos are hidden if `into`'s were
 export function mergePeople(database: Database, accountId: string, into: string, ids: string[]) {
 	const owned = database.prepare('SELECT 1 FROM umbrel.photos_people WHERE id = ? AND account_id = ?')
 	const others = ids.filter((id) => id !== into)

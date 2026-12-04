@@ -1,10 +1,10 @@
-import * as TooltipPrimitive from '@radix-ui/react-tooltip'
 import {motion, useReducedMotion} from 'motion/react'
 import {useState} from 'react'
 import {useTranslation} from 'react-i18next'
-import {TbChevronRight, TbInfoCircle, TbX} from 'react-icons/tb'
+import {TbChevronRight, TbX} from 'react-icons/tb'
 
 import {AppIcon} from '@/components/app-icon'
+import {InfoTooltip} from '@/components/ui/info-tooltip'
 import {Switch} from '@/components/ui/switch'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {FolderIcon} from '@/features/files/components/shared/file-item-icon/folder-icon'
@@ -24,10 +24,14 @@ export function useHasMembers() {
 }
 
 // Share lists cap at ~3.5 rows and scroll so dialogs don't grow unbounded.
-export const shareListClass = () => cn('max-h-[196px] divide-y divide-white/6 overflow-y-auto rounded-12 bg-white/6')
+// `roomy` is for a list that is the whole of its sheet (a Photos album or
+// library, shared with a household): six of its 53px rows whole and half of
+// a seventh, so few homes scroll at all and one that does shows there is more.
+const shareListClass = (roomy = false) =>
+	cn('divide-y divide-white/6 overflow-y-auto rounded-12 bg-white/6', roomy ? 'max-h-[345px]' : 'max-h-[196px]')
 
-// Compact share-all control that sits in a section header next to the Add
-// button: small switch, label, and the helper copy tucked into an info tooltip
+// Compact share-all control that sits in a section header: small switch, label,
+// and the helper copy tucked into an info tooltip
 export function ShareAllToggle({
 	label,
 	tooltip,
@@ -43,36 +47,13 @@ export function ShareAllToggle({
 	onCheckedChange: (checked: boolean) => void
 	className?: string
 }) {
-	// Controlled so the info icon also opens on click/tap — Radix tooltips
-	// otherwise only respond to hover, which reads as broken on touch
-	const [tooltipOpen, setTooltipOpen] = useState(false)
 	return (
 		<div className={cn('flex min-h-[25px] items-center gap-1.5', className)}>
 			<label className='flex cursor-pointer items-center gap-2'>
 				<Switch className='scale-90' checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
 				<span className='text-13 font-medium -tracking-2 whitespace-nowrap text-white/90'>{label}</span>
 			</label>
-			<Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen} delayDuration={150}>
-				<TooltipTrigger asChild>
-					<button
-						type='button'
-						onClick={() => setTooltipOpen((open) => !open)}
-						className='rounded-full text-white/30 transition-colors hover:text-white/60 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-white/20'
-					>
-						<TbInfoCircle className='size-3.5' />
-					</button>
-				</TooltipTrigger>
-				{/* Portaled so the dialog's overflow doesn't clip it */}
-				<TooltipPrimitive.Portal>
-					<TooltipContent
-						side='top'
-						collisionPadding={12}
-						className='z-50 max-w-60 rounded-8 border-hpx border-white/10 px-3 py-2 text-center text-12 leading-snug text-white/90 shadow-xl [--tooltip-background:var(--color-neutral-800)]'
-					>
-						{tooltip}
-					</TooltipContent>
-				</TooltipPrimitive.Portal>
-			</Tooltip>
+			<InfoTooltip>{tooltip}</InfoTooltip>
 		</div>
 	)
 }
@@ -184,18 +165,36 @@ export function EmptyCard({children}: {children: React.ReactNode}) {
 	)
 }
 
-// The body shared by the folder and app share dialogs: an "everyone" toggle
-// plus per-member switches. Calls onChange with the new sharedWith value; an
-// empty selection means unshare.
+// The body shared by the folder, app and Photos share dialogs: an "everyone"
+// toggle plus per-member switches. Calls onChange with the new sharedWith
+// value; an empty selection means unshare.
 export function MemberSharePicker({
 	sharedWith,
 	isBusy,
 	onChange,
 	lockedReason,
+	accounts = 'members',
+	everyone: offersEveryone = true,
+	everyoneDescription,
+	specificLabel,
+	emptyLabel,
+	roomy = false,
 }: {
 	sharedWith: 'all' | string[] | undefined
 	isBusy: boolean
 	onChange: (sharedWith: 'all' | string[]) => void
+	// Who can be shared with: the members, which is who the owner shares
+	// folders and apps with, or every account but the one sharing, for what
+	// any account can share (a Photos album or library)
+	accounts?: 'members' | 'others'
+	// Whether sharing with everyone is offered at all
+	everyone?: boolean
+	everyoneDescription?: string
+	// What the list of accounts is called and what stands in for it with
+	// nobody on it, where "members" and "apps and folders" are not it
+	specificLabel?: string
+	emptyLabel?: string
+	roomy?: boolean
 	// Members who already have access through a broader grant (share-all or an
 	// ancestor folder). Their rows render as on + disabled with the returned
 	// text as a tooltip explaining where the real control lives.
@@ -203,13 +202,17 @@ export function MemberSharePicker({
 }) {
 	const {t} = useTranslation()
 	const accountsQ = trpcReact.user.listAccounts.useQuery()
-	const members = (accountsQ.data ?? []).filter((account) => account.userId !== OWNER_USER_ID)
+	const me = trpcReact.user.get.useQuery(undefined, {enabled: accounts === 'others'}).data?.userId
+	const known = accounts === 'members' || me !== undefined
+	const members = (accountsQ.data ?? []).filter((account) =>
+		accounts === 'members' ? account.userId !== OWNER_USER_ID : known && account.userId !== me,
+	)
 
-	const everyone = sharedWith === 'all'
+	const everyone = offersEveryone && sharedWith === 'all'
 	const selectedUserIds = Array.isArray(sharedWith) ? sharedWith : []
 	// Also disabled until accounts resolve: turning "everyone" off materializes
 	// to the member list, which would wrongly unshare while it's still empty
-	const disabled = isBusy || !accountsQ.data
+	const disabled = isBusy || !accountsQ.data || !known
 
 	const toggleUser = (userId: string) => {
 		onChange(
@@ -219,22 +222,28 @@ export function MemberSharePicker({
 
 	return (
 		<>
-			<ShareEveryoneRow
-				className='rounded-12 bg-white/6 p-3'
-				title={t('users.share-with-everyone')}
-				description={t('users.share-with-everyone-description')}
-				checked={everyone}
-				disabled={disabled}
-				// Turning everyone off materializes to the current members so nobody
-				// loses access until they're unchecked individually
-				onCheckedChange={(checked) => onChange(checked ? 'all' : members.map((member) => member.userId))}
-			/>
+			{offersEveryone && (
+				<ShareEveryoneRow
+					className='rounded-12 bg-white/6 p-3'
+					title={t('users.share-with-everyone')}
+					description={everyoneDescription ?? t('users.share-with-everyone-description')}
+					checked={everyone}
+					disabled={disabled}
+					// Turning everyone off materializes to the current members so nobody
+					// loses access until they're unchecked individually
+					onCheckedChange={(checked) => onChange(checked ? 'all' : members.map((member) => member.userId))}
+				/>
+			)}
 
 			{!everyone && (
 				<div className='flex flex-col gap-2'>
-					<div className='text-13 font-medium -tracking-2 text-white/90'>{t('users.share-specific-members')}</div>
+					{offersEveryone && (
+						<div className='text-13 font-medium -tracking-2 text-white/90'>
+							{specificLabel ?? t('users.share-specific-members')}
+						</div>
+					)}
 					{members.length > 0 ? (
-						<div className={shareListClass()}>
+						<div className={shareListClass(roomy)}>
 							{members.map((member) => {
 								const locked = lockedReason?.(member)
 								// A label so the whole row toggles the switch; a locked row has
@@ -266,7 +275,7 @@ export function MemberSharePicker({
 							})}
 						</div>
 					) : (
-						accountsQ.data && <EmptyCard>{t('users.no-members')}</EmptyCard>
+						accountsQ.data && known && <EmptyCard>{emptyLabel ?? t('users.no-members')}</EmptyCard>
 					)}
 				</div>
 			)}

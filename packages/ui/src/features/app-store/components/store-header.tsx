@@ -1,5 +1,5 @@
 import {motion, useReducedMotion, useTransform} from 'motion/react'
-import {useLayoutEffect, useRef, useState} from 'react'
+import {useLayoutEffect, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {RiCloseCircleFill} from 'react-icons/ri'
 import {TbCircleArrowUp, TbDots, TbSearch} from 'react-icons/tb'
@@ -99,17 +99,19 @@ function DesktopStoreHeader({
 	const showRail = !search.deferredQuery
 	const headerHeight = showRail ? HEADER_HEIGHT : TITLE_ROW_HEIGHT
 
-	const clusterRef = useRef<HTMLDivElement>(null)
+	// The cluster is portalled in only once the anchor exists, so it's measured
+	// when it mounts, not on the header's first render. Its layout width is read,
+	// not its on-screen box, which the sheet's open and close motion scales
+	const [cluster, setCluster] = useState<HTMLDivElement | null>(null)
 	const [clusterWidth, setClusterWidth] = useState(300)
 	useLayoutEffect(() => {
-		const cluster = clusterRef.current
 		if (!cluster) return
-		const measure = () => setClusterWidth(cluster.getBoundingClientRect().width)
+		const measure = () => setClusterWidth(cluster.offsetWidth)
 		measure()
 		const observer = new ResizeObserver(measure)
 		observer.observe(cluster)
 		return () => observer.disconnect()
-	}, [])
+	}, [cluster])
 
 	const titleOpacity = useTransform(collapseProgress, [0, 0.45], [1, 0])
 	const titleY = useTransform(collapseProgress, [0, 1], [0, -8])
@@ -135,7 +137,7 @@ function DesktopStoreHeader({
 								<SheetTitle className='leading-none whitespace-nowrap lg:text-36'>{t('app-store.title')}</SheetTitle>
 							</motion.div>
 							<motion.div
-								ref={clusterRef}
+								ref={setCluster}
 								style={{y: clusterY}}
 								className='pointer-events-auto absolute top-0 right-0 flex items-center gap-2'
 							>

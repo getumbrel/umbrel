@@ -27,6 +27,7 @@ import {
 	supportsPhotos,
 	type PhotoBackupCloudIdentity,
 	type PhotoFilter,
+	type PhotoSharingChange,
 	type PhotoIndexingProgress,
 	type PhotoScopeMode,
 } from '../photos/types.ts'
@@ -199,7 +200,8 @@ export type FileIndexEngineOptions = {
 	logger: FileIndexLogger
 	isHidden: (name: string) => boolean
 	onAvailabilityChange?: (available: boolean) => void
-	onPhotosChange?: (accountIds: string[]) => void
+	// `only` says when nothing but who is in the pictures changed
+	onPhotosChange?: (accountIds: string[], only?: 'people') => void
 	onPhotosIndexingProgress?: (progress: PhotoIndexingProgress[]) => void
 	reconciliationIntervalMs?: number
 	recoveryRetryMs?: number
@@ -394,10 +396,11 @@ export default class FileIndexEngine {
 
 	#isHidden: (name: string) => boolean
 	#onAvailabilityChange?: (available: boolean) => void
-	#onPhotosChange?: (accountIds: string[]) => void
+	#onPhotosChange?: (accountIds: string[], only?: 'people') => void
 	#onPhotosIndexingProgress?: (progress: PhotoIndexingProgress[]) => void
 	#photosChangeTimer?: ReturnType<typeof setTimeout>
-	#photosChangedAccountIds = new Set<string>()
+	// The accounts with a change to announce, and whether it is only to their people
+	#photosChangedAccountIds = new Map<string, boolean>()
 	#photosIndexingProgressTimer?: ReturnType<typeof setTimeout>
 	#photosIndexingProgressAccountIds = new Set<string>()
 	#reconciliationIntervalMs: number
@@ -697,7 +700,7 @@ export default class FileIndexEngine {
 		try {
 			const migratedAt = performance.now()
 			umbrelDatabase = new BetterSqlite3(this.umbrelDatabasePath, {timeout: 5000})
-			migratePhotos(umbrelDatabase)
+			migratePhotos(umbrelDatabase, this.embeddingsDatabasePath)
 			trace?.(`Photos database migrations completed in ${elapsedMs(migratedAt)}ms`)
 			umbrelDatabase.close()
 			umbrelDatabase = undefined
@@ -864,6 +867,8 @@ export default class FileIndexEngine {
 				run(database, 'DELETE FROM reconciliation_seen WHERE root_id NOT IN (SELECT id FROM index_roots)')
 				if (this.#photosAvailable && removedRoot?.kind === 'home') {
 					this.#photos.removeAccount(database, removedRoot.ownerId)
+					// Whoever it shared anything with no longer has it
+					this.#syncPhotos(database)
 				}
 			})
 			remove.immediate()
@@ -953,6 +958,21 @@ export default class FileIndexEngine {
 	// Whether the models read the library (see FileIndexEnrichment#setModelsEnabled)
 	setModelWork(enabled: boolean) {
 		this.#enrichment.setModelsEnabled(enabled)
+	}
+
+	// The folders the models leave alone (see FileIndexEnrichment#setExcludedFolders)
+	setExcludedFolders(paths: string[]) {
+		this.#enrichment.setExcludedFolders(paths)
+	}
+
+	// Whether the models leave films and episodes alone (see FileIndexEnrichment#setFilmsExcluded)
+	setFilmsExcluded(excluded: boolean) {
+		this.#enrichment.setFilmsExcluded(excluded)
+	}
+
+	// Whether the models read on a GPU (see FileIndexEnrichment#setModelsOnGpu)
+	setModelsOnGpu(allowed: boolean) {
+		this.#enrichment.setModelsOnGpu(allowed)
 	}
 
 	startBackgroundReconciliation() {
@@ -1996,15 +2016,23 @@ export default class FileIndexEngine {
 		return row && this.#roots.get(root.virtualPath) === root ? indexedEntry(row) : undefined
 	}
 
-	async ensureThumbnail(systemPath: string, variant?: ThumbnailVariant): Promise<ThumbnailReference> {
+	// With `identity`, the device and inode of the one file a thumbnail may be
+	// made of, nothing is read or recorded of any other file at the path
+	async ensureThumbnail(
+		systemPath: string,
+		variant?: ThumbnailVariant,
+		identity?: string,
+	): Promise<ThumbnailReference> {
 		this.#noteForeground()
 		if (!supportsThumbnail(nodePath.basename(systemPath))) throw new Error('Unsupported or missing thumbnail source')
-		const stats = await lstat(systemPath).catch(() => undefined)
-		if (!stats?.isFile()) throw new Error('Unsupported or missing thumbnail source')
+		const stats = await lstat(systemPath, {bigint: true}).catch(() => undefined)
+		if (!stats?.isFile() || (identity !== undefined && `${stats.dev}:${stats.ino}` !== identity)) {
+			throw new Error('Unsupported or missing thumbnail source')
+		}
 		await this.reconcilePath(systemPath)
 		const entry = await this.getEntryBySystemPath(systemPath)
 		if (!entry?.thumbnailEligible || entry.type !== 'file') throw new Error('Unsupported or missing thumbnail source')
-		return this.#enrichment.ensureThumbnail(entry.id, variant)
+		return this.#enrichment.ensureThumbnail(entry.id, variant, identity)
 	}
 
 	async photosRegisterUpload(
@@ -2023,7 +2051,9 @@ export default class FileIndexEngine {
 			const register = database.transaction(() =>
 				this.#photos.registerUpload(this.#photosDatabase(database), accountId, entry.id, albumId),
 			)
-			return register.immediate()
+			const result = register.immediate()
+			this.#notifyAlbumChanged(database, albumId)
+			return result
 		})
 	}
 
@@ -2218,7 +2248,9 @@ export default class FileIndexEngine {
 			const prepare = database.transaction(() =>
 				this.#photos.prepareUpload(this.#photosDatabase(database), accountId, hash, albumId),
 			)
-			return prepare.immediate()
+			const result = prepare.immediate()
+			this.#notifyAlbumChanged(database, albumId)
+			return result
 		})
 	}
 
@@ -2286,8 +2318,8 @@ export default class FileIndexEngine {
 		}
 	}
 
-	async photosSummary(accountId: string) {
-		return this.#readPhotos('summary', [accountId])
+	async photosSummary(accountId: string, mine = false) {
+		return this.#readPhotos('summary', [accountId, mine])
 	}
 
 	async photosIndexingState(accountId: string) {
@@ -2307,10 +2339,12 @@ export default class FileIndexEngine {
 		// places.ts). Which ones an account has photos in is asked at most once
 		// a minute: it is read from its whole library, for every search.
 		if (request.type === 'place') {
-			let known = this.#placesNamed.get(accountId)
+			const hidden = request.hidden === true
+			const key = `${accountId}${hidden ? ' hidden' : ''}`
+			let known = this.#placesNamed.get(key)
 			if (!known || known.until < Date.now()) {
-				known = {named: places().named(await read({type: 'places'})), until: Date.now() + PLACES_KEPT_MS}
-				this.#placesNamed.set(accountId, known)
+				known = {named: places().named(await read({type: 'places', hidden})), until: Date.now() + PLACES_KEPT_MS}
+				this.#placesNamed.set(key, known)
 			}
 			return placeIn(request.text, known.named)
 		}
@@ -2353,8 +2387,8 @@ export default class FileIndexEngine {
 		return this.#readPhotos('mapPoints', [accountId, filter])
 	}
 
-	async photosGetItem(accountId: string, id: string, deleted = false) {
-		return this.#readPhotos('getItem', [accountId, id, deleted])
+	async photosGetItem(accountId: string, id: string, deleted = false, includeHidden = false) {
+		return this.#readPhotos('getItem', [accountId, id, deleted, includeHidden])
 	}
 
 	async photosNeighbors(accountId: string, id: string, filter: PhotoFilter) {
@@ -2367,16 +2401,35 @@ export default class FileIndexEngine {
 		)
 	}
 
-	async photosResolveItems(accountId: string, ids: string[]) {
-		return this.#readPhotos('resolveItems', [accountId, ids])
+	async photosSetHidden(accountId: string, ids: string[], hidden: boolean) {
+		return this.#mutateHidden((database) => this.#photos.setHidden(database, accountId, ids, hidden))
+	}
+
+	// What an account hides it shares with nobody, so whoever it was shared
+	// with hears of it too: they lose it, or have it again once it is back
+	async #mutateHidden<T>(operation: (database: Database) => T) {
+		return this.#mutate((database) => {
+			const photos = this.#photosDatabase(database)
+			const result = operation(photos)
+			this.#notifyPhotosChanged(this.#photos.syncChangedContents(photos))
+			return result
+		})
+	}
+
+	async photosHasHidden(accountId: string) {
+		return this.#readPhotos('hasHidden', [accountId])
+	}
+
+	async photosResolveItems(accountId: string, ids: string[], includeHidden = false) {
+		return this.#readPhotos('resolveItems', [accountId, ids, includeHidden])
 	}
 
 	async photosResolveItemFiles(accountId: string, ids: string[] | undefined, rootKind: 'home' | 'trash') {
 		return this.#readPhotos('resolveItemFiles', [accountId, ids, rootKind])
 	}
 
-	async photosResolveLiveCompanion(accountId: string, id: string) {
-		return this.#readPhotos('resolveLiveCompanion', [accountId, id])
+	async photosResolveLiveCompanion(accountId: string, id: string, includeHidden = false) {
+		return this.#readPhotos('resolveLiveCompanion', [accountId, id, includeHidden])
 	}
 
 	async photosListAlbums(accountId: string) {
@@ -2387,12 +2440,25 @@ export default class FileIndexEngine {
 		return this.#readPhotos('listPeople', [accountId, hidden])
 	}
 
+	async photosListHiddenPeople(accountId: string) {
+		return this.#readPhotos('listHiddenPeople', [accountId])
+	}
+
+	async photosCountPeoplePhotos(accountId: string, ids: string[], hidden: boolean) {
+		return this.#readPhotos('countPeoplePhotos', [accountId, ids, hidden])
+	}
+
+	async photosSetPeoplePhotosHidden(accountId: string, ids: string[], hidden: boolean) {
+		return this.#mutateHidden((database) => this.#photos.setPeoplePhotosHidden(database, accountId, ids, hidden))
+	}
+
 	async photosListPersonSuggestions(accountId: string) {
 		return this.#readPhotos('listPersonSuggestions', [accountId])
 	}
 
+	// Merging into someone whose photos are hidden hides what the others are in
 	async photosChangePeople(accountId: string, change: PeopleChange) {
-		return this.#mutate((database) => this.#photos.changePeople(this.#photosDatabase(database), accountId, change))
+		return this.#mutateHidden((database) => this.#photos.changePeople(database, accountId, change))
 	}
 
 	// Gives the faces the models have just found to people, a few contents at
@@ -2410,10 +2476,14 @@ export default class FileIndexEngine {
 				// was told, or in a library the content has only now arrived in
 				const contents = hashes.length > 0 ? hashes : this.#photos.unassignedFaces(photos, FACES_ASSIGNMENT_BATCH)
 				if (contents.length === 0) this.#facesCaughtUp = true
-				return this.#photos.assignFaces(photos, contents)
+				const {people, library} = this.#photos.assignFaces(photos, contents)
+				// What was hidden as it was placed is no longer shared with anyone
+				return {people, library: [...library, ...this.#photos.syncChangedContents(photos)]}
 			}, BACKGROUND_DATABASE_PRIORITY)
-				.then((accountIds) => {
-					this.#notifyPhotosChanged(accountIds, true)
+				.then(({people, library}) => {
+					this.#notifyPhotosChanged(people, true)
+					// Something of theirs was hidden: that is not only to people
+					this.#notifyPhotosChanged(library)
 					if (!this.#facesCaughtUp) this.#assignFaces()
 				})
 				.catch((error) => {
@@ -2425,28 +2495,87 @@ export default class FileIndexEngine {
 		this.#facesAssignment.unref()
 	}
 
+	// What was uploaded into an album others are in is in their libraries too
+	#notifyAlbumChanged(database: Database, albumId?: string) {
+		if (!albumId) return
+		const photos = this.#photosDatabase(database)
+		const accountIds = this.#photos.albumAccounts(photos, albumId)
+		if (accountIds.length > 0) this.#notifyPhotosChanged([...accountIds, ...this.#photos.syncChangedContents(photos)])
+	}
+
+	// A change to an album that others are in is theirs to hear of as well:
+	// whoever was in it before, whoever is after, and whoever's library what
+	// it holds was thereby added to or taken from
+	async #mutateAlbum<T>(albumId: string, operation: (database: Database) => T) {
+		return this.#mutate((database) => {
+			const photos = this.#photosDatabase(database)
+			const before = this.#photos.albumAccounts(photos, albumId)
+			const result = operation(photos)
+			this.#notifyPhotosChanged([
+				...before,
+				...this.#photos.albumAccounts(photos, albumId),
+				...this.#photos.syncChangedContents(photos),
+			])
+			return result
+		})
+	}
+
 	async photosCreateAlbum(accountId: string, name: string, ids?: string[]) {
 		return this.#mutate((database) => this.#photos.createAlbum(this.#photosDatabase(database), accountId, name, ids))
 	}
 
 	async photosRenameAlbum(accountId: string, id: string, name: string) {
-		return this.#mutate((database) => this.#photos.renameAlbum(this.#photosDatabase(database), accountId, id, name))
+		return this.#mutateAlbum(id, (database) => this.#photos.renameAlbum(database, accountId, id, name))
 	}
 
 	async photosSetAlbumCover(accountId: string, id: string, itemId?: string) {
-		return this.#mutate((database) => this.#photos.setAlbumCover(this.#photosDatabase(database), accountId, id, itemId))
+		return this.#mutateAlbum(id, (database) => this.#photos.setAlbumCover(database, accountId, id, itemId))
 	}
 
 	async photosDeleteAlbum(accountId: string, id: string) {
-		return this.#mutate((database) => this.#photos.deleteAlbum(this.#photosDatabase(database), accountId, id))
+		return this.#mutateAlbum(id, (database) => this.#photos.deleteAlbum(database, accountId, id))
 	}
 
 	async photosAddAlbumItems(accountId: string, id: string, ids: string[]) {
-		return this.#mutate((database) => this.#photos.addAlbumItems(this.#photosDatabase(database), accountId, id, ids))
+		return this.#mutateAlbum(id, (database) => this.#photos.addAlbumItems(database, accountId, id, ids))
 	}
 
 	async photosRemoveAlbumItems(accountId: string, id: string, ids: string[]) {
-		return this.#mutate((database) => this.#photos.removeAlbumItems(this.#photosDatabase(database), accountId, id, ids))
+		return this.#mutateAlbum(id, (database) => this.#photos.removeAlbumItems(database, accountId, id, ids))
+	}
+
+	// Who shares what with whom (see PhotosRepository.changeSharing). Resolves
+	// to whether there was anything to change.
+	async photosChangeSharing(accountId: string, change: PhotoSharingChange) {
+		return this.#mutate((database) => {
+			const accountIds = this.#photos.changeSharing(this.#photosDatabase(database), accountId, change)
+			if (accountIds) this.#notifyPhotosChanged(accountIds)
+			return accountIds !== undefined
+		})
+	}
+
+	async photosLibrarySharing(accountId: string) {
+		return this.#readPhotos('librarySharing', [accountId])
+	}
+
+	async photosAccountSharing(accountId: string) {
+		return this.#readPhotos('accountSharing', [accountId])
+	}
+
+	async photosAddAccount(accountId: string) {
+		this.#requirePhotos()
+		return this.#mutate((database) => this.#photos.addAccount(this.#photosDatabase(database), accountId))
+	}
+
+	// Resolves to whether anyone was taken out
+	async photosPruneSharingAccounts(accountIds: string[]) {
+		this.#requirePhotos()
+		return this.#mutate((database) => {
+			const photos = this.#photosDatabase(database)
+			const changes = this.#photos.pruneSharingAccounts(photos, accountIds)
+			if (changes > 0) this.#notifyPhotosChanged(this.#photos.syncChangedContents(photos))
+			return changes > 0
+		})
 	}
 
 	async photosListSources(accountId: string) {
@@ -2774,12 +2903,20 @@ export default class FileIndexEngine {
 		}
 
 		if (this.#onPhotosChange) {
-			for (const accountId of changedAccountIds) this.#photosChangedAccountIds.add(accountId)
+			for (const accountId of changedAccountIds) {
+				this.#photosChangedAccountIds.set(accountId, byFaces && (this.#photosChangedAccountIds.get(accountId) ?? true))
+			}
 			this.#photosChangeTimer ??= setTimeout(() => {
 				this.#photosChangeTimer = undefined
-				const accountIds = [...this.#photosChangedAccountIds]
+				const changed = [...this.#photosChangedAccountIds]
 				this.#photosChangedAccountIds.clear()
-				this.#onPhotosChange?.(accountIds)
+				// Faces given to people leave the library as it was. While it is
+				// first read that is every couple of seconds for hours, and whoever
+				// has Photos open is not to read the whole library again each time.
+				const library = changed.flatMap(([accountId, onlyPeople]) => (onlyPeople ? [] : [accountId]))
+				const people = changed.flatMap(([accountId, onlyPeople]) => (onlyPeople ? [accountId] : []))
+				if (library.length > 0) this.#onPhotosChange?.(library)
+				if (people.length > 0) this.#onPhotosChange?.(people, 'people')
 			}, 250)
 		}
 

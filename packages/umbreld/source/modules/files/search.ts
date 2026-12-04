@@ -27,8 +27,7 @@ export default class Search {
 			results.map(async ({virtualPath}) => {
 				// The database is derived state, never an authorization oracle. Resolve
 				// every result through the live Files boundary before reading status.
-				const systemPath = await this.#umbreld.files.virtualToSystemPath(virtualPath, userId)
-				return this.#umbreld.files.status(systemPath, userId)
+				return this.#umbreld.files.statusOf(virtualPath, userId)
 			}),
 		)
 		return fileReads.filter((result) => result.status === 'fulfilled').map((result) => result.value)

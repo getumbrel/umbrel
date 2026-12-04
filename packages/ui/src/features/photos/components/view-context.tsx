@@ -3,6 +3,7 @@ import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useS
 import {useLocation, useNavigate, useSearchParams} from 'react-router-dom'
 
 import {clampTileSize, defaultTileSize} from '@/features/photos/components/listing/timeline-rows'
+import {useLevelState, type LibraryLevel} from '@/features/photos/components/timeline-cards/use-level'
 import {BASE_ROUTE_PATH, type PhotoSubKind} from '@/features/photos/constants'
 import {useIsMobile} from '@/hooks/use-is-mobile'
 
@@ -68,6 +69,12 @@ export type GridHandle = {
 // changing it mid-session would throw away every page already loaded.
 export function pageSizeFor(tile: number) {
 	return tile >= 96 ? 200 : tile >= 40 ? 500 : 1000
+}
+
+// The page size a session will open Photos with, read the way the provider
+// below reads it, so a list warmed before Photos mounts has the same identity
+export function initialPageSize(isMobile: boolean) {
+	return pageSizeFor(readStoredTileSize() ?? defaultTileSize(isMobile))
 }
 
 // One narrowing the search field has turned into structure: a stretch of the
@@ -156,8 +163,13 @@ export type PhotosSearch = {
 export type TimelineTail = {list: string; before: number}
 
 type PhotosView = {
+	// What a timeline's date headers are grouped by, chosen from its bar. Not
+	// the Library's: there the same three words are its levels (see `levels`),
+	// and its grid's headers follow the zoom.
 	zoom: Zoom
 	setZoom: (zoom: Zoom) => void
+	// The Library as years, as months or as its photos (see timeline-cards/)
+	levels: LibraryLevel
 	// The page size every items list asks with; see pageSizeFor
 	pageSize: number
 	// The tail a jump down the timeline has put on screen in place of the list
@@ -179,7 +191,7 @@ type PhotosView = {
 	// Title of the timeline section at the top of the grid (null when there is
 	// no grid), shown by the actions bar in the row the grid scrolls under
 	section: string | null
-	setSection: (section: string | null) => void
+	setSection: React.Dispatch<React.SetStateAction<string | null>>
 	// The stretch of the map its list is showing, how many photos are in it
 	// and what the place is called, published by the map page while it is up
 	// (null elsewhere): the list beside the map, the lightbox opened from it
@@ -348,6 +360,7 @@ function useSearchState(): PhotosSearch {
 export function PhotosViewProvider({children}: {children: React.ReactNode}) {
 	const [zoom, setZoom] = useState<Zoom>('months')
 	const search = useSearchState()
+	const levels = useLevelState(search.active)
 	const isMobile = useIsMobile()
 	const [chosenTileSize, setChosenTileSize] = useState(readStoredTileSize)
 	const tileSize = chosenTileSize ?? defaultTileSize(isMobile)
@@ -373,6 +386,7 @@ export function PhotosViewProvider({children}: {children: React.ReactNode}) {
 		() => ({
 			zoom,
 			setZoom,
+			levels,
 			pageSize,
 			tail,
 			setTail,
@@ -388,7 +402,25 @@ export function PhotosViewProvider({children}: {children: React.ReactNode}) {
 			mapControls,
 			setMapControls,
 		}),
-		[zoom, pageSize, tail, search, tileSize, setTileSize, grid, section, mapArea, mapControls],
+		[zoom, levels, pageSize, tail, search, tileSize, setTileSize, grid, section, mapArea, mapControls],
+	)
+	return <PhotosViewContext value={value}>{children}</PhotosViewContext>
+}
+
+// A part of Photos whose word to the rest of it goes through whoever holds
+// it: the title it would give the bar, the grid it would publish and where it
+// says the eye is are taken by these instead (see the Library's LevelStage,
+// which has two levels mounted for a moment and lets only one's stand).
+// Everything else is the view as it is.
+export type PhotosViewScopeProps = Pick<PhotosView, 'setSection' | 'setGrid'> & {
+	travel: LibraryLevel['travel']
+	children: React.ReactNode
+}
+export function PhotosViewScope({setSection, setGrid, travel, children}: PhotosViewScopeProps) {
+	const view = usePhotosView()
+	const value = useMemo(
+		() => ({...view, setSection, setGrid, levels: {...view.levels, travel}}),
+		[view, setSection, setGrid, travel],
 	)
 	return <PhotosViewContext value={value}>{children}</PhotosViewContext>
 }

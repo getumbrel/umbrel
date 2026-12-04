@@ -1,3 +1,5 @@
+import {once} from 'node:events'
+import net from 'node:net'
 import {setTimeout as sleep} from 'node:timers/promises'
 
 import {expect, beforeAll, afterAll, describe, test} from 'vitest'
@@ -80,6 +82,33 @@ describe.sequential('App gateway WebSockets', () => {
 		await expectEcho(socket)
 	})
 
+	test('only skips the login for a whitelisted path that reads the same to every app', async () => {
+		// Whitelisted however an app reads it, so it reaches the app as sent
+		for (const path of ['/public/page', '/public/a%2Fb', '/public/a;b=1/c']) {
+			const response = await sendRawRequest(path)
+			expect(response.status).toBe(200)
+			expect(response.body).toContain(`"url":${JSON.stringify(path)}`)
+		}
+
+		// A dot segment, however it is written, needs a login
+		await resetUpstreamStats()
+		for (const path of [
+			'/public/a/../b',
+			'/x/../public/page',
+			'/x/%2e%2e/public/page',
+			'/public/../private',
+			'/public/..%2fprivate',
+			'/public/..%5cprivate',
+			'/public/..;/private',
+		]) {
+			const response = await sendRawRequest(path)
+			expect(response.status).toBe(302)
+			expect(response.headers).toContain('/app-auth?')
+			expect((await sendRawRequest(path, {upgrade: true})).status).toBe(401)
+		}
+		await expectNoAppConnections()
+	})
+
 	test('responds 401 to WebSockets without a session', async () => {
 		await resetUpstreamStats()
 		for (let attempt = 0; attempt < 10; attempt++) {
@@ -138,6 +167,23 @@ describe.sequential('App gateway WebSockets', () => {
 				reject(error)
 			})
 		})
+	}
+
+	// Sends the path exactly as written. HTTP clients resolve dot segments in a
+	// URL before sending it.
+	async function sendRawRequest(path: string, {upgrade = false} = {}) {
+		const socket = net.connect(appPort, '127.0.0.1')
+		socket.on('error', () => {})
+		const upgradeHeaders = upgrade
+			? 'Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n'
+			: 'Connection: close\r\n'
+		socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${appPort}\r\n${upgradeHeaders}\r\n`)
+		let response = ''
+		socket.on('data', (chunk) => (response += chunk))
+		await Promise.race([once(socket, 'close'), sleep(10_000, undefined, {ref: false})])
+		socket.destroy()
+		const [headers, body = ''] = response.split('\r\n\r\n')
+		return {status: Number(headers.split(' ')[1]), headers, body}
 	}
 
 	async function expectEcho(socket: WebSocket) {

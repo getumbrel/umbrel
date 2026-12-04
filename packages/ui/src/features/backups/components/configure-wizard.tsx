@@ -112,9 +112,8 @@ export function BackupsConfigureWizard() {
 						onAddUmbrelPrivateCloud={goToSetupUmbrelPrivateCloud}
 					/>
 
-					<div className='h-2' />
 					{/* Global Backups Exclusions */}
-					<BackupsExclusions showTitle />
+					<BackupsExclusions />
 				</>
 			) : (
 				<RepositoryDetails
@@ -226,7 +225,8 @@ function LocationsSection({
 		<>
 			<div className='space-y-2'>
 				<div className='flex items-center justify-between'>
-					<span className='text-13 font-medium text-white/90'>{t('backups-configure.locations')}</span>
+					{/* The heading the lists of what is left out carry, further down */}
+					<h3 className='px-1 text-15 leading-tight font-medium -tracking-2'>{t('backups-configure.locations')}</h3>
 					{/* Dropdown menu to add a NAS or External drive */}
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
@@ -258,7 +258,7 @@ function LocationsSection({
 					</DropdownMenu>
 				</div>
 				{/* List of backup repositories */}
-				<div className='divide-y divide-white/6 rounded-12 bg-white/5'>
+				<div className='divide-y divide-white/6 rounded-12 bg-white/6'>
 					{repositories.length === 0 ? (
 						<div className='p-5 text-sm text-white/50'>{t('backups-configure.no-backup-locations')}</div>
 					) : (

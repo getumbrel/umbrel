@@ -99,6 +99,16 @@ describe('planSearch', () => {
 		})
 	})
 
+	test('Hidden is searched inside it, like any other view', () => {
+		expect(plan('beach', [THAILAND], {section: 'hidden'})).toEqual({
+			mode: 'ranked',
+			query: 'beach',
+			filter: {hidden: true},
+			placeIds: ['pl-th'],
+			fallback: {hidden: true, query: 'beach'},
+		})
+	})
+
 	test('without smart search everything is as it was: text matches names', () => {
 		expect(plan('beach', [DAD], {}, false)).toEqual({
 			mode: 'timeline',

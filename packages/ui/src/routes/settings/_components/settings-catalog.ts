@@ -20,6 +20,7 @@ import {TbSparkles} from 'react-icons/tb'
 
 import {normalizeSearchText} from '@/components/cmdk-search'
 import {links} from '@/constants/links'
+import {SmartSearchOrb} from '@/routes/settings/_components/smart-search-orb'
 import {type GlobalDialogKey} from '@/utils/dialog'
 
 import {SETTINGS_CATEGORY_IDS, SettingsCategoryId, SettingsFilterId, suppliedSettingsIcons} from './settings-taxonomy'
@@ -40,6 +41,7 @@ export type SettingsItemId =
 	| 'device-info'
 	| 'mcp'
 	| 'file-sharing'
+	| 'search'
 	| 'backups'
 	| 'advanced'
 	| 'software-update'
@@ -52,6 +54,7 @@ export type SettingsItemId =
 	| 'change-password'
 	| 'remote-tor-access'
 	| 'terminal'
+	| 'ssh'
 	| 'factory-reset'
 	| 'beta-program'
 	| 'network'
@@ -69,6 +72,7 @@ const SETTINGS_PAGE_ITEM_ORDER: SettingsItemId[] = [
 	'users',
 	'wallpaper',
 	'widgets',
+	'search',
 	'sessions',
 	'language',
 	'accessibility',
@@ -385,6 +389,25 @@ export function createSettingsCatalog(
 		},
 		{
 			kind: 'page',
+			id: 'search',
+			category: 'account',
+			command: {},
+			icon: SmartSearchOrb,
+			title: t('settings.search'),
+			description: t('settings.search.description'),
+			to: '/settings/search',
+			keywords: [
+				t('settings.search.status.analyzing'),
+				t('settings.search.excluded.title'),
+				t('settings.search.excluded.description'),
+				t('settings.search.use-gpu.title'),
+				...(['previews', 'embedding', 'faces', 'text', 'speech'] as const).map((kind) =>
+					t(`settings.search.kind.${kind}`),
+				),
+			],
+		},
+		{
+			kind: 'page',
 			id: 'backups',
 			category: 'storage',
 			command: {default: true, target: {type: 'backups'}},
@@ -424,6 +447,8 @@ export function createSettingsCatalog(
 				'dhcp',
 				t('terminal'),
 				t('terminal-description'),
+				t('ssh-settings.title'),
+				t('ssh-settings.description'),
 				t('beta-program'),
 				t('beta-program-description'),
 				t('network'),
@@ -684,6 +709,14 @@ export function createSettingsCatalog(
 		},
 		{
 			kind: 'command',
+			id: 'ssh',
+			target: {type: 'navigate', to: '/settings/advanced/ssh'},
+			title: t('ssh-settings.title'),
+			description: t('ssh-settings.description'),
+			keywords: [t('ssh-settings.keys'), t('ssh-settings.password')],
+		},
+		{
+			kind: 'command',
 			id: 'factory-reset',
 			target: {type: 'navigate', to: '/factory-reset'},
 			title: t('factory-reset'),
@@ -748,8 +781,16 @@ export function createSettingsCatalog(
 					order: (settingsPageItemOrder.get('widgets') ?? 0) + 0.5,
 				}))
 		: []
+	// ... and the Search row below that: the folders a member leaves out are their own
+	const memberSearchItems = pageItems
+		.filter(({id}) => id === 'search')
+		.map((item) => ({
+			...item,
+			category: 'account' as const,
+			order: (settingsPageItemOrder.get('widgets') ?? 0) + 0.75,
+		}))
 	const visiblePageItems = isMember
-		? [...memberPageItems, ...memberPreferenceItems, ...memberFileSharingItems]
+		? [...memberPageItems, ...memberPreferenceItems, ...memberFileSharingItems, ...memberSearchItems]
 		: pageItems
 	const memberCommandIds = new Set<SettingsItemId>([
 		'account',

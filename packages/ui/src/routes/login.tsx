@@ -86,7 +86,8 @@ export default function Login() {
 			if (activeLoginUserIdRef.current !== variables.userId || selectedUserIdRef.current !== variables.userId) {
 				return
 			}
-			loginWithToken(token)
+			// Returned so the button stays pending while Home's data comes in
+			return loginWithToken(token)
 		},
 		onError: (error, variables) => {
 			if (activeLoginUserIdRef.current !== variables.userId || selectedUserIdRef.current !== variables.userId) {

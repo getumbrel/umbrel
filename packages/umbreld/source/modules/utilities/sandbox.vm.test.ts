@@ -176,7 +176,7 @@ describe('sandboxed commands', () => {
 
 	test('as root, opens the file it is handed at the path it is shown at, and cannot write to it', async () => {
 		await umbreld.vm.sshAsRoot('printf private > /root/shown && chmod 600 /root/shown')
-		const shown = {user: 'root' as const, readableFile: {descriptor: 0, path: '/shown'}}
+		const shown = {user: 'root' as const, readablePaths: [{path: '/shown', descriptor: 0}]}
 
 		// The file is there to open, though nothing of where it came from is
 		expect(await sandboxed('cat /shown; ls /root 2>/dev/null', '</root/shown', shown)).toBe('private')

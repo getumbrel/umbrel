@@ -1220,7 +1220,17 @@ test('Photos tools list, gather and mark photos through the Photos routes, and n
 	vi.mocked(context.rpc.search.insights).mockRejectedValue(new Error('[search-unavailable]'))
 	expect(parseToolResult(await getPhoto({photoId: 'photo-a', image: false}))).toMatchObject({photoId: 'photo-a'})
 
-	const album = {id: 'al-2', name: 'Trip', count: 2, takenFrom: taken, takenTo: taken, createdAt: 0}
+	const album = {
+		id: 'al-2',
+		name: 'Trip',
+		count: 2,
+		takenFrom: taken,
+		takenTo: taken,
+		createdAt: 0,
+		ownerId: '0',
+		sharedWith: [],
+		sharedWithEveryone: false,
+	}
 	vi.mocked(context.rpc.photos.albums.create).mockResolvedValue(album as never)
 	expect(await call('create_album', {name: ' Trip ', photoIds: ['photo-a', 'photo-b']})).toEqual({
 		albumId: 'al-2',

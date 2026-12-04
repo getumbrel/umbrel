@@ -33,8 +33,12 @@ export async function downloadReleaseImage(version: string) {
 
 // Serve an update bundle, by default the one this build made, over HTTP at any path ending in .update,
 // if it's been built, with range request support like the real download server, along with any other
-// release files set in files. VMs reach it at http://10.0.2.2:<port>.
-export async function serveUpdateBundle({bundle = updateBundle}: {bundle?: string} = {}) {
+// release files set in files. VMs reach it at http://10.0.2.2:<port>. With holdBundle it never answers
+// a request for the bundle, so an install stays in progress downloading it until the server closes.
+export async function serveUpdateBundle({
+	bundle = updateBundle,
+	holdBundle = false,
+}: {bundle?: string; holdBundle?: boolean} = {}) {
 	const files = new Map<string, string>()
 	const requestedPaths: string[] = []
 	const server = http.createServer(async (request, response) => {
@@ -42,6 +46,7 @@ export async function serveUpdateBundle({bundle = updateBundle}: {bundle?: strin
 		requestedPaths.push(requestPath)
 		const file = files.get(requestPath)
 		if (file !== undefined) return response.end(file)
+		if (holdBundle && requestPath.endsWith('.update')) return
 		const bundleStats = requestPath.endsWith('.update') && (await fs.promises.stat(bundle).catch(() => undefined))
 		if (!bundleStats) {
 			response.writeHead(404)

@@ -158,6 +158,44 @@ export function fadeNamesAtHorizon(map: MapLibreMap) {
 	}
 }
 
+// The stretch of the world the photos in sight of a stretch of the screen
+// are in, in degrees (west greater than east where that crosses the
+// antimeridian): what to ask a list for, and count, when the globe's edge is
+// in view. A box of latitudes and longitudes drawn round what the camera can
+// see takes in what it cannot: with a pole in sight it is every longitude
+// there is, the far side of the globe included, and "In view" counted photos
+// on the other side of the world. Drawn round the photos that do show, it
+// reaches no further than they do, on the side of the globe the camera is on.
+// With none in sight it is the spot at the middle of the view, which holds none.
+export function boundsOfShown(
+	camera: MapCamera,
+	box: {left: number; top: number; right: number; bottom: number},
+	points: {count: number; lat: ArrayLike<number>; lng: ArrayLike<number>},
+) {
+	const {center} = camera
+	// The furthest of them either way round from the middle of the view: the
+	// stretch between is the side of the globe the camera is on, never its back
+	let [south, north, west, east] = [90, -90, center.lng, center.lng]
+	let [leftmost, rightmost] = [Infinity, -Infinity]
+	for (let index = 0; index < points.count; index++) {
+		const [lat, lng] = [points.lat[index]!, points.lng[index]!]
+		const place = locate(camera, lng, lat)
+		// More there than not: a marker is as faint as its place is far round the edge
+		if (place.shown < 0.5) continue
+		if (place.x < box.left || place.x > box.right || place.y < box.top || place.y > box.bottom) continue
+		const turn = ((lng - center.lng + 540) % 360) - 180
+		if (lat < south) south = lat
+		if (lat > north) north = lat
+		if (turn < leftmost) [leftmost, west] = [turn, lng]
+		if (turn > rightmost) [rightmost, east] = [turn, lng]
+	}
+	if (south > north) south = north = center.lat
+	// Rounded outwards, so tiny settles don't make new list queries and the
+	// photos on its edges stay in it
+	const [down, up] = [(value: number) => Math.floor(value * 1e4) / 1e4, (value: number) => Math.ceil(value * 1e4) / 1e4]
+	return {west: down(west), south: down(south), east: up(east), north: up(north)}
+}
+
 // How far round the globe from the middle of the view its edge is, in degrees
 export function horizon({radius, focal}: MapCamera) {
 	return Math.acos(radius / (radius + focal)) / RADIANS

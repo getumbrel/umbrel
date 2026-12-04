@@ -1,5 +1,6 @@
 import {keepPreviousData} from '@tanstack/react-query'
 
+import {useSlotLive} from '@/modules/window-manager/slot-queries'
 import {trpcReact} from '@/trpc/trpc'
 
 // Shared, read-only inventory for Files and Storage Manager. The server excludes
@@ -9,11 +10,13 @@ export function useExternalStorageDevices({enabled = true}: {enabled?: boolean} 
 	const userQ = trpcReact.user.get.useQuery()
 	// Also used during onboarding, before an owner account exists.
 	const canList = enabled && userQ.data?.role !== 'member'
+	// Held while this is in a window rendered ahead and not yet shown
+	const live = useSlotLive()
 
 	trpcReact.eventBus.listen.useSubscription(
 		{event: 'files:external-storage:change'},
 		{
-			enabled: canList,
+			enabled: canList && live,
 			onData() {
 				utils.files.externalDevices.invalidate()
 			},

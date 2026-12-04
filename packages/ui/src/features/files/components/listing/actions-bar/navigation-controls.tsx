@@ -1,5 +1,5 @@
 import {motion} from 'motion/react'
-import {useEffect, useState} from 'react'
+import {useEffect, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {useLocation, useNavigate} from 'react-router-dom'
 
@@ -12,6 +12,7 @@ import {useNavigate as useFilesNavigate} from '@/features/files/hooks/use-naviga
 import {useIsFilesEmbedded} from '@/features/files/providers/files-capabilities-context'
 import {setLastFilesPath} from '@/features/files/utils/last-files-path'
 import {cn} from '@/lib/utils'
+import {useIsFrontWindow} from '@/modules/window-manager/slot-context'
 import {trpcReact} from '@/trpc/trpc'
 import {focusRingClass, touchTargetClass} from '@/utils/element-classes'
 
@@ -28,6 +29,7 @@ export function NavigationControls() {
 	const isEmbedded = useIsFilesEmbedded()
 	const isTouchDevice = useIsTouchDevice()
 	const userId = trpcReact.user.get.useQuery().data?.userId
+	const isFrontWindow = useIsFrontWindow()
 	// The folder above this one, when there is one to go up to
 	const segments = usePathSegments()
 	const parentPath = segments.length > 1 ? segments[segments.length - 2].path : undefined
@@ -38,19 +40,31 @@ export function NavigationControls() {
 		currentPathIndex: 0,
 	})
 
+	// Files is kept rendered while closed (ahead of time at its last folder, or
+	// on its way out), so coming to the front is where a fresh window starts:
+	// its history begins at the folder it opens at, as it did when Files mounted
+	// on every open, rather than at the folder it was waiting at
+	const wasFrontWindow = useRef(isFrontWindow)
+
 	// Add new path when location or embedded currentPath changes
 	// and store the latest path in session storage for the Dock to restore
 	useEffect(() => {
+		const cameToFront = isFrontWindow && !wasFrontWindow.current
+		wasFrontWindow.current = isFrontWindow
 		// We only persist the path for the standalone Files feature (skip in embedded/Rewind)
 		if (!isEmbedded) {
 			const isSearchPage = location.pathname === `${BASE_ROUTE_PATH}${SEARCH_PATH}`
 			const newPath = isSearchPage ? `${location.pathname}${location.search}` : location.pathname
 
 			// Save the latest path to session storage so the Dock and Cmdk
-			// can restore the last visited path when Files is reopened
-			setLastFilesPath(userId, newPath)
+			// can restore the last visited path when Files is reopened. Only from
+			// the Files in front: one rendered ahead or on its way out isn't where
+			// the person is
+			if (isFrontWindow) setLastFilesPath(userId, newPath)
 
 			setNavigation((current) => {
+				if (cameToFront) return {paths: [newPath], currentPathIndex: 0}
+
 				const lastPath = current.paths[current.currentPathIndex]
 
 				// If the new path is the same as the last path, do nothing
@@ -88,7 +102,7 @@ export function NavigationControls() {
 				}
 			})
 		}
-	}, [isEmbedded, location.pathname, location.search, uiPath, userId])
+	}, [isEmbedded, location.pathname, location.search, uiPath, userId, isFrontWindow])
 
 	// Navigation handlers
 	const handleBack = () => {

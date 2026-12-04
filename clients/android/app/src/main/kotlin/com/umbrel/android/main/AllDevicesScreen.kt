@@ -4,7 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -60,6 +60,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.umbrel.android.R
+import com.umbrel.android.RemoveUmbrel
+import com.umbrel.android.RemoveUmbrelDialog
 import com.umbrel.android.container
 import com.umbrel.android.isSignedIn
 import com.umbrel.android.onboarding.RenderShadow
@@ -68,6 +70,8 @@ import com.umbrel.android.onboarding.UmbrelRenderPlacement
 import com.umbrel.android.ui.AppleEaseOut
 import com.umbrel.android.ui.AppleType
 import com.umbrel.android.ui.CircleIconButton
+import com.umbrel.android.ui.GlassMenu
+import com.umbrel.android.ui.GlassMenuItem
 import com.umbrel.android.ui.MainTheme
 import com.umbrel.android.ui.StatusDot
 import com.umbrel.android.ui.Symbols
@@ -85,7 +89,7 @@ private val CardBackground = Color(0xFF1C1C1C)
 private val CardShadow = RenderShadow(0.16f, 8.dp, 8.dp)
 
 /** What a device card's status line shows. */
-internal enum class DeviceCardStatus { SIGNED_OUT, CHECKING, CONNECTED, OFFLINE }
+internal enum class DeviceCardStatus { SIGNED_OUT, CHECKING, CONNECTED, OFFLINE, REMOVING }
 
 /** Signed out wins over any reachability; a signed-in device is checking until a result is confirmed. */
 internal fun deviceCardStatus(signedIn: Boolean, connection: ConnectionState): DeviceCardStatus = when {
@@ -128,8 +132,8 @@ internal suspend fun checkDevice(
 /**
  * The device switcher: a black screen with the Umbrel mark, a "+" to add another device, and
  * a card per saved device showing that device's wallpaper, render, name and current status.
- * Tapping a card opens that device. While an Umbrel is [removing], nothing opens and a
- * spinner stands in for the "+".
+ * Tapping a card opens that device; long-pressing it offers to remove it. While Umbrels are
+ * [removing] (by id), the cards dim and nothing opens, and a spinner stands in for the "+".
  */
 @Composable
 fun AllDevicesScreen(
@@ -138,8 +142,10 @@ fun AllDevicesScreen(
 	connections: Map<String, DeviceConnectionSnapshot>,
 	onSelect: (SavedDevice) -> Unit,
 	onAdd: () -> Unit,
-	removing: Boolean = false,
+	onRemove: (SavedDevice) -> Unit,
+	removing: Set<String> = emptySet(),
 ) {
+	var confirmingRemoval by remember { mutableStateOf<SavedDevice?>(null) }
 	val density = LocalDensity.current
 	val statusBar = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
 	val navigationBar = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
@@ -159,8 +165,10 @@ fun AllDevicesScreen(
 						device = device,
 						signedIn = signedIn[device.id] == true,
 						connection = connections[device.id] ?: DeviceConnectionSnapshot.UNVERIFIED,
-						enabled = !removing,
+						removing = device.id in removing,
+						enabled = removing.isEmpty(),
 						onClick = { onSelect(device) },
+						onRemove = { confirmingRemoval = device },
 					)
 				}
 			}
@@ -173,7 +181,11 @@ fun AllDevicesScreen(
 				.background(Brush.verticalGradient(listOf(Color.Black, Color.Transparent))),
 		)
 
-		Header(removing, onAdd)
+		Header(removing.isNotEmpty(), onAdd)
+	}
+
+	confirmingRemoval?.let { device ->
+		RemoveUmbrelDialog(onDismiss = { confirmingRemoval = null }) { onRemove(device) }
 	}
 }
 
@@ -205,7 +217,16 @@ private fun Header(removing: Boolean, onAdd: () -> Unit) {
 
 /** One device row: the device's wallpaper (dimmed) behind its render, name and status. */
 @Composable
-private fun DeviceCard(device: SavedDevice, signedIn: Boolean, connection: DeviceConnectionSnapshot, enabled: Boolean, onClick: () -> Unit) {
+private fun DeviceCard(
+	device: SavedDevice,
+	signedIn: Boolean,
+	connection: DeviceConnectionSnapshot,
+	removing: Boolean,
+	enabled: Boolean,
+	onClick: () -> Unit,
+	onRemove: () -> Unit,
+) {
+	var showsMenu by remember { mutableStateOf(false) }
 	val container = LocalContext.current.container
 	val store = container.deviceStore
 	val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -214,7 +235,7 @@ private fun DeviceCard(device: SavedDevice, signedIn: Boolean, connection: Devic
 	var userName by remember { mutableStateOf(device.userName) }
 	var wallpaper by remember { mutableStateOf<ImageBitmap?>(null) }
 	var showsConnectionProgress by remember { mutableStateOf(false) }
-	val status = deviceCardStatus(signedIn, connection.state)
+	val status = if (removing) DeviceCardStatus.REMOVING else deviceCardStatus(signedIn, connection.state)
 
 	// Runs each time the app comes to the foreground, and stops when it leaves.
 	LaunchedEffect(lifecycle) {
@@ -258,10 +279,16 @@ private fun DeviceCard(device: SavedDevice, signedIn: Boolean, connection: Devic
 		Modifier
 			.fillMaxWidth()
 			.defaultMinSize(minHeight = 147.dp)
+			.alpha(if (enabled) 1f else 0.6f)
 			.clip(CardShape)
 			.background(CardBackground)
 			.glassGlint(CardShape)
-			.clickable(enabled = enabled, onClick = onClick),
+			.combinedClickable(
+				enabled = enabled,
+				onLongClickLabel = RemoveUmbrel.ACTION,
+				onLongClick = { showsMenu = true },
+				onClick = onClick,
+			),
 		contentAlignment = Alignment.CenterStart,
 	) {
 		CardWallpaper(wallpaper)
@@ -283,6 +310,12 @@ private fun DeviceCard(device: SavedDevice, signedIn: Boolean, connection: Devic
 					overflow = TextOverflow.Ellipsis,
 				)
 				CardStatusLine(status, showsConnectionProgress, device.host)
+			}
+		}
+		GlassMenu(showsMenu, onDismissRequest = { showsMenu = false }) {
+			GlassMenuItem(RemoveUmbrel.ACTION, Symbols.RemoveCircleOutline) {
+				showsMenu = false
+				onRemove()
 			}
 		}
 	}
@@ -336,6 +369,10 @@ private fun CardStatusLine(status: DeviceCardStatus, showsConnectionProgress: Bo
 			DeviceCardStatus.OFFLINE -> {
 				StatusDot(MainTheme.gray)
 				Text("Offline", style = style)
+			}
+			DeviceCardStatus.REMOVING -> {
+				CircularProgressIndicator(Modifier.size(16.dp), color = Color.White.copy(alpha = 0.7f), strokeWidth = 2.dp)
+				Text("Removing…", style = style)
 			}
 		}
 		// The host tells apart Umbrels that share an owner and model. It stays on the status

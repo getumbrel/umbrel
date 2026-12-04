@@ -1,0 +1,109 @@
+From 6cfcaca86117e4d4f7feeb48c03b66fdb607ef2f Mon Sep 17 00:00:00 2001
+From: Rob Norris <rob.norris@truenas.com>
+Date: Sun, 16 Aug 2026 09:14:34 +1000
+Subject: [PATCH] Linux 7.3: inode_operations.create dropped flag arg
+
+Sponsored-by: TrueNAS
+Reviewed-by: Brian Behlendorf <behlendorf1@llnl.gov>
+Reviewed-by: Tony Hutter <hutter2@llnl.gov>
+Co-developed-by: TheAlmightyOgreLord <beardedtechwizard@protonmail.com>
+Signed-off-by: Rob Norris <rob.norris@truenas.com>
+Closes #19082
+(cherry picked from commit 6e2fa4bc87c35086ce36a4022cfa2b4212518eab)
+Signed-off-by: Andrew Dunn <andrew@dunn.dev>
+---
+ config/kernel-inode-create.m4   | 49 ++++++++++++++++++++++++++-------
+ module/os/linux/zfs/zpl_inode.c |  3 ++
+ 2 files changed, 42 insertions(+), 10 deletions(-)
+
+diff --git a/config/kernel-inode-create.m4 b/config/kernel-inode-create.m4
+index 65817ca9a440..fe1d4fce9826 100644
+--- a/config/kernel-inode-create.m4
++++ b/config/kernel-inode-create.m4
+@@ -1,5 +1,24 @@
+ dnl # SPDX-License-Identifier: CDDL-1.0
+ AC_DEFUN([ZFS_AC_KERNEL_SRC_CREATE], [
++	dnl #
++	dnl # 7.3 API change
++	dnl # The flag arg is removed. Only the struct mnt_idmap * variant is
++	dnl # tested, since the older userns and no-idmap variants all predate it.
++	dnl #
++	ZFS_LINUX_TEST_SRC([create_mnt_idmap_no_flag], [
++		#include <linux/fs.h>
++		#include <linux/sched.h>
++
++		static int inode_create(struct mnt_idmap *idmap,
++		    struct inode *inode, struct dentry *dentry,
++		    umode_t umode) { return 0; }
++
++		static const struct inode_operations
++			iops __attribute__ ((unused)) = {
++			.create         = inode_create,
++		};
++	],[])
++
+ 	dnl #
+ 	dnl # 6.3 API change
+ 	dnl # The first arg is changed to struct mnt_idmap *
+@@ -54,27 +73,37 @@ AC_DEFUN([ZFS_AC_KERNEL_SRC_CREATE], [
+ ])
+ 
+ AC_DEFUN([ZFS_AC_KERNEL_CREATE], [
+-	AC_MSG_CHECKING([whether iops->create() takes struct mnt_idmap*])
+-	ZFS_LINUX_TEST_RESULT([create_mnt_idmap], [
++	AC_MSG_CHECKING([whether iops->create() takes no flag arg])
++	ZFS_LINUX_TEST_RESULT([create_mnt_idmap_no_flag], [
+ 		AC_MSG_RESULT(yes)
++		AC_DEFINE(HAVE_IOPS_CREATE_NO_FLAG_ARG, 1,
++		   [iops->create() does not take a flag arg])
+ 		AC_DEFINE(HAVE_IOPS_CREATE_IDMAP, 1,
+ 		   [iops->create() takes struct mnt_idmap*])
+ 	],[
+ 		AC_MSG_RESULT(no)
+-
+-		AC_MSG_CHECKING([whether iops->create() takes struct user_namespace*])
+-		ZFS_LINUX_TEST_RESULT([create_userns], [
++		AC_MSG_CHECKING([whether iops->create() takes struct mnt_idmap*])
++		ZFS_LINUX_TEST_RESULT([create_mnt_idmap], [
+ 			AC_MSG_RESULT(yes)
+-			AC_DEFINE(HAVE_IOPS_CREATE_USERNS, 1,
+-			   [iops->create() takes struct user_namespace*])
++			AC_DEFINE(HAVE_IOPS_CREATE_IDMAP, 1,
++			   [iops->create() takes struct mnt_idmap*])
+ 		],[
+ 			AC_MSG_RESULT(no)
+ 
+-			AC_MSG_CHECKING([whether iops->create() passes flags])
+-			ZFS_LINUX_TEST_RESULT([create_flags], [
++			AC_MSG_CHECKING([whether iops->create() takes struct user_namespace*])
++			ZFS_LINUX_TEST_RESULT([create_userns], [
+ 				AC_MSG_RESULT(yes)
++				AC_DEFINE(HAVE_IOPS_CREATE_USERNS, 1,
++				   [iops->create() takes struct user_namespace*])
+ 			],[
+-				ZFS_LINUX_TEST_ERROR([iops->create()])
++				AC_MSG_RESULT(no)
++
++				AC_MSG_CHECKING([whether iops->create() passes flags])
++				ZFS_LINUX_TEST_RESULT([create_flags], [
++					AC_MSG_RESULT(yes)
++				],[
++					ZFS_LINUX_TEST_ERROR([iops->create()])
++				])
+ 			])
+ 		])
+ 	])
+diff --git a/module/os/linux/zfs/zpl_inode.c b/module/os/linux/zfs/zpl_inode.c
+index 3492f4a033e9..11573787416c 100644
+--- a/module/os/linux/zfs/zpl_inode.c
++++ b/module/os/linux/zfs/zpl_inode.c
+@@ -168,6 +168,9 @@ static int
+ #ifdef HAVE_IOPS_CREATE_USERNS
+ zpl_create(struct user_namespace *user_ns, struct inode *dir,
+     struct dentry *dentry, umode_t mode, bool flag)
++#elif defined(HAVE_IOPS_CREATE_NO_FLAG_ARG)
++zpl_create(struct mnt_idmap *user_ns, struct inode *dir,
++    struct dentry *dentry, umode_t mode)
+ #elif defined(HAVE_IOPS_CREATE_IDMAP)
+ zpl_create(struct mnt_idmap *user_ns, struct inode *dir,
+     struct dentry *dentry, umode_t mode, bool flag)

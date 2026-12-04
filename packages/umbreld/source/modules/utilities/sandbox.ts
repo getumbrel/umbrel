@@ -13,8 +13,8 @@
 // but its own.
 //
 // Each call states what its command is allowed on top of that, and that is
-// all it gets: paths to read, paths to write, a file umbreld holds open, the
-// network, the GPU, a limit on memory and CPU.
+// all it gets: paths to read, paths to write, the network, the GPU, a limit
+// on memory and CPU.
 //
 // Underneath:
 // - Namespaces. The command has its own mounts, processes, IPC and hostname,
@@ -38,6 +38,7 @@ import {threadId} from 'node:worker_threads'
 
 import {execa, type ExecaChildProcess, type KillOptions, type Options} from 'execa'
 
+import type {HeldPath} from './held-directory.ts'
 import {systemCallFilter, type Architecture} from './sandbox-system-calls.ts'
 
 export const GiB = 1024 ** 3
@@ -52,15 +53,14 @@ export type Sandbox = {
 	gpu: boolean
 	// The files and directories the command can read, and the ones it can also
 	// write to. It sees nothing else belonging to users, apps or umbreld.
-	readablePaths: string[]
-	writablePaths: string[]
-	// A file umbreld holds open, for a root command that has to open its input
-	// by path. Handed over through `options.stdio` as this descriptor, it is
-	// there to read at this path, and the command no longer has the
-	// descriptor. What it opens is the file umbreld opened and never another
-	// put in its place. Where that file was deleted or replaced before the
-	// command starts, the command fails to start.
-	readableFile?: {descriptor: number; path: string}
+	//
+	// Each is a path, or for a root command something umbreld holds open. A
+	// path is looked up by name when the command starts, so whoever can write
+	// to a folder on the way can have it lead somewhere else by then. What
+	// umbreld holds open is what the command gets and never another put in
+	// its place: where it was deleted or replaced, the command fails to start.
+	readablePaths: (string | HeldPath)[]
+	writablePaths: (string | HeldPath)[]
 	// The most memory, in bytes, the command and everything it starts may hold
 	// between them, the files in its /tmp included. Past it they are all
 	// killed. Without this there is no limit.
@@ -171,8 +171,8 @@ const GPU = [
 // descriptors through `options.stdio` over listing paths: the input on standard
 // input, each output on a descriptor from 3 up. It can then read exactly the
 // file umbreld opened, whoever owns that file, and needs no path at all. A
-// command that can only open its input by path is shown that same open file
-// at one: see `readableFile`.
+// command that can only work by path is shown what umbreld holds open at one:
+// see `readablePaths`.
 export function sandboxed(
 	command: string,
 	arguments_: readonly string[],
@@ -200,9 +200,21 @@ export function sandboxed(
 	// --unshare-all takes the network away unless told to share it. A root
 	// command names each namespace it leaves, so it names this one or doesn't.
 	const network = sandbox.network ? (root ? [] : ['--share-net']) : root ? ['--unshare-net'] : []
+	// What umbreld holds open goes to bubblewrap as descriptors after the
+	// command's own. Bubblewrap closes them: the command only gets the paths.
+	const held = [...sandbox.readablePaths, ...sandbox.writablePaths].filter((path) => typeof path !== 'string')
+	let firstHeld = 0
+	if (held.length > 0) {
+		const {stdin = 'pipe', stdout = 'pipe', stderr = 'pipe', stdio = [stdin, stdout, stderr], ...rest} = options
+		const own = Array.isArray(stdio) ? stdio : [stdio, stdio, stdio]
+		firstHeld = own.length
+		options = {...rest, stdio: [...own, ...held.map(({descriptor}) => descriptor)]}
+	}
 	if (Array.isArray(options.stdio) && options.stdio.length > FILTER_DESCRIPTOR) {
 		throw new Error(`A sandboxed command can be handed at most ${FILTER_DESCRIPTOR} descriptors`)
 	}
+	const bind = (flag: string, path: string | HeldPath) =>
+		typeof path === 'string' ? [flag, path, path] : [`${flag}-fd`, String(firstHeld + held.indexOf(path)), path.path]
 	const bubblewrap = [
 		...(root ? ROOT : UNPRIVILEGED),
 		...(sandbox.deviceFiles ? ['--cap-add', 'CAP_MKNOD'] : []),
@@ -231,14 +243,11 @@ export function sandboxed(
 		// is already at that place, so put in after, a writable directory would
 		// cover a read-only path inside it and leave it writable.
 		...[
-			...sandbox.readablePaths.map((path) => ['--ro-bind', path, path]),
-			...sandbox.writablePaths.map((path) => ['--bind', path, path]),
+			...sandbox.readablePaths.map((path) => bind('--ro-bind', path)),
+			...sandbox.writablePaths.map((path) => bind('--bind', path)),
 		]
-			.sort(([, first], [, second]) => (first < second ? -1 : first > second ? 1 : 0))
+			.sort(([, , first], [, , second]) => (first < second ? -1 : first > second ? 1 : 0))
 			.flat(),
-		...(sandbox.readableFile
-			? ['--ro-bind-fd', String(sandbox.readableFile.descriptor), sandbox.readableFile.path]
-			: []),
 		'--',
 		// Told to stop, it stops, as any command does that isn't started this
 		// way: see START

@@ -4,6 +4,7 @@ import {useSearchParams} from 'react-router-dom'
 
 import {trpcReact} from '@/trpc/trpc'
 import {type GlobalDialogKey} from '@/utils/dialog'
+import {lazyWithPreload} from '@/utils/lazy-with-preload'
 
 type GlobalDialogOptions = {
 	/** umbreld refuses these to members, so the dialog never mounts for them */
@@ -14,7 +15,10 @@ function globalDialog(
 	load: () => Promise<{default: React.ComponentType}>,
 	{ownerOnly = false}: GlobalDialogOptions = {},
 ) {
-	return {load, Component: React.lazy(load), ownerOnly}
+	// Preloadable, so a dialog warmed ahead renders on the click that opens it
+	// rather than a beat later, once React has seen its chunk arrive
+	const Component = lazyWithPreload(load)
+	return {load: Component.preload, Component, ownerOnly}
 }
 
 const globalDialogs = new Map<GlobalDialogKey, ReturnType<typeof globalDialog>>([
@@ -62,5 +66,8 @@ export function GlobalDialogs() {
  * doesn't wait on the network. Worth it where the dialog is one click away.
  */
 export function prefetchGlobalDialog(dialogKey: GlobalDialogKey) {
-	globalDialogs.get(dialogKey)?.load()
+	globalDialogs
+		.get(dialogKey)
+		?.load()
+		.catch(() => {})
 }

@@ -348,7 +348,7 @@ html {
 	--home-title: clamp(19px, min(5vw, 5.2dvh), 48px);
 	--home-logo: clamp(58px, min(18vw, 9dvh), 96px);
 	--home-gap: clamp(8px, calc(4dvh - 8px), 32px);
-	--home-pills: clamp(4px, calc(3.2dvh - 8px), 24px);
+	--home-pills: clamp(8px, calc(3.2dvh - 8px), 24px);
 	/* Space above the App Store's and Settings' content, which short screens spend on content */
 	--page-top: clamp(12px, calc(12dvh - 32px), 24px);
 	/* The same for Settings' desktop layout, whose sheet already sits 60px down */
@@ -472,7 +472,6 @@ html[data-wallpaper-under-bar]:not(:has(body[data-scroll-locked])) [data-wallpap
 		transform: scale(1.2);
 		filter: blur(var(--window-background-blur)) saturate(var(--window-background-saturation))
 			brightness(var(--window-background-brightness));
-		animation: fade-in 700ms ease-out 200ms both;
 		background-position: center;
 		background-size: cover;
 	}
@@ -482,14 +481,15 @@ html[data-wallpaper-under-bar]:not(:has(body[data-scroll-locked])) [data-wallpap
 	}
 
 	/* The one colour a sheet settles into along its bottom edge (see SheetContent).
-	   It arrives with the wallpaper it's taken from, and goes as the sheet closes. */
+	   It arrives as the sheet rises, and goes as the sheet closes. */
 	.umbrel-window-floor {
 		opacity: 0;
 		mask-image: linear-gradient(to bottom, transparent, black 16px);
-		animation: fade-in 700ms ease-out 200ms both;
+		animation: fade-in 200ms ease-out both;
 	}
 
-	[data-state='closed'] + .umbrel-window-floor {
+	[data-state='closed'] + .umbrel-window-floor,
+	[data-window='closed'] + .umbrel-window-floor {
 		animation: none;
 	}
 
@@ -513,25 +513,40 @@ html[data-wallpaper-under-bar]:not(:has(body[data-scroll-locked])) [data-wallpap
 		border: var(--window-edge-width) solid rgb(255 255 255 / var(--window-edge-opacity));
 	}
 
-	/* Sheet open/close. Bespoke keyframes instead of tw-animate's animate-in/out:
-	   the shared enter/exit keyframes also animate `filter`, which puts a render
-	   surface on this near-fullscreen layer for every animation frame. The origin
-	   sits on the bottom edge and the travel is a rise/sink, so the sheet grows
-	   out of the dock that opened it and settles back toward it. The ease-out
-	   quint's punchy start keeps the response feeling instant; its long tail is
-	   what reads as the settle. */
-	.umbrel-sheet-zoom {
-		transform-origin: 50% 100%;
-	}
-
-	.umbrel-sheet-zoom[data-state='open'] {
-		animation: umbrel-sheet-in 300ms cubic-bezier(0.23, 1, 0.32, 1) both;
-	}
-
+	/* Sheet open and close are not CSS: the window manager's presentation driver
+	   (modules/window-manager/presentation.ts) moves the surface and Home together
+	   with WAAPI, so a change of mind mid-flight carries on from where the window
+	   is instead of restarting a keyframe. Closed, the surface stays mounted and
+	   hidden, and taps are meant for Home. */
+	.umbrel-sheet-zoom[data-window='closed'],
+	/* The widget editor's tray, a Radix sheet, on its way out */
 	.umbrel-sheet-zoom[data-state='closed'] {
-		animation: umbrel-sheet-out 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
-		/* The desktop is coming back underneath, and taps are meant for it */
 		pointer-events: none;
+	}
+
+	/* A window rendered ahead of time is kept out of sight with content-visibility
+	   (window-slot.tsx), which also spares the browser its style and layout. Safari
+	   before 18 doesn't know it, and would draw that window over the one in front,
+	   so there it falls back to visibility */
+	@supports not (content-visibility: hidden) {
+		[data-slot-mode='warm'] {
+			visibility: hidden;
+		}
+	}
+
+	/* Home arrives as one piece, after sign-in or a reload: header, widgets and
+	   icons together. It animates `scale` (not `transform`) and opacity, and fills
+	   only backwards, so once its 320 ms are over it no longer applies, and the
+	   presentation driver's inline transform and opacity hold. While both run, the
+	   driver's script animations take precedence over this CSS one. */
+	.umbrel-home-enter {
+		animation: umbrel-home-enter 320ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+	}
+
+	/* The dock rises with Home, on the compositor. `translate` leaves the tuck's
+	   transform alone. */
+	.umbrel-dock-enter {
+		animation: umbrel-dock-enter 420ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
 	}
 
 	/* Compositor-driven so it can't stutter while the sheet's route mounts on the
@@ -1139,8 +1154,8 @@ html[data-wallpaper-under-bar]:not(:has(body[data-scroll-locked])) [data-wallpap
 		animation: none;
 	}
 
-	.umbrel-sheet-zoom[data-state='open'],
-	.umbrel-sheet-zoom[data-state='closed'],
+	.umbrel-home-enter,
+	.umbrel-dock-enter,
 	.umbrel-dock-bounce {
 		animation: none;
 	}
@@ -1343,7 +1358,8 @@ html[data-overlay-scrollbars] *::-webkit-scrollbar {
 }
 
 /* The App Store's shared content reveal (the apps.umbrel.com feel): a gentle
-   rise while the blur melts away, on a long expo ease. Only a `from` keyframe,
+   rise and fade on a long expo ease. No blur: it plays while the window is still
+   arriving, and a filter there is a render surface per element per frame. Only a `from` keyframe,
    so once an animation finishes the element holds no transform and sticky
    descendants pin normally — but never put the rising variant on an ancestor
    of position:sticky (the in-flight transform would unpin it). Stagger with
@@ -1353,16 +1369,14 @@ html[data-overlay-scrollbars] *::-webkit-scrollbar {
 		translate: 0 16px;
 		scale: 0.992;
 		opacity: 0;
-		filter: blur(10px);
 	}
 }
 
-/* Blur-and-fade only — safe alongside motion-driven transforms (the app
+/* Fade only — safe alongside motion-driven transforms (the app
    page's collapsing hero) and for chrome that shouldn't visibly move */
 @keyframes umbrel-store-reveal-soft {
 	from {
 		opacity: 0;
-		filter: blur(8px);
 	}
 }
 
@@ -1610,6 +1624,13 @@ body:has(.umbrel-photos-map) .umbrel-photos-actions .settings-edge-material {
 		.umbrel-photos-scroller {
 			scroll-timeline: --umbrel-photos-scroll block;
 		}
+		/* A listing being made behind the one on screen (the Library's next
+		   level: see LevelStage) keeps out of it. Two scrollers under the one
+		   name is a timeline with no source, and the bar would drop to its rest
+		   for as long as there were two. */
+		[data-photos-offstage] .umbrel-photos-scroller {
+			scroll-timeline: none;
+		}
 		.umbrel-photos-actions {
 			transform: translateY(var(--umbrel-photos-drop, 0px));
 			animation: umbrel-photos-bar-pin cubic-bezier(0.3, 0.6, 0.6, 1) both;
@@ -1661,6 +1682,37 @@ body:has(.umbrel-photos-map) .umbrel-photos-actions .settings-edge-material {
 	);
 	mask-image: var(--umbrel-photos-fade);
 	mask-repeat: no-repeat;
+}
+/* Years and Months. The words on a card (its year, its month, what it holds)
+   are white on a photograph, and scroll up under the bar's own title, which
+   is white on what the mask above leaves of that photograph. A tile behind
+   the title is a faint colour; words behind words are a muddle. So a card's
+   words are gone by the time they are behind the bar's: they dissolve as they
+   go under it, tied to the scroll, and are whole again the same way coming
+   back. All of a card's words at once, as one block: a card that still said
+   how much it held and no longer what it was would say nothing. And only as
+   they go under: they are whole until their top reaches the line where what
+   scrolls is whole (--umbrel-photos-fade-to, a little below the bar), and
+   gone 32px on. A fade that began before that greyed a year out while it
+   stood in clear view. Where the browser cannot tie it to the scroll the
+   words go under the bar as the photograph does.
+
+   (The card's own clip is `overflow: clip`, not `hidden`, for this: a box
+   with hidden overflow would be taken for the scroller the words are in. And
+   the range is asked after along with the timeline: a browser that had view
+   timelines but not a range measured from the exit would fade the words all
+   the way up the screen.) */
+@supports (animation-timeline: view()) and (animation-range: exit 0px exit 32px) and (overflow: clip) {
+	.umbrel-photos-card-words {
+		animation: umbrel-photos-card-words linear both;
+		animation-timeline: view(block var(--umbrel-photos-fade-to, 0px) 0px);
+		animation-range: exit 0px exit 32px;
+	}
+}
+@keyframes umbrel-photos-card-words {
+	to {
+		opacity: 0;
+	}
 }
 /* A scroller whose scrollbar is hidden for the time rail (FadedScroller's
    hideScrollbar), where the browser draws it: scrollbar-width is set inline,
@@ -1836,24 +1888,16 @@ body:has(.umbrel-photos-map) .umbrel-photos-actions .settings-edge-material {
 	}
 }
 
-@keyframes umbrel-sheet-in {
+@keyframes umbrel-home-enter {
 	from {
-		transform: translateY(28px) scale(0.94);
+		scale: 0.98;
 		opacity: 0;
-	}
-
-	45% {
-		opacity: 1;
 	}
 }
 
-@keyframes umbrel-sheet-out {
-	30% {
-		opacity: 1;
-	}
-
-	to {
-		transform: translateY(20px) scale(0.96);
+@keyframes umbrel-dock-enter {
+	from {
+		translate: 0 40px;
 		opacity: 0;
 	}
 }

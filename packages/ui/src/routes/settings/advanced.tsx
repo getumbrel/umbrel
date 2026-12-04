@@ -21,14 +21,16 @@ import {cn} from '@/lib/utils'
 import {useSettingsDialogProps} from '@/routes/settings/_components/shared'
 import {NetworkPanel} from '@/routes/settings/advanced-network'
 import {HttpsCertificateSettingsPanel} from '@/routes/settings/https-access'
+import {SshSettingsPanel} from '@/routes/settings/ssh'
 import {ThunderboltSettingsPanel} from '@/routes/settings/thunderbolt'
 import {trpcReact} from '@/trpc/trpc'
 import {tw} from '@/utils/tw'
 
-type AdvancedPanel = 'overview' | 'network' | 'https-certificate' | 'thunderbolt'
+type AdvancedPanel = 'overview' | 'network' | 'https-certificate' | 'thunderbolt' | 'ssh'
 
 function panelFromSelection(selection: string | undefined, isThunderboltSupported: boolean): AdvancedPanel {
 	if (selection === 'network') return 'network'
+	if (selection === 'ssh') return 'ssh'
 	if (selection === 'thunderbolt' && isThunderboltSupported) return 'thunderbolt'
 	return 'overview'
 }
@@ -38,7 +40,7 @@ export default function AdvancedSettingsDrawerOrDialog() {
 	const title = t('advanced-settings')
 	const dialogProps = useSettingsDialogProps()
 	const {advancedSelection} = useParams<{
-		advancedSelection?: 'beta-program' | 'network' | 'thunderbolt' | 'tor'
+		advancedSelection?: 'beta-program' | 'network' | 'ssh' | 'thunderbolt' | 'tor'
 	}>()
 	const [searchParams] = useSearchParams()
 
@@ -54,6 +56,7 @@ export default function AdvancedSettingsDrawerOrDialog() {
 	const hiddenServiceQ = trpcReact.system.hiddenService.useQuery(undefined, {
 		enabled: tor.enabled,
 	})
+	const sshSettingsQ = trpcReact.system.getSshSettings.useQuery()
 
 	// Track the last action (enable/disable) to show appropriate cover message
 	const [torEnabling, setTorEnabling] = React.useState(false)
@@ -102,6 +105,21 @@ export default function AdvancedSettingsDrawerOrDialog() {
 		</button>
 	)
 
+	const sshSettingRow = (
+		<button
+			onClick={() => setActivePanel('ssh')}
+			className={cn(cardClass, 'pointer-events-auto cursor-pointer text-left transition-colors hover:bg-white/8')}
+		>
+			<CardText title={t('ssh-settings.title')} description={t('ssh-settings.description')} />
+			{sshSettingsQ.data && (
+				<span className='self-center text-13 text-white/45'>
+					{sshSettingsQ.data.enabled ? t('ssh-settings.on') : t('ssh-settings.off')}
+				</span>
+			)}
+			<TbChevronRight className='pointer-events-auto mt-0.5 size-4.5 shrink-0 self-center text-white/30' />
+		</button>
+	)
+
 	const thunderboltSettingRow = isThunderboltSupported ? (
 		<button
 			onClick={() => setActivePanel('thunderbolt')}
@@ -138,6 +156,7 @@ export default function AdvancedSettingsDrawerOrDialog() {
 					{t('open')}
 				</IconButtonLink>
 			</label>
+			{sshSettingRow}
 			<label className={cn(cardClass, advancedSelection === 'beta-program' && 'umbrel-pulse-a-few-times')}>
 				<CardText title={t('beta-program')} description={t('beta-program-description')} trailingIcon={PiFlaskFill} />
 				<Switch
@@ -162,6 +181,8 @@ export default function AdvancedSettingsDrawerOrDialog() {
 	const content =
 		activePanel === 'thunderbolt' && isThunderboltSupported ? (
 			<ThunderboltSettingsPanel onBack={() => setActivePanel('overview')} />
+		) : activePanel === 'ssh' ? (
+			<SshSettingsPanel onBack={() => setActivePanel('overview')} />
 		) : activePanel === 'https-certificate' ? (
 			<HttpsCertificateSettingsPanel onBack={() => setActivePanel('network')} />
 		) : activePanel === 'network' ? (

@@ -1,6 +1,8 @@
 import {useCallback, useDeferredValue, useEffect, useRef, useState} from 'react'
 import {useNavigationType, useSearchParams} from 'react-router-dom'
 
+import {useWindowActiveCheck} from '@/modules/window-manager/use-window-active'
+
 /**
  * Store search state: the input value, a deferred value driving the results,
  * `?q=` kept in sync so back-navigation returns to the results, and a global
@@ -19,7 +21,14 @@ export function useStoreSearch() {
 	// A fresh object each time: the one from useSearchParams is memoised on the
 	// location, so mutating it would change urlQuery below before the
 	// navigation has actually happened
+	// The URL as last rendered, to tell whether a write would change anything
+	const urlQueryRef = useRef(searchParams.get('q') ?? '')
+	urlQueryRef.current = searchParams.get('q') ?? ''
 	useEffect(() => {
+		// Nothing to write: on mount the field starts from the URL, and a store
+		// kept alive behind another window remounts its effects without this
+		// meaning anything
+		if (deferredQuery === urlQueryRef.current) return
 		setSearchParams(
 			(previous) => {
 				const next = new URLSearchParams(previous)
@@ -44,9 +53,12 @@ export function useStoreSearch() {
 		setQuery(urlQuery)
 	}, [urlQuery])
 
+	// The App Store stays alive while another window is in front and while it leaves
+	const activeRef = useRef<() => boolean>(() => true)
+	activeRef.current = useWindowActiveCheck()
 	useEffect(() => {
 		const handler = (e: KeyboardEvent) => {
-			if (e.key !== '/') return
+			if (e.key !== '/' || !activeRef.current()) return
 			const target = e.target as HTMLElement
 			if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable)
 				return

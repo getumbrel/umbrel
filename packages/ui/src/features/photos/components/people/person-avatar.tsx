@@ -2,19 +2,26 @@ import {useState} from 'react'
 
 import {useDevicePixelRatio} from '@/features/photos/components/listing/gpu'
 import {tintColor} from '@/features/photos/components/listing/item-thumbnail'
-import {avatarCrop, renditionSize, type FaceBox} from '@/features/photos/components/people/avatar-crop'
+import {avatarCrop, avatarRendition, renditionSize, type FaceBox} from '@/features/photos/components/people/avatar-crop'
 import {itemThumbnailUrl, type ThumbSize} from '@/features/photos/hooks/use-items'
 import {cn} from '@/lib/utils'
 import {useSharedAuthorizedHttpUrl} from '@/modules/auth/http-url-authorizer'
 
-// Up to this many CSS px across, a circle is drawn from the 192 rendition (a
-// thumbnail's size is its short edge): a face in a chip or a menu row needs
-// no more, and a row of them should not fetch a 512 each
+// The renditions a circle may be drawn from (a thumbnail's size is its short
+// edge). Up to SMALL_AVATAR CSS px across, the smallest: a face in a chip or
+// a menu row needs no more, and a row of them should not fetch a 512 each.
+// Larger, the grid's. And where a face is there to be judged (`detail`), the
+// lightbox's when the grid's would have to be stretched to frame it close: a
+// face in a crowd is a few dozen pixels of anything less, and there are only
+// ever a handful of these on screen.
 const SMALL_AVATAR = 64
+const SMALL: readonly ThumbSize[] = [192]
+const USUAL: readonly ThumbSize[] = [512]
+const DETAILED: readonly ThumbSize[] = [512, 1280]
 
-// A person's face in a circle: their cover item's ordinary thumbnail — one
-// the grid already has in the browser's cache — cropped to the face with CSS
-// (see avatarCrop). Every surface that shows a person shows this.
+// A person's face in a circle: one of their cover item's ordinary thumbnails
+// — often one the grid already has in the browser's cache — cropped to the
+// face with CSS (see avatarCrop). Every surface that shows a person shows this.
 // The crop needs the picture's shape, which the cover carries, so the face is
 // framed from the first frame: the circle is the picture's own tint until
 // the thumbnail arrives, and the face fades in exactly where it will stay.
@@ -22,6 +29,7 @@ export function PersonAvatar({
 	person,
 	size,
 	fluid = false,
+	detail = false,
 	className,
 	style,
 }: {
@@ -31,12 +39,21 @@ export function PersonAvatar({
 	// cell, say) and this is only how many pixels it is expected to cover.
 	size: number
 	fluid?: boolean
+	// The face is being looked at closely (is this the same person?): it may
+	// take a larger picture than a face merely shown
+	detail?: boolean
 	className?: string
 	style?: React.CSSProperties
 }) {
 	const dpr = useDevicePixelRatio()
 	const {itemId, face, width, height, tint} = person.cover
-	const shortEdge: ThumbSize = size <= SMALL_AVATAR ? 192 : 512
+	const shortEdge = avatarRendition(
+		face,
+		width,
+		height,
+		size * dpr,
+		size <= SMALL_AVATAR ? SMALL : detail ? DETAILED : USUAL,
+	)
 	const url = useSharedAuthorizedHttpUrl(itemThumbnailUrl(itemId, shortEdge))
 	// Belongs to its URL: a changed cover starts from its tint again
 	const [loadedUrl, setLoadedUrl] = useState<string>()

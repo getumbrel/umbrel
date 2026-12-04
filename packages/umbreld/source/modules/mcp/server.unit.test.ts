@@ -11,6 +11,7 @@ import {afterAll, beforeAll, beforeEach, expect, test, vi} from 'vitest'
 import type Umbreld from '../../index.ts'
 import {normalizePath} from '../files/files.ts'
 import UploadDiskPreflight from '../server/upload-disk-preflight.ts'
+import {heldFiles} from '../test-utilities/held-files.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import type {McpPermissions} from './mcp.ts'
 import createMcpEndpoint from './server.ts'
@@ -35,6 +36,10 @@ const umbreld = {
 	apps: {instances: []},
 	dataDirectory: '/tmp/umbrel',
 	files: {
+		...heldFiles(
+			() => uploadRoot,
+			(virtualPath) => nodePath.join(uploadRoot, normalizePath(virtualPath).slice(1)),
+		),
 		normalizeVirtualPath: vi.fn(normalizePath),
 		virtualToSystemPath: vi.fn(async (virtualPath: string) =>
 			nodePath.join(uploadRoot, normalizePath(virtualPath).slice(1)),

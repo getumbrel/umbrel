@@ -74,7 +74,7 @@ export default router({
 						if (input.event === 'photos:change') {
 							const change = event as EventTypes['photos:change']
 							if (!change.accountIds.includes(userId)) continue
-							if (isMember) event = {accountIds: [userId]} as EventTypes['photos:change']
+							if (isMember) event = {...change, accountIds: [userId]}
 						}
 						if (input.event === 'photos:indexing-progress') {
 							const progress = event as EventTypes['photos:indexing-progress']

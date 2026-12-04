@@ -145,11 +145,22 @@ if (typeof window !== 'undefined') {
 		[document, 'visibilitychange'],
 		...(window.visualViewport ? [[window.visualViewport, 'resize'] as [EventTarget, string]] : []),
 	]
-	for (const [target, event] of heard) target.addEventListener(event, update)
+	// Focus leaves a field in the same task as whatever moved it (a window
+	// closing on a click, say), whose changes would make reading the window's
+	// size there and then a forced style and layout of the whole page. The
+	// keyboard question can wait for the frame
+	let focusoutFrame = 0
+	const updateOnFrame = () => {
+		cancelAnimationFrame(focusoutFrame)
+		focusoutFrame = requestAnimationFrame(update)
+	}
+	const handlerFor = (event: string) => (event === 'focusout' ? updateOnFrame : update)
+	for (const [target, event] of heard) target.addEventListener(event, handlerFor(event))
 	// (An edit to this file in development leaves this reading behind for a new one)
 	import.meta.hot?.dispose(() => {
-		for (const [target, event] of heard) target.removeEventListener(event, update)
+		for (const [target, event] of heard) target.removeEventListener(event, handlerFor(event))
 		clearTimeout(goneTimer)
+		cancelAnimationFrame(focusoutFrame)
 	})
 }
 

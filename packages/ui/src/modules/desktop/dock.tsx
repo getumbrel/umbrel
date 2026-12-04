@@ -5,11 +5,13 @@ import {useLocation, useNavigate} from 'react-router-dom'
 import {useWindowSize} from 'react-use'
 
 import {Glass} from '@/components/ui/glass'
-import {getLastFilesPath} from '@/features/files/utils/last-files-path'
+import {getFilesEntryPath} from '@/features/files/utils/last-files-path'
 import {useAppsWithUpdates} from '@/hooks/use-apps-with-updates'
 import {useIsMobile} from '@/hooks/use-is-mobile'
 import {useSettingsNotificationCount} from '@/hooks/use-settings-notification-count'
 import {cn} from '@/lib/utils'
+import {prefetchSection} from '@/modules/prefetch'
+import type {WindowId} from '@/modules/window-manager/store'
 import {systemAppsKeyed} from '@/providers/apps'
 import {useWallpaper} from '@/providers/wallpaper'
 import {trpcReact} from '@/trpc/trpc'
@@ -125,6 +127,9 @@ export function Dock() {
 	const {wallpaperImgRef} = useWallpaper()
 	const tucked = useDockTuck((state) => state.tucked)
 	const reduceMotion = useReducedMotion()
+	// Pressing an icon warms its window's code and first screen of data, so
+	// what's there when it opens is already loaded
+	const utils = trpcReact.useUtils()
 
 	// Members browse the app store read-only, updates are owner-only
 	const {data: user} = trpcReact.user.get.useQuery()
@@ -137,21 +142,18 @@ export function Dock() {
 	// may cache the render-time read and return a stale value.
 	const navigateToLastFilesPath = (e: React.MouseEvent) => {
 		e.preventDefault()
-		const lastFilesPath = getLastFilesPath(user?.userId)
-		navigate(lastFilesPath || systemAppsKeyed['UMBREL_files'].systemAppTo)
+		navigate(getFilesEntryPath(user))
 	}
 
 	return (
-		<motion.div
-			initial={{translateY: 80, opacity: 0}}
-			animate={{translateY: 0, opacity: 1}}
-			transition={{type: 'spring', stiffness: 200, damping: 20, delay: 0.2, duration: 0.2}}
+		<div
 			// The pointer reaching the dock precedes a click by a few hundred ms —
 			// enough to finish warming a route chunk the idle prefetch didn't get to
 			onPointerEnter={prefetchRouteChunks}
 			onPointerMove={(e) => e.pointerType === 'mouse' && mouseX.set(e.pageX)}
 			onPointerLeave={() => mouseX.set(Infinity)}
-			className='shrink-0 transform-gpu will-change-transform'
+			// Rises with Home, on the compositor (see index.css)
+			className='umbrel-dock-enter shrink-0 transform-gpu will-change-transform'
 		>
 			<motion.div
 				animate={{y: tucked ? dockHeight + bottom : 0}}
@@ -175,7 +177,8 @@ export function Dock() {
 						iconSizeZoomed={iconSizeZoomed}
 						to={systemAppsKeyed['UMBREL_files'].systemAppTo}
 						onClick={navigateToLastFilesPath}
-						open={pathname.startsWith('/files')}
+						windows={FILES_WINDOWS}
+						onPress={() => void prefetchSection('files', utils, {pathname: getFilesEntryPath(user)})}
 						bg={systemAppsKeyed['UMBREL_files'].icon}
 						label={t('files')}
 						mouseX={mouseX}
@@ -184,7 +187,8 @@ export function Dock() {
 						iconSize={iconSize}
 						iconSizeZoomed={iconSizeZoomed}
 						to={systemAppsKeyed['UMBREL_photos'].systemAppTo}
-						open={pathname.startsWith(systemAppsKeyed['UMBREL_photos'].systemAppTo)}
+						windows={PHOTOS_WINDOWS}
+						onPress={() => void prefetchSection('photos', utils)}
 						bg={systemAppsKeyed['UMBREL_photos'].icon}
 						label={t('photos')}
 						mouseX={mouseX}
@@ -193,11 +197,8 @@ export function Dock() {
 						iconSize={iconSize}
 						iconSizeZoomed={iconSizeZoomed}
 						to={systemAppsKeyed['UMBREL_app-store'].systemAppTo}
-						open={
-							pathname.startsWith(systemAppsKeyed['UMBREL_app-store'].systemAppTo) ||
-							// Community stores live outside /app-store but are still the App Store
-							pathname.startsWith('/community-app-store')
-						}
+						windows={APP_STORE_WINDOWS}
+						onPress={() => void prefetchSection('app-store', utils)}
 						bg={systemAppsKeyed['UMBREL_app-store'].icon}
 						label={t('app-store.title')}
 						notificationCount={isMember ? undefined : appUpdateCount}
@@ -218,7 +219,8 @@ export function Dock() {
 						iconSize={iconSize}
 						iconSizeZoomed={iconSizeZoomed}
 						to={systemAppsKeyed['UMBREL_settings'].systemAppTo}
-						open={pathname.startsWith(systemAppsKeyed['UMBREL_settings'].systemAppTo)}
+						windows={SETTINGS_WINDOWS}
+						onPress={() => void prefetchSection('settings', utils)}
 						bg={systemAppsKeyed['UMBREL_settings'].icon}
 						label={t('settings')}
 						notificationCount={settingsNotificationCount}
@@ -235,7 +237,7 @@ export function Dock() {
 					/>
 				</Glass>
 			</motion.div>
-		</motion.div>
+		</div>
 	)
 }
 
@@ -315,6 +317,13 @@ export function DockBottomPositioner({children}: {children: React.ReactNode}) {
 		</div>
 	)
 }
+
+// The windows each dock item opens: the item shows as open the moment one of
+// them is asked for. Community stores live outside /app-store but are still the App Store
+const FILES_WINDOWS: readonly WindowId[] = ['files']
+const PHOTOS_WINDOWS: readonly WindowId[] = ['photos']
+const APP_STORE_WINDOWS: readonly WindowId[] = ['app-store', 'community-app-store']
+const SETTINGS_WINDOWS: readonly WindowId[] = ['settings']
 
 // Critically damped: the dock leaves and returns without bouncing
 const dockTuckSpring = {type: 'spring' as const, stiffness: 400, damping: 40}

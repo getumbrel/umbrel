@@ -1,19 +1,22 @@
+import {once} from 'node:events'
 import {constants} from 'node:fs'
-import {open} from 'node:fs/promises'
+import {lstat, open, readlink, stat} from 'node:fs/promises'
 
 import archiver from 'archiver'
 import compressible from 'compressible'
 import fse from 'fs-extra'
 import mime from 'mime-types'
 import nodePath from 'node:path'
-import {Readable} from 'node:stream'
+import {Readable, type Writable} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
 
 import type Umbreld from '../../index.ts'
+import type {PublishedFileRevision} from './file-index-enrichment.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
+import type {HeldDirectory} from '../utilities/held-directory.ts'
 import {GiB, sandboxed} from '../utilities/sandbox.ts'
 
-type ZipEntryData = archiver.EntryData & {store?: boolean}
+type ZipEntryData = archiver.EntryData & {store?: boolean; type?: 'symlink'; linkname?: string}
 
 export default class Archive {
 	#umbreld: Umbreld
@@ -45,40 +48,129 @@ export default class Archive {
 		return compressible(mimeType) !== true
 	}
 
-	// Returns a readable stream of a zip archive from a list of system paths
-	async createZipStream(systemPaths: string[]) {
+	// Returns a readable stream of a zip archive of entries of one directory,
+	// for a request made by `userId`
+	async createZipStream(virtualPaths: string[], userId: string) {
 		// Check that all paths are in the same directory
 		// This is to avoid collisions in the zip archive
 		// e.g:
 		// /foo/file.txt
 		// /bar/file.txt
 		// would result in a zip archive with two files called file.txt
+		const systemPaths = await Promise.all(
+			virtualPaths.map((virtualPath) => this.#umbreld.files.virtualToSystemPath(virtualPath, userId)),
+		)
 		const directories = systemPaths.map((systemPath) => nodePath.dirname(systemPath))
 		const uniqueDirectories = new Set(directories)
 		if (uniqueDirectories.size > 1) throw new Error('paths must be in same directory')
+		// What is asked for has to be there. What goes while the archive is made
+		// is left out of it.
+		await Promise.all(systemPaths.map((systemPath) => stat(systemPath)))
 
+		// Everything is read through the directory the entries are in, held
+		// open, and on down only through directories held in turn. Nothing put
+		// in the way while the archive is made can lead it to another file.
 		const archive = archiver('zip')
-		for (const systemPath of systemPaths) {
-			const status = await fse.stat(systemPath)
 
-			if (status.isDirectory()) {
-				// For directories, we use a callback to set compression options per file
-				archive.directory(systemPath, nodePath.basename(systemPath), (entry) => {
-					const zipEntry = entry as ZipEntryData
-					if (zipEntry.stats?.isFile() && this.#shouldSkipCompression(zipEntry.name)) zipEntry.store = true
-					return zipEntry
-				})
-			} else {
-				// For files, we set compression options directly
-				const options: ZipEntryData = {name: nodePath.basename(systemPath)}
-				if (this.#shouldSkipCompression(systemPath)) options.store = true
-				archive.file(systemPath, options)
+		// Entries go in one at a time, each when the one before is written, so no
+		// more of a large folder is open or in memory than what is being read
+		const closed = new AbortController()
+		let reading: Readable | undefined
+		archive.once('close', () => {
+			closed.abort()
+			reading?.destroy()
+		})
+		const append = async (source: Readable | Buffer, data: ZipEntryData) => {
+			try {
+				// An archive given up on takes a source without ever reading it
+				closed.signal.throwIfAborted()
+				archive.append(source, data)
+				await once(archive, 'entry', {signal: closed.signal})
+			} catch (error) {
+				if (source instanceof Readable) source.destroy()
+				throw error
 			}
 		}
+		const none = Buffer.alloc(0)
 
-		// We convert any finalize rejection to a stream error so callers can handle it.
-		archive.finalize().catch((error) => archive.emit('error', error))
+		// An entry that is gone, or no longer what it was, by the time it is
+		// reached is left out, as one that vanishes while a folder is read is
+		const gone = (error: unknown) => {
+			const changed = ['ENOENT', 'ENOTDIR', 'ELOOP', 'ENXIO', 'EINVAL']
+			if (!changed.includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+			return undefined
+		}
+		const add = async (directory: HeldDirectory, systemDirectory: string, name: string, zipName: string) => {
+			const path = directory.entry(name)
+			const stats = await lstat(path).catch(gone)
+			if (!stats) return
+			if (stats.isDirectory()) {
+				await using child = await directory.hold(name).catch(gone)
+				if (!child) return
+				await append(none, {name: `${zipName}/`, stats})
+				await addContents(child, nodePath.join(systemDirectory, name), zipName)
+			} else if (stats.isFile()) {
+				const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+				const file = await open(path, flags).catch(gone)
+				if (!file) return
+				// What was opened is what goes in, and by now it may be something
+				// other than the file that was there a moment ago
+				const opened = await file.stat().catch(async (error) => {
+					await file.close().catch(() => {})
+					throw error
+				})
+				if (!opened.isFile()) return await file.close()
+				// The file closes itself once it is read, or once the archive is
+				// given up on, without the next entry waiting for that
+				const source = (reading = file.createReadStream())
+				// Archiver pipes a source without listening for its errors
+				source.on('error', (error) => archive.destroy(error))
+				const store = this.#shouldSkipCompression(zipName) ? {store: true} : {}
+				await append(source, {name: zipName, stats: opened, ...store})
+			} else if (stats.isSymbolicLink()) {
+				// A link goes in as the link it is, relative to the directory it is in
+				const link = await readlink(path).catch(gone)
+				if (!link) return
+				const target = nodePath.relative(systemDirectory, nodePath.resolve(systemDirectory, link))
+				await append(none, {name: zipName, type: 'symlink', linkname: target, stats})
+			}
+		}
+		const addContents = async (directory: HeldDirectory, systemPath: string, zipName: string) => {
+			for await (const name of directory.names()) await add(directory, systemPath, name, `${zipName}/${name}`)
+		}
+
+		void (async () => {
+			try {
+				for (const [index, virtualPath] of virtualPaths.entries()) {
+					const systemPath = systemPaths[index]
+					const name = nodePath.basename(systemPath)
+					// What was asked for goes in with what is in it where it is a
+					// directory, or a link that leads to one the user may reach. One
+					// that is gone by the time it is reached is left out as well.
+					await using directory = await this.#umbreld.files.holdDirectory(virtualPath, userId).catch(gone)
+					if (directory) {
+						await addContents(directory, systemPath, name)
+						continue
+					}
+					await using entry = await this.#umbreld.files.holdEntry(virtualPath, userId).catch(gone)
+					if (entry) await add(entry.directory, nodePath.dirname(systemPath), name, name)
+				}
+			} catch (error) {
+				// Whoever reads the archive gets the error
+				return archive.destroy(error as Error)
+			}
+			// Nothing is held past here: finishing the archive only ends once it
+			// has all been read, which may be never
+			archive.finalize().catch((error) => archive.destroy(error))
+		})()
 		return archive
+	}
+
+	// Sends an archive to whoever asked for it. They may be gone already, and a
+	// pipeline that cannot start leaves the archive as it is, still holding
+	// open what it was reading.
+	async send(archive: Readable, response: Writable) {
+		await pipeline(archive, response).finally(() => archive.destroy())
 	}
 
 	// Photos selections may span unrelated folders. Flatten those files into
@@ -104,15 +196,29 @@ export default class Archive {
 	// stream entry when it is queued, before its file is opened, so the caller
 	// supplies each file's modification time; without one the entry would be
 	// dated by the download.
-	async createAuthorizedFlatFileZipStream(files: Array<{virtualPath: string; modifiedMs?: number}>, userId: string) {
+	//
+	// A file may be another account's that shares it (`sharedBy`): it is opened
+	// as theirs, and only if it is still the revision they shared.
+	async createAuthorizedFlatFileZipStream(
+		files: Array<{
+			virtualPath: string
+			modifiedMs?: number
+			sharedBy?: {userId: string; expectedRevision: PublishedFileRevision}
+		}>,
+		userId: string,
+	) {
 		const archive = archiver('zip')
 		const usedNames = new Set<string>()
 		const sources: Readable[] = []
-		for (const {virtualPath, modifiedMs} of files) {
+		for (const {virtualPath, modifiedMs, sharedBy} of files) {
 			const name = uniqueArchiveName(nodePath.posix.basename(virtualPath), usedNames)
 			const source = Readable.from(
 				(async function* (umbreld: Umbreld) {
-					const file = await umbreld.files.openFileForRead(virtualPath, userId)
+					const file = await umbreld.files.openFileForRead(
+						virtualPath,
+						sharedBy?.userId ?? userId,
+						sharedBy ? {expectedRevision: sharedBy.expectedRevision} : {},
+					)
 					try {
 						for await (const chunk of file.handle.createReadStream({autoClose: false})) yield chunk
 					} finally {
@@ -153,15 +259,20 @@ export default class Archive {
 		// Reserve a unique authorized output without following links. The initial
 		// lstat-based name selection handles existing dangling symlinks; O_EXCL
 		// closes the race between selecting and opening the path.
+		//
+		// It is made beside what goes into it, in the directory those are in,
+		// held open.
+		await using entry = await this.#umbreld.files.holdEntry(virtualPaths[0], userId)
+		const {directory} = entry
 		const baseZipPath = nodePath.join(nodePath.dirname(systemPaths[0]), this.zipName(systemPaths))
 		let zipPath = ''
 		let zipFile: Awaited<ReturnType<typeof open>> | undefined
 		for (let attempt = 0; attempt < 100; attempt++) {
-			const uniqueZipPath = await this.#umbreld.files.getUniqueName(baseZipPath)
+			const uniqueZipPath = await this.#umbreld.files.getUniqueName(baseZipPath, {directory})
 			const authorizedZipPath = await this.#umbreld.files.authorizeWritableDestinationSystemPath(uniqueZipPath, userId)
 			try {
 				zipFile = await open(
-					authorizedZipPath,
+					directory.entryAt(authorizedZipPath),
 					constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
 					0o600,
 				)
@@ -177,15 +288,15 @@ export default class Archive {
 		try {
 			// Create a zip stream
 			// TODO: Add progress reporting
-			const zipStream = await this.createZipStream(systemPaths)
+			const zipStream = await this.createZipStream(virtualPaths, userId)
 			const writeStream = zipFile.createWriteStream()
 			zipFile = undefined
 			await pipeline(zipStream, writeStream)
 			complete = true
-			await this.#umbreld.files.chownSystemPath(zipPath).catch(() => {})
+			await this.#umbreld.files.chownSystemPath(directory.entryAt(zipPath)).catch(() => {})
 		} finally {
 			await zipFile?.close().catch(() => {})
-			if (!complete) await fse.remove(zipPath).catch(() => {})
+			if (!complete) await directory.remove(nodePath.basename(zipPath)).catch(() => {})
 		}
 
 		void this.#umbreld.files.fileIndex
@@ -222,10 +333,13 @@ export default class Archive {
 		// The archive is extracted next to itself, so authorize the containing directory.
 		await this.#umbreld.files.virtualToSystemPath(nodePath.posix.dirname(virtualPath), userId)
 
-		// Calculate target directory
+		// Calculate target directory, beside the archive in the folder it is in,
+		// which is held open
+		await using archive = await this.#umbreld.files.holdEntry(virtualPath, userId)
+		const folder = archive.directory
 		const {name} = this.#umbreld.files.splitExtension(systemPath)
 		let targetDirectory = nodePath.join(nodePath.dirname(systemPath), name)
-		targetDirectory = await this.#umbreld.files.getUniqueName(targetDirectory)
+		targetDirectory = await this.#umbreld.files.getUniqueName(targetDirectory, {directory: folder})
 		targetDirectory = await this.#umbreld.files.authorizeWritableDestinationSystemPath(targetDirectory, userId)
 
 		// Unarchive
@@ -240,20 +354,24 @@ export default class Archive {
 		// It is shown the folder and not the archive alone because an archive
 		// can be split across several files, which unar finds beside the one it
 		// is given.
-		await fse.mkdir(targetDirectory)
+		//
+		// Both are what umbreld holds open, and not whatever is at their paths
+		// by the time unar starts.
+		await fse.mkdir(folder.entryAt(targetDirectory))
+		await using target = await folder.hold(nodePath.basename(targetDirectory))
 		try {
 			await sandboxed('unar', ['-force-overwrite', '-no-directory', '-output-directory', targetDirectory, systemPath], {
 				network: false,
 				gpu: false,
-				readablePaths: [nodePath.dirname(systemPath), '/etc/passwd'],
-				writablePaths: [targetDirectory],
+				readablePaths: [folder.at(nodePath.dirname(systemPath)), '/etc/passwd'],
+				writablePaths: [target.at(targetDirectory)],
 				// Enough for the largest dictionaries archives are made with
 				memoryLimit: 4 * GiB,
 				user: 'root',
 			})
 		} catch (error) {
 			// Nothing came out of it: leave no empty folder behind
-			await fse.rmdir(targetDirectory).catch(() => {})
+			await fse.rmdir(folder.entryAt(targetDirectory)).catch(() => {})
 			throw error
 		} finally {
 			// What was extracted, in full or in part, belongs to the owner of
@@ -265,7 +383,7 @@ export default class Archive {
 				network: false,
 				gpu: false,
 				readablePaths: [],
-				writablePaths: [targetDirectory],
+				writablePaths: [target.at(targetDirectory)],
 				user: 'root',
 			}).catch(() => {})
 		}

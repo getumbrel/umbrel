@@ -13,6 +13,7 @@ import fse from 'fs-extra'
 import pWaitFor from 'p-wait-for'
 
 import randomToken from '../utilities/random-token.ts'
+import type {HeldDirectory, HeldPath} from '../utilities/held-directory.ts'
 import {sandboxed, type Sandbox} from '../utilities/sandbox.ts'
 
 import {
@@ -722,6 +723,7 @@ export default class CloudRclone {
 		syncId,
 		remote,
 		destination,
+		held,
 		minimumFreeBytes,
 		signal,
 		onActivity,
@@ -731,6 +733,9 @@ export default class CloudRclone {
 		syncId: string
 		remote: RemoteRef
 		destination: string
+		// The destination, held open. rclone then works in that directory, and
+		// not in whatever is at its path by the time it starts.
+		held?: HeldDirectory
 		minimumFreeBytes: bigint
 		signal?: AbortSignal
 		onActivity?: (activity: CloudSyncActivity) => void
@@ -744,7 +749,7 @@ export default class CloudRclone {
 				? ['--filter', '- /Personal Vault/**']
 				: []),
 		]
-		const filesystem = await statfs(destination, {bigint: true})
+		const filesystem = await statfs(held?.path ?? destination, {bigint: true})
 		const maxTransferBytes = cloudTransferBudget(filesystem.bavail * filesystem.bsize, minimumFreeBytes)
 		if (maxTransferBytes === undefined) throw new Error('[cloud-destination-low-space]')
 
@@ -786,6 +791,7 @@ export default class CloudRclone {
 			{
 				directory: paths.directory,
 				cwd: destination,
+				held: held?.at(destination),
 				signal,
 				onRecord: (record) => {
 					if (!record.stats) return
@@ -895,7 +901,7 @@ export default class CloudRclone {
 	// It is the owner of the user's files, as it has to be to write them, and
 	// has the network. Of this device it sees the directories it is given: its
 	// account's own, and for a sync the folder being synced.
-	private sandbox(writablePaths: string[]): Sandbox {
+	private sandbox(writablePaths: (string | HeldPath)[]): Sandbox {
 		return {
 			network: true,
 			gpu: false,
@@ -911,12 +917,20 @@ export default class CloudRclone {
 		{
 			directory,
 			cwd,
+			held,
 			signal,
 			onRecord,
-		}: {directory: string; cwd?: string; signal?: AbortSignal; onRecord?: (record: RcloneLogRecord) => void},
+		}: {
+			directory: string
+			cwd?: string
+			// What is shown at `cwd`, where umbreld holds it open
+			held?: HeldPath
+			signal?: AbortSignal
+			onRecord?: (record: RcloneLogRecord) => void
+		},
 	) {
 		if (signal?.aborted) throw new RcloneAbortedError()
-		const process = sandboxed(this.binary, args, this.sandbox([directory, ...(cwd ? [cwd] : [])]), {
+		const process = sandboxed(this.binary, args, this.sandbox([directory, ...(cwd ? [held ?? cwd] : [])]), {
 			cwd,
 			stdin: 'ignore',
 			stdout: 'pipe',

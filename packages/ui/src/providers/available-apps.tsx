@@ -22,6 +22,7 @@ type AppsContextT =
 	  }
 
 const AppsContext = createContext<AppsContextT | null>(null)
+const loadingContext: AppsContextT = {isLoading: true}
 
 // TODO: put all of this in a hook because trpc won't make multiple calls to the same query
 export function AvailableAppsProvider({children}: {children: React.ReactNode}) {
@@ -30,9 +31,16 @@ export function AvailableAppsProvider({children}: {children: React.ReactNode}) {
 	})
 	const repos = appsQ.data ?? []
 
-	if (appsQ.isLoading) return null
+	// The registry is a large fetch the store mirrors from outside, so it can take
+	// seconds. Everything under this provider used to wait for it, Home and the
+	// dock included, though only the App Store and app details need it: those
+	// read `isLoading` and wait on their own, and everything else goes ahead.
+	// No answer yet counts as loading too: a fetch that was cancelled (the page
+	// reloading after a restart cancels every query) leaves no data, no error
+	// and nothing in flight, and is no failure
+	if (!appsQ.data && !appsQ.isError) return <AppsContext value={loadingContext}>{children}</AppsContext>
 
-	if (appsQ.isError || !appsQ.data) {
+	if (!appsQ.data) {
 		throw new Error('Failed to fetch apps.')
 	}
 
@@ -42,9 +50,15 @@ export function AvailableAppsProvider({children}: {children: React.ReactNode}) {
 	const repoAppsKeyed = mapValues(reposKeyed, (repo) => indexBy(repo?.apps ?? [], (app) => app.id))
 	const repoAppsGroupedByCategory = mapValues(reposKeyed, (repo) => groupBy(repo?.apps ?? [], (app) => app.category))
 
-	const providerProps: AppsContextT = appsQ.isLoading
-		? {isLoading: true}
-		: {repos, apps, appsKeyed, ambiguousAppIds, repoAppsKeyed, repoAppsGroupedByCategory, isLoading: false}
+	const providerProps: AppsContextT = {
+		repos,
+		apps,
+		appsKeyed,
+		ambiguousAppIds,
+		repoAppsKeyed,
+		repoAppsGroupedByCategory,
+		isLoading: false,
+	}
 
 	return <AppsContext value={providerProps}>{children}</AppsContext>
 }

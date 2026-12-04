@@ -31,6 +31,7 @@ import {
 	syncDns,
 } from './system.ts'
 import {getTailscaleBrowserHostname} from './tailscale.ts'
+import {getSshSettings, setSshEnabled, setSshPasswordAuthentication, addSshKey, removeSshKey} from './ssh.ts'
 
 import {
 	privateProcedure,
@@ -176,6 +177,17 @@ export default router({
 			throw error
 		}
 	}),
+	getSshSettings: privateProcedure.query(({ctx}) => getSshSettings(ctx.umbreld)),
+	setSshEnabled: privateProcedure.input(z.boolean()).mutation(({ctx, input}) => setSshEnabled(ctx.umbreld, input)),
+	setSshPasswordAuthentication: privateProcedure
+		.input(z.boolean())
+		.mutation(({ctx, input}) => setSshPasswordAuthentication(ctx.umbreld, input)),
+	addSshKey: privateProcedure
+		.input(z.object({key: z.string().max(16_384)}))
+		.mutation(({ctx, input}) => addSshKey(ctx.umbreld, input.key)),
+	removeSshKey: privateProcedure
+		.input(z.object({fingerprint: z.string()}))
+		.mutation(({ctx, input}) => removeSshKey(ctx.umbreld, input.fingerprint)),
 	hiddenService: privateProcedure.query(async ({ctx}) => {
 		try {
 			return await fse.readFile(`${ctx.umbreld.dataDirectory}/tor/data/web/hostname`, 'utf-8')

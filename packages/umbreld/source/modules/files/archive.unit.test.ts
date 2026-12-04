@@ -97,6 +97,47 @@ test('streams a flat Photos zip only through account-authorized file descriptors
 	expect(undated!.getFullYear()).toBe(new Date(started).getUTCFullYear())
 })
 
+test('reads what someone else shares as its owner, at the revision it was shared at', async () => {
+	const directory = await mkdtemp(nodePath.join(tmpdir(), 'photos-shared-archive-'))
+	directories.push(directory)
+	await writeFile(nodePath.join(directory, 'own.jpg'), 'own')
+	await writeFile(nodePath.join(directory, 'theirs.jpg'), 'theirs')
+	const opened: Array<{path: string; accountId: string; options: unknown}> = []
+	const umbreld = {
+		logger: {createChildLogger: () => ({})},
+		files: {
+			openFileForRead: async (virtualPath: string, accountId: string, options: unknown) => {
+				opened.push({path: virtualPath, accountId, options})
+				const systemPath = nodePath.join(directory, nodePath.basename(virtualPath))
+				const handle = await open(systemPath, 'r')
+				return {handle, stats: await handle.stat({bigint: true}), virtualPath, systemPath, name: virtualPath}
+			},
+		},
+	} as unknown as Umbreld
+	const expectedRevision = {inode: '1', size: 6, modifiedNs: '2', ctimeNs: '3'}
+	const destination = nodePath.join(directory, 'photos.zip')
+
+	await pipeline(
+		await new Archive(umbreld).createAuthorizedFlatFileZipStream(
+			[
+				{virtualPath: '/Users/member/own.jpg'},
+				{virtualPath: '/Home/theirs.jpg', sharedBy: {userId: 'owner', expectedRevision}},
+			],
+			'member',
+		),
+		createWriteStream(destination),
+	)
+
+	// Its own as itself and held to nothing; the other as whose it is, and only at that revision
+	expect(opened).toStrictEqual([
+		{path: '/Users/member/own.jpg', accountId: 'member', options: {}},
+		{path: '/Home/theirs.jpg', accountId: 'owner', options: {expectedRevision}},
+	])
+	const zip = new AdmZip(destination)
+	expect(zip.readAsText('own.jpg')).toBe('own')
+	expect(zip.readAsText('theirs.jpg')).toBe('theirs')
+})
+
 test('closes every opened Photos file descriptor when the download is cancelled', async () => {
 	const directory = await mkdtemp(nodePath.join(tmpdir(), 'photos-cancelled-archive-'))
 	directories.push(directory)

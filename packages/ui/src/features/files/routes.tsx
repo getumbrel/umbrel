@@ -1,4 +1,3 @@
-import {lazy} from 'react'
 import {Navigate, RouteObject} from 'react-router-dom'
 
 import {AppsListing} from '@/features/files/components/listing/apps-listing'
@@ -13,8 +12,10 @@ import {BASE_ROUTE_PATH, HOME_PATH, TRASH_PATH} from '@/features/files/constants
 import {useTrashPath} from '@/features/files/hooks/use-home-path'
 import {useNavigate} from '@/features/files/hooks/use-navigate'
 import {trpcReact} from '@/trpc/trpc'
+import {lazyWithPreload} from '@/utils/lazy-with-preload'
 
-const Files = lazy(() => import('@/features/files'))
+// Preloadable so a window warmed ahead renders without a Suspense fallback
+export const Files = lazyWithPreload(() => import('@/features/files'))
 
 // Redirect /files to the current account's home (owner: /Home, member: /Users/<slug>).
 // Wait for user.get before redirecting — the redirect unmounts immediately, so

@@ -28,6 +28,8 @@ vi.mock('@/features/photos/components/view-context', () => ({
 }))
 
 vi.mock('@/features/photos/hooks/use-search', () => ({useSmartSearch: () => true}))
+// None of these searches is Hidden's, which asks whether it is unlocked
+vi.mock('@/features/photos/components/hidden-context', () => ({usePhotosHidden: () => ({unlocked: false})}))
 
 // The timeline: the whole library, whatever it is asked
 vi.mock('@/features/photos/hooks/use-items', () => ({

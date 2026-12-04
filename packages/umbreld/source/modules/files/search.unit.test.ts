@@ -9,13 +9,19 @@ function testSearch({available = true, indexFails = false}: {available?: boolean
 		if (indexFails) throw new Error('database read failed')
 		return [{id: 1, name: 'vacation-photo.jpg', virtualPath: `${virtualRoot}/Photos/vacation-photo.jpg`}]
 	})
-	const virtualToSystemPath = vi.fn(async (path: string) => `/data${path.toLowerCase()}`)
-	const status = vi.fn(async (systemPath: string) => ({name: systemPath.split('/').at(-1), path: systemPath}))
+	const virtualToSystemPath = vi.fn(async (path: string, _userId?: string) => `/data${path.toLowerCase()}`)
+	const status = vi.fn(async (systemPath: string, _userId?: string) => ({
+		name: systemPath.split('/').at(-1),
+		path: systemPath,
+	}))
 	const umbreld = {
 		files: {
 			fileIndex: {available, searchCandidates},
 			virtualToSystemPath,
 			status,
+			// The status of a path for an account: authorized, then read
+			statusOf: async (virtualPath: string, userId: string) =>
+				status(await virtualToSystemPath(virtualPath, userId), userId),
 		},
 	} as unknown as Umbreld
 	return {

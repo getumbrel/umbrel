@@ -32,7 +32,7 @@ export function ShortcutIcon({shortcut}: {shortcut: Shortcut}) {
 				<motion.button
 					onClick={handleClick}
 					className={cn(
-						'group flex h-[var(--app-h)] w-[var(--app-w)] flex-col items-center gap-2.5 py-[var(--app-pad)] focus:outline-none',
+						'group flex h-[var(--app-h)] w-[var(--app-w)] flex-col items-center gap-[var(--app-gap,10px)] py-[var(--app-pad)] focus:outline-none',
 					)}
 					layout
 					initial={{
@@ -63,7 +63,7 @@ export function ShortcutIcon({shortcut}: {shortcut: Shortcut}) {
 					{/* Label structure intentionally mirrors AppIcon (block layout, not flex)
 				   so text baselines align on the same grid row. The link icon is inline
 				   rather than a flex sibling to preserve identical vertical positioning. */}
-					<div className='max-w-full text-[length:var(--app-label)] leading-normal drop-shadow-desktop-label'>
+					<div className='max-w-[var(--app-label-w,100%)] text-[length:var(--app-label)] leading-[var(--app-label-leading,1.5)] [font-weight:var(--app-label-weight,400)] drop-shadow-desktop-label'>
 						<div className='truncate contrast-more:-mx-1 contrast-more:rounded-4 contrast-more:bg-black contrast-more:px-1'>
 							<HiExternalLink className='mr-0.5 inline h-3 w-3 align-[-0.15em] text-white/70 md:h-3.5 md:w-3.5' />
 							{shortcut.title}

@@ -1,15 +1,16 @@
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react'
-import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {ErrorBoundary} from 'react-error-boundary'
 import {useTranslation} from 'react-i18next'
 import {HiMenuAlt2} from 'react-icons/hi'
-import {Outlet, useLocation} from 'react-router-dom'
+import {Outlet, useLocation, useParams} from 'react-router-dom'
 
 import {ErrorBoundaryCardFallback} from '@/components/ui/error-boundary-card-fallback'
 import {SheetHeader, SheetTitle} from '@/components/ui/sheet'
 import {MobileSidebarWrapper} from '@/features/files/components/sidebar/mobile-sidebar-wrapper'
 import {ActionsBar} from '@/features/photos/components/actions-bar'
 import {MobileActions} from '@/features/photos/components/actions-bar/mobile-actions'
+import {PhotosHiddenProvider, usePhotosHidden} from '@/features/photos/components/hidden-context'
 import {useBarDrop} from '@/features/photos/components/listing/surface'
 import {MobileSearch, useSearchEngaged} from '@/features/photos/components/search'
 import {PhotosSelectionProvider} from '@/features/photos/components/selection-context'
@@ -20,7 +21,9 @@ import {usePhotosEvents} from '@/features/photos/hooks/use-photos-events'
 import {useIsMobile, useIsPhone} from '@/hooks/use-is-mobile'
 import {cn} from '@/lib/utils'
 import {HttpUrlAuthorizerProvider} from '@/modules/auth/http-url-authorizer'
+import {DockSpacer} from '@/modules/desktop/dock'
 import {trpcReact} from '@/trpc/trpc'
+import {lazyWithPreload} from '@/utils/lazy-with-preload'
 
 // The sheet's title row. On phones it is also the search's stage: while a
 // search is on, the field and its Cancel take the row (the way the desktop
@@ -120,25 +123,47 @@ function Title() {
 	)
 }
 
-const SourceDetailsDialog = lazy(() =>
+const SourceDetailsDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/sources/source-details-dialog').then((m) => ({default: m.SourceDetailsDialog})),
 )
-const ItemViewer = lazy(() =>
+const ItemViewer = lazyWithPreload(() =>
 	import('@/features/photos/components/viewer/item-viewer').then((m) => ({default: m.ItemViewer})),
 )
-const AddSourceDialog = lazy(() =>
+const AddSourceDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/sources/add-source-dialog').then((m) => ({default: m.AddSourceDialog})),
 )
-const CreateAlbumDialog = lazy(() =>
+const CreateAlbumDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/albums/create-album-dialog').then((m) => ({default: m.CreateAlbumDialog})),
 )
-const RenameAlbumDialog = lazy(() =>
+const HidePhotosDialog = lazyWithPreload(() =>
+	import('@/features/photos/components/people/hide-photos-dialog').then((m) => ({default: m.HidePhotosDialog})),
+)
+const MergeDialog = lazyWithPreload(() =>
+	import('@/features/photos/components/people/merge-dialog').then((m) => ({default: m.MergeDialog})),
+)
+const RenameAlbumDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/albums/rename-album-dialog').then((m) => ({default: m.RenameAlbumDialog})),
 )
+const ShareAlbumDialog = lazyWithPreload(() =>
+	import('@/features/photos/components/sharing/share-dialog').then((m) => ({default: m.ShareAlbumDialog})),
+)
+const ShareLibraryDialog = lazyWithPreload(() =>
+	import('@/features/photos/components/sharing/share-dialog').then((m) => ({default: m.ShareLibraryDialog})),
+)
+
+// Photos, and Hidden's lock around it: open from the password until Photos
+// is closed, which is this unmounting
+export default function Photos() {
+	return (
+		<PhotosHiddenProvider>
+			<PhotosLayout />
+		</PhotosHiddenProvider>
+	)
+}
 
 // Photos shell: mirrors the Files layout (title row, sidebar column, actions bar
 // above the listing outlet) so the two system apps feel like siblings.
-export default function PhotosLayout() {
+function PhotosLayout() {
 	const {t} = useTranslation()
 	const {pathname} = useLocation()
 	const isMobile = useIsMobile()
@@ -178,7 +203,8 @@ export default function PhotosLayout() {
 									onClose={() => setIsMobileSidebarOpen(false)}
 									label={t('photos-sidebar.navigation')}
 								>
-									<Sidebar className='h-[calc(100svh-140px-var(--safe-top))] low:h-[calc(100svh-56px-var(--safe-top))]' />
+									{/* The list runs on beneath the dock and clears it at the end of its scroll */}
+									<Sidebar className='min-h-0 flex-1' end={<DockSpacer />} />
 								</MobileSidebarWrapper>
 							) : (
 								// Above the listing: the map runs on beneath it
@@ -214,12 +240,38 @@ export default function PhotosLayout() {
 						<Suspense>
 							<RenameAlbumDialog />
 						</Suspense>
+						{/* Who an album, or the whole library, is shared with */}
 						<Suspense>
-							<ItemViewer />
+							<ShareAlbumDialog />
 						</Suspense>
+						<Suspense>
+							<ShareLibraryDialog />
+						</Suspense>
+						{/* Asks before people are merged (see confirmMerge) */}
+						<Suspense>
+							<MergeDialog />
+						</Suspense>
+						{/* Asked through confirmHidePhotos */}
+						<Suspense>
+							<HidePhotosDialog />
+						</Suspense>
+						<Viewer />
 					</ErrorBoundary>
 				</HttpUrlAuthorizerProvider>
 			</PhotosSelectionProvider>
 		</PhotosViewProvider>
+	)
+}
+
+// The lightbox is told which item to show by the URL, and a link or a reload
+// can bring one to Hidden while it is locked: nothing of Hidden opens then
+function Viewer() {
+	const inHidden = useParams().section === 'hidden'
+	const {unlocked} = usePhotosHidden()
+	if (inHidden && !unlocked) return null
+	return (
+		<Suspense>
+			<ItemViewer />
+		</Suspense>
 	)
 }

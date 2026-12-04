@@ -16,20 +16,32 @@ export function heldByModels(memoryStat: string) {
 	return field('anon') + field('shmem')
 }
 
+// The share of what ZFS can let go of at once that is counted as free: the
+// rest is left for what it reads while the models load
+const ARC_COUNTED = 0.9
+
 // How much memory the device has to spare, and whether it is short of it now.
 //
-// What is free: what the kernel calls available, and what the models that
-// read the library hold already, which is theirs to give up (they all run in
-// umbrelbackground.slice, see packages/os). That is what there would be with
-// none of them loaded, without anything else on the device giving any up.
+// What is free: what the kernel calls available, what the models that read
+// the library hold already, which is theirs to give up (they all run in
+// umbrelbackground.slice, see packages/os), and what ZFS can let go of at
+// once of what it keeps of files it has read (its ARC, which the kernel does
+// not count as available). That is what there would be with none of them
+// loaded.
 //
-// What can be found on top of that, two ways. ZFS gives back what it keeps of
-// files it has read (its ARC, which the kernel does not count as available):
-// on a device that has been up a while that is most of what is not in use.
-// And the kernel moves what apps hold and have not touched in hours to swap,
-// compressed. Both are as good as free on a device at rest, and neither is on
-// one that is short of memory for what it is doing: there the cache is in
-// use, and what is moved to swap is wanted back.
+// What ZFS can let go of at once is what of its ARC nothing holds and that
+// has no changes to write (arcstats' evictable counts), over the least it
+// keeps, and a tenth less again (see ARC_COUNTED). It gives up the rest slowly
+// or not at all: on a device with its ARC held to 2 GB, 900 MB of the 1,900
+// over the least. As the ARC shrinks, what the kernel calls available grows by
+// as much, so the two together hold steady while the models load and stop.
+// Counted only on a device at rest, as found room, what there was swung by
+// 3 GB in as many minutes, and the models between one at a time and two.
+//
+// What can be found on top of that: the kernel moves what apps hold and have
+// not touched in hours to swap, compressed. That is as good as free on a
+// device at rest, and not on one that is short of memory for what it is
+// doing, where what is moved to swap is wanted back.
 //
 // Which a device is shows in how much it reads back from swap. One at rest
 // reads next to nothing back, however much it has there. One whose apps are
@@ -55,13 +67,15 @@ export function memoryRoom(read = readOrNothing, pageBytes = pageSize()) {
 	if (!memory) return undefined
 	const available = megabytes(memory, /^MemAvailable:\s+(\d+)/m, 1024)
 	const cache = read('/proc/spl/kstat/zfs/arcstats')
-	const kept = megabytes(cache, /^size\s+\d+\s+(\d+)/m, 1024 ** 2)
-	const least = megabytes(cache, /^c_min\s+\d+\s+(\d+)/m, 1024 ** 2)
+	const arc = (name: string) => megabytes(cache, new RegExp(`^${name}\\s+\\d+\\s+(\\d+)`, 'm'), 1024 ** 2)
+	const evictable = ['mru_evictable_data', 'mru_evictable_metadata', 'mfu_evictable_data', 'mfu_evictable_metadata']
+		.map(arc)
+		.reduce((sum, mb) => sum + mb, 0)
+	const letGo = Math.min(Math.max(0, arc('size') - arc('c_min')), evictable) * ARC_COUNTED
 	const held = heldByModels(read(`${MODELS_CGROUP}/memory.stat`)) / 1024 ** 2
 	const swapped = megabytes(read(`${MODELS_CGROUP}/memory.swap.current`), /^(\d+)/, 1024 ** 2)
 	return {
-		freeMb: Math.round(available + held),
-		cacheMb: Math.round(Math.max(0, kept - least)),
+		freeMb: Math.round(available + held + letGo),
 		swapRoomMb: Math.round(megabytes(memory, /^SwapFree:\s+(\d+)/m, 1024) + held + swapped),
 		// Counted in pages since the device started
 		swappedInMb: megabytes(read('/proc/vmstat'), /^pswpin (\d+)/m, 1024 ** 2 / pageBytes),

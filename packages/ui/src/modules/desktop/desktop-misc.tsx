@@ -6,10 +6,15 @@ import {useLocation} from 'react-router-dom'
 
 import {useCmdkOpen} from '@/components/cmdk'
 import {Orb, useOrbPalette} from '@/components/orb/orb'
-import {darkTooltipClass} from '@/components/ui/dark-tooltip'
 import {useIsSmallMobile} from '@/hooks/use-is-mobile'
 import {cn} from '@/lib/utils'
 import {attachSearch, SEARCH_HEIGHT, useLaneStore} from '@/modules/floating-island/lane'
+import {
+	LANE_PILL_INSET,
+	lanePillPressClass,
+	lanePillSurfaceClass,
+	lanePillTypeClass,
+} from '@/modules/floating-island/pill'
 import {LaneItem} from '@/modules/floating-island/row'
 import {useImmersiveDialogOpen} from '@/providers/immersive-dialog'
 import {useWallpaper} from '@/providers/wallpaper'
@@ -64,13 +69,17 @@ export function Search({onClick, visible = true}: {onClick?: () => void; visible
 			ref={buttonRef}
 			aria-label={t('search')}
 			className={cn(
-				darkTooltipClass,
-				'group flex animate-in items-center py-2 text-13 leading-inter-trimmed transition-[background-color] duration-300 fill-mode-both fade-in hover:bg-white/10 active:scale-[0.97] active:bg-white/5 motion-reduce:active:scale-100',
+				// The glass, the type and the press that every pill in the lane shares
+				lanePillSurfaceClass,
+				lanePillPressClass,
+				lanePillTypeClass,
+				'group relative isolate flex animate-in items-center overflow-hidden rounded-full whitespace-nowrap fill-mode-both fade-in',
 				focusRingOnWallpaperClass,
 			)}
-			// Condensed, the 20px orb and 8px either side make a 38px circle
+			style={{height: SEARCH_HEIGHT, paddingLeft: LANE_PILL_INSET.left}}
+			// Condensed, the orb has the same space on every side: a circle
 			initial={false}
-			animate={{paddingLeft: condensed ? 8 : 10, paddingRight: condensed ? 8 : 12}}
+			animate={{paddingRight: condensed ? LANE_PILL_INSET.left : LANE_PILL_INSET.right}}
 			transition={condenseTransition}
 			onClick={onClick}
 			onPointerEnter={() => setHovered(true)}
@@ -78,7 +87,9 @@ export function Search({onClick, visible = true}: {onClick?: () => void; visible
 		>
 			<Orb size={20} palette={palette} live={hovered && !open} />
 			<motion.span
-				className='overflow-hidden'
+				// Clipped sideways only, for the label folding away: clipped all
+				// round, a line as tall as its type loses the tops of round letters
+				className='overflow-x-clip'
 				initial={false}
 				animate={{width: condensed ? 0 : 'auto', opacity: condensed ? 0 : 1}}
 				transition={{width: condenseTransition, opacity: {duration: condensed ? 0.1 : 0.2}}}

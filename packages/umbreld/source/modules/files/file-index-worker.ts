@@ -1,6 +1,7 @@
 import {parentPort, threadId, workerData} from 'node:worker_threads'
 
 import type {PeopleChange} from '../photos/people.ts'
+import type {PhotoSharingChange} from '../photos/types.ts'
 import type {SearchRead} from '../search/types.ts'
 import type {PhotoBackupCloudIdentity, PhotoFilter, PhotoScopeMode} from '../photos/types.ts'
 import FileIndexEngine, {type FileIndexRoot, type WatcherChange} from './file-index-engine.ts'
@@ -35,7 +36,7 @@ const index = new FileIndexEngine({
 	logger,
 	isHidden,
 	onAvailabilityChange: (available) => post({type: 'availability', available}),
-	onPhotosChange: (accountIds) => post({type: 'photos-change', accountIds}),
+	onPhotosChange: (accountIds, only) => post({type: 'photos-change', accountIds, ...(only ? {only} : {})}),
 	onPhotosIndexingProgress: (progress) => post({type: 'photos-indexing-progress', progress}),
 	reconciliationIntervalMs: options.reconciliationIntervalMs,
 	recoveryRetryMs: options.recoveryRetryMs,
@@ -240,7 +241,7 @@ async function request(method: FileIndexRequestMethod, args: unknown[]) {
 		case 'getEntryBySystemPath':
 			return index.getEntryBySystemPath(stringArg(args))
 		case 'ensureThumbnail':
-			return index.ensureThumbnail(stringArg(args), thumbnailVariantArg(args, 1))
+			return index.ensureThumbnail(stringArg(args), thumbnailVariantArg(args, 1), optionalStringArg(args, 2))
 		case 'photosPrepareUpload':
 			return index.photosPrepareUpload(stringArg(args), bufferArg(args, 1), optionalStringArg(args, 2))
 		case 'photosRegisterUpload':
@@ -295,7 +296,7 @@ async function request(method: FileIndexRequestMethod, args: unknown[]) {
 		case 'initializePhotos':
 			return index.initializePhotos(optionalStringArg(args, 0))
 		case 'photosSummary':
-			return index.photosSummary(stringArg(args))
+			return index.photosSummary(stringArg(args), booleanArg(args, 1))
 		case 'photosIndexingState':
 			return index.photosIndexingState(stringArg(args))
 		case 'photosListItems':
@@ -308,24 +309,34 @@ async function request(method: FileIndexRequestMethod, args: unknown[]) {
 		case 'photosMapPoints':
 			return index.photosMapPoints(stringArg(args), objectArg<PhotoFilter>(args, 1))
 		case 'photosGetItem':
-			return index.photosGetItem(stringArg(args), stringArg(args, 1), booleanArg(args, 2))
+			return index.photosGetItem(stringArg(args), stringArg(args, 1), booleanArg(args, 2), booleanArg(args, 3))
 		case 'photosNeighbors':
 			return index.photosNeighbors(stringArg(args), stringArg(args, 1), objectArg<PhotoFilter>(args, 2))
 		case 'photosSetFavorite':
 			return index.photosSetFavorite(stringArg(args), stringsArg(args, 1), booleanArg(args, 2))
+		case 'photosSetHidden':
+			return index.photosSetHidden(stringArg(args), stringsArg(args, 1), booleanArg(args, 2))
+		case 'photosHasHidden':
+			return index.photosHasHidden(stringArg(args))
 		case 'photosResolveItems':
-			return index.photosResolveItems(stringArg(args), stringsArg(args, 1))
+			return index.photosResolveItems(stringArg(args), stringsArg(args, 1), booleanArg(args, 2))
 		case 'photosResolveItemFiles': {
 			const rootKind = stringArg(args, 2)
 			if (rootKind !== 'home' && rootKind !== 'trash') throw new TypeError('Expected a Photos root kind')
 			return index.photosResolveItemFiles(stringArg(args), optionalStringsArg(args, 1), rootKind)
 		}
 		case 'photosResolveLiveCompanion':
-			return index.photosResolveLiveCompanion(stringArg(args), stringArg(args, 1))
+			return index.photosResolveLiveCompanion(stringArg(args), stringArg(args, 1), booleanArg(args, 2))
 		case 'photosListAlbums':
 			return index.photosListAlbums(stringArg(args))
 		case 'photosListPeople':
 			return index.photosListPeople(stringArg(args), booleanArg(args, 1))
+		case 'photosListHiddenPeople':
+			return index.photosListHiddenPeople(stringArg(args))
+		case 'photosCountPeoplePhotos':
+			return index.photosCountPeoplePhotos(stringArg(args), stringsArg(args, 1), booleanArg(args, 2))
+		case 'photosSetPeoplePhotosHidden':
+			return index.photosSetPeoplePhotosHidden(stringArg(args), stringsArg(args, 1), booleanArg(args, 2))
 		case 'photosListPersonSuggestions':
 			return index.photosListPersonSuggestions(stringArg(args))
 		case 'photosChangePeople':
@@ -344,6 +355,16 @@ async function request(method: FileIndexRequestMethod, args: unknown[]) {
 			return index.photosAddAlbumItems(stringArg(args), stringArg(args, 1), stringsArg(args, 2))
 		case 'photosRemoveAlbumItems':
 			return index.photosRemoveAlbumItems(stringArg(args), stringArg(args, 1), stringsArg(args, 2))
+		case 'photosChangeSharing':
+			return index.photosChangeSharing(stringArg(args), objectArg<PhotoSharingChange>(args, 1))
+		case 'photosLibrarySharing':
+			return index.photosLibrarySharing(stringArg(args))
+		case 'photosAccountSharing':
+			return index.photosAccountSharing(stringArg(args))
+		case 'photosAddAccount':
+			return index.photosAddAccount(stringArg(args))
+		case 'photosPruneSharingAccounts':
+			return index.photosPruneSharingAccounts(stringsArg(args, 0))
 		case 'photosListSources':
 			return index.photosListSources(stringArg(args))
 		case 'photosUpdateSource':
@@ -386,6 +407,15 @@ function notification(method: FileIndexNotificationMethod, args: unknown[]) {
 			return
 		case 'setModelWork':
 			index.setModelWork(args[0] === true)
+			return
+		case 'setExcludedFolders':
+			index.setExcludedFolders(Array.isArray(args[0]) ? args[0].filter((path) => typeof path === 'string') : [])
+			return
+		case 'setFilmsExcluded':
+			index.setFilmsExcluded(args[0] !== false)
+			return
+		case 'setModelsOnGpu':
+			index.setModelsOnGpu(args[0] !== false)
 			return
 		case 'scheduleFullReconciliation':
 			index.scheduleFullReconciliation(stringArg(args))

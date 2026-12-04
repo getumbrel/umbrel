@@ -12,7 +12,7 @@ import {$} from 'execa'
 import getAvailablePort from 'get-port'
 import pRetry from 'p-retry'
 import pWaitFor from 'p-wait-for'
-import {Client as SshClient} from 'ssh2'
+import {Client as SshClient, utils as sshUtils, type AnyAuthMethod} from 'ssh2'
 
 import Umbreld from '../../index.ts'
 import type {AppRouter} from '../server/trpc/index.ts'
@@ -443,6 +443,15 @@ async function serveModels() {
 	}
 }
 
+// A new SSH key pair. ssh2 drops a public key's leading zero bytes, so about
+// one key pair in 256 comes out as one that nothing can read, itself included.
+export function createSshKey(comment?: string) {
+	for (;;) {
+		const key = sshUtils.generateKeyPairSync('ed25519', {comment})
+		if (!(sshUtils.parseKey(key.private) instanceof Error)) return {private: key.private, public: key.public}
+	}
+}
+
 export async function createTestVm({
 	device,
 	bootDisk,
@@ -453,6 +462,7 @@ export async function createTestVm({
 	forwardPorts = [],
 	startupTimeout = 300_000,
 	stateDirectoryName,
+	sshAccess = true,
 }: {
 	device?: 'umbrel-pro' | 'umbrel-home' | 'nas' | 'pi'
 	bootDisk?: 'default' | 'emmc' | 'nvme' | 'usb' | 'sdcard' | 'none'
@@ -466,6 +476,11 @@ export async function createTestVm({
 	forwardPorts?: Array<{hostPort?: number; guestPort: number}>
 	startupTimeout?: number
 	stateDirectoryName?: string
+	// Whether the VM is given a key of this test's to let in over SSH, which
+	// turns SSH on whatever the VM's own SSH settings say. vm.ssh() needs it
+	// unless the VM happens to take a password. Only a test of the SSH settings
+	// themselves has a reason to go without.
+	sshAccess?: boolean
 } = {}) {
 	const vmScript = path.resolve(currentDirectory, '../../../../os/vm.sh')
 	// A shutdown that lands while umbreld is still starting (e.g. right after a
@@ -492,6 +507,8 @@ export async function createTestVm({
 	const modelsServer = models ? await serveModels() : undefined
 	// Port 1 has nothing listening, so a VM that asks is refused at once
 	const modelsUrl = `http://10.0.2.2:${modelsServer?.port ?? 1}`
+	// The VM is told the public key as a system credential, like the models URL
+	const sshKey = sshAccess ? createSshKey() : undefined
 
 	let sshPort = 0
 	let httpPort = 0
@@ -546,19 +563,22 @@ export async function createTestVm({
 	// the UFS storage (e.g. after the USB installer flashed them). With `waitForShutdown` it instead waits
 	// for the VM to power itself off, for boots that are expected to complete
 	// and shut down on their own (e.g. the USB installer auto-flashing a
-	// device).
+	// device). With `waitForUmbreld: false` it waits for the login prompt on the
+	// VM's console instead, for boots umbreld is not expected to come up in.
 	async function powerOnOnce({
 		cdrom,
 		bootNvmeSlot,
 		bootSataSlot,
 		bootUfs = false,
 		waitForShutdown = false,
+		waitForUmbreld = true,
 	}: {
 		cdrom?: string
 		bootNvmeSlot?: number
 		bootSataSlot?: number
 		bootUfs?: boolean
 		waitForShutdown?: boolean
+		waitForUmbreld?: boolean
 	} = {}) {
 		let vmOutput = ''
 		let vmExited = false
@@ -577,10 +597,11 @@ export async function createTestVm({
 			'--forward-port',
 			`${hostPort}:${guestPort}`,
 		])
+		const sshKeyArgs = sshKey ? ['--credential', `umbrel.ssh-authorized-key=${sshKey.public}`] : []
 		const vmProcess = $({
 			env,
 			detached: true,
-		})`${vmScript} boot ${imageArgs} ${deviceArgs} ${bootDiskArgs} ${memoryArgs} ${coreArgs} ${cdromArgs} ${bootNvmeSlotArgs} ${bootSataSlotArgs} ${bootUfsArgs} ${forwardPortArgs} --credential ${`umbrel.models-url=${modelsUrl}`} --ssh-port ${sshPort} --http-port ${httpPort}`
+		})`${vmScript} boot ${imageArgs} ${deviceArgs} ${bootDiskArgs} ${memoryArgs} ${coreArgs} ${cdromArgs} ${bootNvmeSlotArgs} ${bootSataSlotArgs} ${bootUfsArgs} ${forwardPortArgs} --credential ${`umbrel.models-url=${modelsUrl}`} ${sshKeyArgs} --ssh-port ${sshPort} --http-port ${httpPort}`
 		vmProcessPid = vmProcess.pid
 
 		// Capture output and track if process exits
@@ -634,10 +655,12 @@ export async function createTestVm({
 				async () => {
 					const outcome = await Promise.race([
 						vmExit.then(() => ({exited: true as const, ready: false})),
-						unauthenticatedClient.user.exists.query().then(
-							() => ({exited: false as const, ready: true}),
-							() => ({exited: false as const, ready: false}),
-						),
+						waitForUmbreld
+							? unauthenticatedClient.user.exists.query().then(
+									() => ({exited: false as const, ready: true}),
+									() => ({exited: false as const, ready: false}),
+								)
+							: {exited: vmExited, ready: /login: /.test(vmOutput)},
 					])
 					if (outcome.exited) {
 						vmProcessPid = undefined
@@ -657,6 +680,7 @@ export async function createTestVm({
 			bootSataSlot?: number
 			bootUfs?: boolean
 			waitForShutdown?: boolean
+			waitForUmbreld?: boolean
 		} = {},
 	) {
 		await retryVmPortCollisions({
@@ -894,8 +918,9 @@ export async function createTestVm({
 	}
 
 	// Sends an ACPI power button event, like pressing the physical button
-	async function pressPowerButton() {
-		await $({env})`${vmScript} power-button`
+	// Presses the power button, `times` times in quick succession
+	async function pressPowerButton({times = 1}: {times?: number} = {}) {
+		await $({env})`${vmScript} power-button ${times}`
 	}
 
 	// Types text on the keyboard, e.g. to answer the USB installer's prompts.
@@ -915,14 +940,31 @@ export async function createTestVm({
 		vmProcessPid = undefined
 	}
 
-	// The password that most recently authenticated over SSH (see ssh() below)
-	let likelySshPassword = 'umbrel'
+	// The passwords the umbrel account can have, the one that last worked first:
+	// registration puts the user's password over the image's default one
+	let sshPasswords = [userCredentials.password, 'umbrel']
 
 	async function ssh(command: string) {
-		const attemptSsh = (password: string) =>
+		// The VM lets this VM's key in whatever its SSH settings say (see sshKey
+		// above). A released image from before that only takes a password, and
+		// so does a VM that was made without the key. Every way in is tried on
+		// the one connection, because sshd's PerSourcePenalties (default-on in
+		// OpenSSH 9.8+) refuses a source whose connections keep ending without
+		// authenticating: ssh-heavy tests that used a connection per password
+		// flaked with "Connection lost before handshake" once the accumulated
+		// penalty tripped.
+		const attemptSsh = () =>
 			new Promise<string>((resolve, reject) => {
+				const passwords = [...sshPasswords]
+				const authMethods: AnyAuthMethod[] = [
+					...(sshKey ? [{type: 'publickey' as const, username: 'umbrel', key: sshKey.private}] : []),
+					...passwords.map((password) => ({type: 'password' as const, username: 'umbrel', password})),
+				]
+				let authMethod = -1
 				const conn = new SshClient()
 				conn.on('ready', () => {
+					const password = passwords[authMethod - (sshKey ? 1 : 0)]
+					if (password) sshPasswords = [password, ...passwords.filter((other) => other !== password)]
 					conn.exec(command, (err, stream) => {
 						if (err) {
 							conn.end()
@@ -938,11 +980,15 @@ export async function createTestVm({
 					})
 				})
 				conn.on('error', reject)
+				// sshd drops the connections that haven't logged in yet when it's
+				// restarted to apply changed settings, which closes them without
+				// an error
+				conn.on('close', () => reject(new Error('SSH connection closed')))
 				conn.connect({
 					host: 'localhost',
 					port: sshPort,
 					username: 'umbrel',
-					password,
+					authHandler: (methodsLeft, partialSuccess, next) => next(authMethods[++authMethod] ?? false),
 					// A TCG-emulated guest under peak load (e.g. a Pi VM right after
 					// first boot with docker, umbreld and SquashFS decompression all
 					// competing for the emulated cores) can take minutes to complete
@@ -952,31 +998,9 @@ export async function createTestVm({
 				})
 			})
 
-		// Try the password that last worked first, fall back to the other one and
-		// remember it (registration syncs the user's password over the default
-		// 'umbrel' one). Always leading with 'umbrel' meant every post-registration
-		// call burned a failed auth attempt, and sshd's PerSourcePenalties
-		// (default-on in OpenSSH 9.8+) eventually refuses connections from a
-		// source that keeps failing auth — ssh-heavy tests flaked with
-		// "Connection lost before handshake" once the accumulated penalty tripped.
 		// 9 attempts x (60s handshake budget + 2s wait) stays just inside the
 		// 10 minute test timeout.
-		return pRetry(
-			async () => {
-				const fallbackPassword = likelySshPassword === 'umbrel' ? userCredentials.password : 'umbrel'
-				try {
-					return await attemptSsh(likelySshPassword)
-				} catch (error) {
-					if ((error as {level?: string}).level === 'client-authentication') {
-						const output = await attemptSsh(fallbackPassword)
-						likelySshPassword = fallbackPassword
-						return output
-					}
-					throw error
-				}
-			},
-			{retries: 8, minTimeout: 2000, maxTimeout: 2000},
-		)
+		return pRetry(attemptSsh, {retries: 8, minTimeout: 2000, maxTimeout: 2000})
 	}
 
 	async function sshAsRoot(command: string) {

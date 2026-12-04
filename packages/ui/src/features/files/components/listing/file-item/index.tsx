@@ -14,6 +14,7 @@ import {isKeyForFocusedControl} from '@/features/files/utils/is-key-for-focused-
 import {selectedPathsOf, selectionPositionOf} from '@/features/files/utils/selected-paths'
 import type {Machine} from '@/features/machines/types'
 import {cn} from '@/lib/utils'
+import {useWindowActiveCheck} from '@/modules/window-manager/use-window-active'
 import {isBeneathModal} from '@/utils/is-beneath-modal'
 
 interface FileItemProps {
@@ -130,6 +131,8 @@ const FileItemContent = ({item, items, index, machine}: FileItemProps & {machine
 
 	const isEditingFileName = isEditingName || !!('isNew' in item && item.isNew)
 
+	const isWindowActive = useWindowActiveCheck()
+
 	// Handle rename on Enter
 	useEffect(() => {
 		// do some checks to avoid attaching multiple listeners
@@ -152,6 +155,9 @@ const FileItemContent = ({item, items, index, machine}: FileItemProps & {machine
 				return
 			}
 
+			// nor while Files isn't the window in front (it may be rendered ahead, out of sight)
+			if (!isWindowActive()) return
+
 			// don't allow renaming Umbrel Backup directory
 			if (isDirectoryAnUmbrelBackup(item.name)) return
 
@@ -173,7 +179,7 @@ const FileItemContent = ({item, items, index, machine}: FileItemProps & {machine
 		return () => {
 			window.removeEventListener('keydown', handleKeyDown)
 		}
-	}, [isReadOnly, isOnlySelected, isUnsavedPlaceholder, item])
+	}, [isReadOnly, isOnlySelected, isUnsavedPlaceholder, item, isWindowActive])
 
 	const viewProps = {
 		item,

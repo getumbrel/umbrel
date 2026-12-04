@@ -169,7 +169,7 @@ function MachineRow({machine, index}: {machine: Machine; index: number}) {
 							</span>
 						) : (
 							<span className='truncate text-12 -tracking-2 text-white/30 tabular-nums'>
-								{t('machines.cores-count', {count: machine.cores})} · {t('machines.gb', {value: machine.memoryGb})} ·{' '}
+								{t('machines.cores-count', {count: machine.cores})} / {t('machines.gb', {value: machine.memoryGb})} /{' '}
 								{t('machines.storage-used-of-total', {used: storageUsed, total: storageTotal})}
 							</span>
 						)}

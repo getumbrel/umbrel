@@ -11,6 +11,7 @@ import {DesktopContent} from '@/modules/desktop/desktop-content'
 import {prefetchRouteChunks} from '@/modules/desktop/prefetch-route-chunks'
 import {useWallpaperUnderBrowserBar} from '@/modules/desktop/wallpaper-under-browser-bar'
 import {WelcomeDesktop} from '@/modules/desktop/welcome-desktop'
+import {whenAppSettled} from '@/modules/prefetch'
 import {DesktopWifiButtonConnected} from '@/modules/wifi/desktop-wifi-button-connected'
 import {useApps} from '@/providers/apps'
 import {tw} from '@/utils/tw'
@@ -32,14 +33,16 @@ export function Desktop() {
 	// These are static JS files — no auth required to fetch them. Lives here
 	// rather than in DesktopPage so the welcome desktop, whose next click is
 	// almost always the App Store, gets warmed too.
+	// Not until the page is settled: on a load straight into a window, the other
+	// windows' chunks would otherwise load and evaluate during its first load
 	useEffect(() => {
-		if ('requestIdleCallback' in window) {
-			const id = requestIdleCallback(prefetchRouteChunks)
-			return () => cancelIdleCallback(id)
+		let cancelled = false
+		void whenAppSettled().then(() => {
+			if (!cancelled) prefetchRouteChunks()
+		})
+		return () => {
+			cancelled = true
 		}
-		// Fallback for Safari (no requestIdleCallback): use a short timeout
-		const id = setTimeout(prefetchRouteChunks, 200)
-		return () => clearTimeout(id)
 	}, [])
 
 	if (isLoading || isLoadingNotifications) {

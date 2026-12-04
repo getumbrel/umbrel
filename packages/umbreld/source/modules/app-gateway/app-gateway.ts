@@ -154,6 +154,66 @@ function mergeSlashes(path: string) {
 	return path.replace(/\/+/g, '/')
 }
 
+// Escapes and characters only some apps understand: `%u002e` is a dot to an app
+// that decodes it, and an app may cut a path short at a control character.
+const UNCERTAIN_READING = /%u[\da-f]{4}|[\0-\u001f\u007f]/i
+
+// More layers of escaping than any ordinary path has
+const MOST_ESCAPE_LAYERS = 8
+
+// Every percent-escape, and every one but an escaped slash
+const ESCAPES = /%([\da-f]{2})/gi
+const ESCAPES_EXCEPT_SLASH = /%(?!2f)([\da-f]{2})/gi
+
+// The path with its percent-escapes decoded, however many times over they were
+// escaped, or null when that is too many times to say
+function decoded(path: string, escapes = ESCAPES) {
+	for (let layer = 0; layer <= MOST_ESCAPE_LAYERS; layer++) {
+		const next = path.replace(escapes, (_, byte) => String.fromCharCode(Number.parseInt(byte, 16)))
+		if (next === path) return path
+		path = next
+	}
+	return null
+}
+
+// Apps don't agree on how to read a request path. Before routing, some decode
+// percent-escapes, read a backslash as a slash, drop `;` path parameters, merge
+// repeated slashes or resolve dot segments, and some do none of these. The
+// gateway can't know how an app will read a path, so a request only skips the
+// login when its path is whitelisted and not blacklisted however it is read.
+//
+// Only a dot segment takes a path somewhere other than where it starts, so a
+// path with one, however it is escaped, needs a login. Without one a path leads
+// to the same place however it is read, and apps only differ in how much of it
+// they keep.
+function skipsLogin(path: string, whitelist: string[], blacklist: string[]) {
+	// Most requests aren't for a whitelisted path, and need no further reading
+	if (!pathMatches(path, whitelist)) return false
+	const plain = decoded(path)
+	if (plain === null || UNCERTAIN_READING.test(plain)) return false
+	// A dot segment may come before a `;` parameter, or before an escaped `?` or
+	// `#` that an app takes for the end of the path
+	if (plain.split(/[/\\]/).some((segment) => /^\.\.?([;?#]|$)/.test(segment))) return false
+	// An app that drops `;` parameters before it decodes an escaped slash keeps
+	// the least of a path. An escaped `?` is part of the path, and not the start
+	// of a query string.
+	const kept = decoded(path, ESCAPES_EXCEPT_SLASH)
+	const least = kept === null ? null : decoded(kept.replace(/;[^/]*/g, ''))
+	if (least === null) return false
+	const readings = [path, mergeSlashes(least.replaceAll('\\', '/')).replaceAll('?', '%3F')]
+	if (!readings.every((reading) => pathMatches(reading, whitelist))) return false
+	if (blacklist.length === 0) return true
+	// Apps don't agree on where a `;` parameter ends, so with one there is no
+	// saying which path a blacklist rule would have to match
+	if (plain.includes(';')) return false
+	// Some apps route without regard to case, and a rule for everything under a
+	// path is meant to cover the path itself
+	const blacklistRules = blacklist
+		.map((rule) => rule.trim().toLowerCase())
+		.flatMap((rule) => (rule.endsWith('/*') ? [rule, rule.slice(0, -2)] : [rule]))
+	return !readings.some((reading) => pathMatches(reading.toLowerCase(), blacklistRules))
+}
+
 function safeRedirect(value: unknown) {
 	if (typeof value !== 'string') return '/'
 	try {
@@ -320,17 +380,9 @@ export default class AppGateway {
 
 	private async isAuthorized(request: express.Request | http.IncomingMessage) {
 		if (!this.#config.auth) return
-		// An app that merges repeated slashes reads a restored http:// in the path as
-		// http:/, which can resolve dot segments after it differently. Only skip
-		// authorization if the path is whitelisted read either way.
 		const url = request.url ?? '/'
-		const queryStart = url.includes('?') ? url.indexOf('?') : url.length
-		const pathnames = [url, mergeSlashes(url.slice(0, queryStart))].map(
-			(target) => new URL(target, 'http://umbrel.local').pathname,
-		)
-		const whitelisted = pathnames.every((pathname) => pathMatches(pathname, this.#config.authWhitelist))
-		const blacklisted = pathnames.some((pathname) => pathMatches(pathname, this.#config.authBlacklist))
-		if (whitelisted && !blacklisted) return
+		const path = url.slice(0, url.includes('?') ? url.indexOf('?') : url.length)
+		if (skipsLogin(path, this.#config.authWhitelist, this.#config.authBlacklist)) return
 
 		const token =
 			'cookies' in request

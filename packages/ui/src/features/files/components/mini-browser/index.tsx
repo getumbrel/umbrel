@@ -1,6 +1,6 @@
 import {useQuery} from '@tanstack/react-query'
 import {ChevronRight, FolderPlus, Loader2} from 'lucide-react'
-import {useEffect, useMemo, useRef, useState} from 'react'
+import {createContext, useContext, useEffect, useMemo, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 
 import {Button} from '@/components/ui/button'
@@ -40,7 +40,9 @@ type MiniBrowserProps = {
 	onSelect?: (path: string) => void
 	// Allow selecting files and folders, or only folders (defaults to files-and-folders)
 	selectionMode?: 'files-and-folders' | 'folders'
-	// Disabled paths
+	// Entries that can't be picked, such as the folders already in the list this
+	// picker adds to. They are dimmed and can't be highlighted, but still open, as
+	// what is inside one may be free to pick.
 	disabledPaths?: string[]
 	title?: string
 	// Optional faded description below the title
@@ -85,6 +87,9 @@ function useMaxIndentLevels(showSizes: boolean) {
 	return showSizes ? MOBILE_MAX_INDENT_LEVELS - SIZE_INDENT_LEVELS : MOBILE_MAX_INDENT_LEVELS
 }
 
+// The entries that can't be picked, for every row to know whether it is one
+const DisabledPaths = createContext<ReadonlySet<string>>(new Set())
+
 // MAIN COMPONENT
 export function MiniBrowser({
 	open,
@@ -110,6 +115,9 @@ export function MiniBrowser({
 	const [newFolder, setNewFolder] = useState<(FileSystemItem & {isNew: boolean}) | null>(null)
 	const utils = trpcReact.useUtils()
 	const isMobile = useIsMobile()
+	// Callers pass a new array on every render, so the set is made from what is in it
+	const disabledKey = disabledPaths.join('\0')
+	const disabledSet = useMemo(() => new Set(disabledKey ? disabledKey.split('\0') : []), [disabledKey])
 
 	// Set selection on open if preselectOnOpen is true
 	// e.g., if we want to show a previously selected path when the mini browser is opened
@@ -127,7 +135,7 @@ export function MiniBrowser({
 		if (!selected) return false
 
 		// Must not be in disabled paths
-		if (disabledPaths.includes(selected.path)) return false
+		if (disabledSet.has(selected.path)) return false
 
 		// Use custom filter if provided
 		if (selectableFilter) {
@@ -235,32 +243,34 @@ export function MiniBrowser({
 					{actions ? <div className='flex items-center justify-end'>{actions}</div> : null}
 
 					{/* The tree of files and folders */}
-					{rootPaths ? (
-						<MultiRootTree
-							rootPaths={rootPaths}
-							expandTo={onOpenPath}
-							onSelect={(p, isDirectory) => setSelected({path: p, isDirectory})}
-							selectedPath={selected?.path ?? null}
-							selectionMode={selectionMode}
-							showSizes={showSizes}
-							newFolder={newFolder}
-							onCancelNewFolder={() => setNewFolder(null)}
-							onCreateFolder={(path) => createFolder.mutate({path})}
-						/>
-					) : (
-						<Tree
-							initialPath={rootPath}
-							listDirectory={listDirectory}
-							expandTo={onOpenPath}
-							onSelect={(p, isDirectory) => setSelected({path: p, isDirectory})}
-							selectedPath={selected?.path ?? null}
-							selectionMode={selectionMode}
-							showSizes={showSizes}
-							newFolder={newFolder}
-							onCancelNewFolder={() => setNewFolder(null)}
-							onCreateFolder={(path) => createFolder.mutate({path})}
-						/>
-					)}
+					<DisabledPaths.Provider value={disabledSet}>
+						{rootPaths ? (
+							<MultiRootTree
+								rootPaths={rootPaths}
+								expandTo={onOpenPath}
+								onSelect={(p, isDirectory) => setSelected({path: p, isDirectory})}
+								selectedPath={selected?.path ?? null}
+								selectionMode={selectionMode}
+								showSizes={showSizes}
+								newFolder={newFolder}
+								onCancelNewFolder={() => setNewFolder(null)}
+								onCreateFolder={(path) => createFolder.mutate({path})}
+							/>
+						) : (
+							<Tree
+								initialPath={rootPath}
+								listDirectory={listDirectory}
+								expandTo={onOpenPath}
+								onSelect={(p, isDirectory) => setSelected({path: p, isDirectory})}
+								selectedPath={selected?.path ?? null}
+								selectionMode={selectionMode}
+								showSizes={showSizes}
+								newFolder={newFolder}
+								onCancelNewFolder={() => setNewFolder(null)}
+								onCreateFolder={(path) => createFolder.mutate({path})}
+							/>
+						)}
+					</DisabledPaths.Provider>
 				</div>
 
 				<DialogFooter className='mt-4 shrink-0'>
@@ -534,6 +544,10 @@ function Node({
 	// highlight can be confirmed is the top-level selectableFilter's business
 	const isSelectable = entry.type === 'directory' || selectionMode === 'files-and-folders'
 	const isFaded = !isSelectable && entry.type !== 'directory'
+	// One that can't be picked at all, such as a folder already in the list being
+	// added to, is dimmed and can't be highlighted. It still opens: what is inside
+	// it may be free to pick.
+	const isDisabled = useContext(DisabledPaths).has(entry.path)
 
 	const canExpand = entry.type === 'directory' && !isRepositoryDir
 
@@ -545,16 +559,18 @@ function Node({
 				type='button'
 				aria-pressed={isSelected}
 				aria-expanded={canExpand ? expanded : undefined}
-				aria-disabled={!isSelectable || undefined}
+				aria-disabled={!isSelectable || isDisabled || undefined}
 				className={cn(
 					// Inset: the picker's scroll area clips anything outside the rows
 					'flex w-full min-w-0 items-center gap-2 rounded-md p-2 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-					isSelected ? 'border border-brand bg-brand/15' : 'border border-transparent hover:bg-white/10',
+					isSelected
+						? 'border border-brand bg-brand/15'
+						: cn('border border-transparent', isDisabled ? 'cursor-default' : 'hover:bg-white/10'),
 					isFaded && 'opacity-50',
 				)}
 				style={{paddingLeft: 8 + Math.min(depth, maxIndentLevels) * INDENT_PER_LEVEL}}
 				onClick={() => {
-					if (!isSelectable) return
+					if (!isSelectable || isDisabled) return
 					onSelect(entry.path, entry.type === 'directory')
 				}}
 				onDoubleClick={() => {
@@ -580,14 +596,17 @@ function Node({
 						toggle()
 					}}
 				/>
-				<FileItemIcon item={entry} className='size-5' />
-				<span className='min-w-0 flex-1 truncate text-sm' title={entry.path}>
+				{/* The chevron keeps its strength on a dimmed row: it is what still works there */}
+				<FileItemIcon item={entry} className={cn('size-5', isDisabled && 'opacity-50')} />
+				<span className={cn('min-w-0 flex-1 truncate text-sm', isDisabled && 'opacity-50')} title={entry.path}>
 					{depth > maxIndentLevels ? formatCompactPath(entry.path, PATH_ANCESTORS_TO_SHOW) : entry.name}
 				</span>
 				{/* Folder sizes come from the index, so one that isn't indexed yet says
 				    nothing, and neither does anything empty */}
 				{showSizes && !!entry.size && (
-					<span className='shrink-0 text-12 text-white/60 tabular-nums'>{formatFilesystemSize(entry.size)}</span>
+					<span className={cn('shrink-0 text-12 text-white/60 tabular-nums', isDisabled && 'opacity-50')}>
+						{formatFilesystemSize(entry.size)}
+					</span>
 				)}
 			</button>
 			{expanded && entry.type === 'directory' && !isRepositoryDir && (

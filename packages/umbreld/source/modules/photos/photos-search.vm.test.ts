@@ -538,30 +538,139 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		expect((await searchEverything('आधे घंटे'))[0]).toMatchObject({file: {name: 'hindi.opus'}, match: 'speech'})
 	})
 
-	test('leaves a film in Downloads unwritten, where the apps that fetch them put them', async () => {
-		// Twenty-one minutes of the same reading over a plain picture, which is a
-		// film as far as its length goes, and seven seconds of it beside it
+	test('leaves a film in Downloads to its name, where the apps that fetch them put them', async () => {
+		// Twenty-one minutes of the same reading over a still of a star beside a
+		// face, which is a film as far as its length goes, and seven seconds of
+		// it over the star alone beside it
 		const home = `${umbreld.vm.dataDirectory}/home`
+		const portrait = await fse.readFile(nodePath.resolve(__dirname, 'fixtures/portrait.jpg'))
 		await umbreld.vm.sshAsRoot(`
+			cd /tmp
+			convert -size 640x480 xc:white -fill gold \
+				-draw 'polygon 320,60 379,198 529,198 408,290 453,430 320,345 187,430 232,290 111,198 261,198' star.png
+			echo '${portrait.toString('base64')}' | base64 -d > portrait.jpg
+			convert star.png \\( portrait.jpg -resize 480x480 \\) +append film.png
 			mkdir -p '${home}/Downloads/Films' && cd '${home}/Downloads'
-			ffmpeg -nostdin -loglevel error -f lavfi -i color=c=0x808080:s=320x240:r=1 				-stream_loop 179 -i '${home}/Recordings/reading.opus' -shortest -pix_fmt yuv420p Films/film.mp4
-			ffmpeg -nostdin -loglevel error -f lavfi -i color=c=0x606060:s=320x240:r=1 				-i '${home}/Recordings/reading.opus' -shortest -pix_fmt yuv420p clip.mp4
+			ffmpeg -nostdin -loglevel error -loop 1 -framerate 1 -i /tmp/film.png \
+				-stream_loop 179 -i '${home}/Recordings/reading.opus' -shortest -pix_fmt yuv420p Films/film.mp4
+			ffmpeg -nostdin -loglevel error -loop 1 -framerate 1 -i /tmp/star.png \
+				-i '${home}/Recordings/reading.opus' -shortest -pix_fmt yuv420p clip.mp4
 			chown -R 1000:1000 .
 		`)
 
-		// The short one is found by what is said in it, like any other video
+		// The short one is found by what it shows and by what is said in it,
+		// like any other video
+		const shown = async () =>
+			(await searchEverything('a yellow star')).filter(({match}) => match === 'visual').map(({file}) => file.path)
 		const said = async () => found((await searchEverything('yellow lamps')).filter(({match}) => match === 'speech'))
 		await pRetry(async () => {
+			expect(await shown()).toContain('/Home/Downloads/clip.mp4')
 			expect(await said()).toContain('clip.mp4: video by speech')
 			const {indexing} = await umbreld.client.search.status.query()
 			expect(indexing.completed).toBe(indexing.total)
 		}, whenRead)
 
-		// The film has been read for all it is going to be, and what is said in
-		// it was not written down
+		// The film has been read for all it is going to be, which is not at
+		// all: it is not found by what it shows, and what is said in it was not
+		// written down. (Nor is the face in it anyone's: see People, below.)
+		expect(await shown()).not.toContain('/Home/Downloads/Films/film.mp4')
 		expect(await said()).not.toContain('film.mp4: video by speech')
 		const insights = await umbreld.client.search.insights.query({path: '/Home/Downloads/Films/film.mp4'})
 		expect(insights.transcript ?? []).toEqual([])
+
+		// It is still found by its name
+		expect(found(await searchEverything('film'))).toContain('film.mp4: video by name')
+	})
+
+	test('leaves a film to its name wherever it is kept, when it is put together or named as one', async () => {
+		// The same twenty-one minutes from the stills the test before made, kept
+		// in a folder of their own outside Downloads: once with a second track
+		// of sound, as a film that is dubbed has, and once a little shorter
+		// under the name an episode is passed around by. Beside them, seven
+		// seconds with a second track of sound.
+		const home = `${umbreld.vm.dataDirectory}/home`
+		const lanes = ['embedding', 'faces', 'speech'] as const
+		const before = (await umbreld.client.search.indexing.query()).progress
+		await umbreld.vm.sshAsRoot(`
+			mkdir -p '${home}/Videos/Series' && cd '${home}/Videos/Series'
+			ffmpeg -nostdin -loglevel error -loop 1 -framerate 1 -i /tmp/film.png \
+				-stream_loop 179 -i '${home}/Recordings/reading.opus' -map 0:v -map 1:a -map 1:a \
+				-shortest -pix_fmt yuv420p dubbed.mp4
+			ffmpeg -nostdin -loglevel error -loop 1 -framerate 1 -i /tmp/film.png \
+				-stream_loop 169 -i '${home}/Recordings/reading.opus' -shortest -pix_fmt yuv420p Harbour.S01E02.HDTV.mp4
+			ffmpeg -nostdin -loglevel error -loop 1 -framerate 1 -i /tmp/star.png \
+				-i '${home}/Recordings/reading.opus' -map 0:v -map 1:a -map 1:a -shortest -pix_fmt yuv420p trailer.mp4
+			chown -R 1000:1000 '${home}/Videos'
+		`)
+
+		// The short one is read like any other video, whatever tracks it has,
+		// and every lane has all three and is through with all it has
+		const shown = async () =>
+			(await searchEverything('a yellow star')).filter(({match}) => match === 'visual').map(({file}) => file.path)
+		const said = async () => found((await searchEverything('yellow lamps')).filter(({match}) => match === 'speech'))
+		await pRetry(async () => {
+			expect(await shown()).toContain('/Home/Videos/Series/trailer.mp4')
+			expect(await said()).toContain('trailer.mp4: video by speech')
+			const {progress} = await umbreld.client.search.indexing.query()
+			for (const lane of lanes) {
+				expect(progress[lane].total).toBeGreaterThanOrEqual(before[lane].total + 3)
+				expect(progress[lane].completed).toBe(progress[lane].total)
+			}
+		}, whenRead)
+
+		// The long ones were not read: they are not found by what they show,
+		// and what is said in them was not written down. (Nor is the face in
+		// them anyone's: see People, below.)
+		for (const film of ['dubbed.mp4', 'Harbour.S01E02.HDTV.mp4']) {
+			expect(await shown()).not.toContain(`/Home/Videos/Series/${film}`)
+			expect(await said()).not.toContain(`${film}: video by speech`)
+			const insights = await umbreld.client.search.insights.query({path: `/Home/Videos/Series/${film}`})
+			expect(insights.transcript ?? []).toEqual([])
+		}
+
+		// They are still found by their names
+		expect(found(await searchEverything('dubbed'))).toContain('dubbed.mp4: video by name')
+		expect(found(await searchEverything('harbour'))).toContain('Harbour.S01E02.HDTV.mp4: video by name')
+	})
+
+	test('leaves what is in a folder left out of search to its name, until the folder is no longer left out', async () => {
+		// Only a folder in the account's own home can be left out
+		for (const path of ['/Home', '/Trash/Archive', '/Apps/files', '/Users/someone/Archive']) {
+			await expect(umbreld.client.search.setExcludedFolders.mutate({paths: [path]})).rejects.toThrow(
+				'Excluded folders must be inside your home folder',
+			)
+		}
+		expect(await umbreld.client.search.setExcludedFolders.mutate({paths: ['/Home/Archive/', '/Home/Archive']})).toEqual(
+			['/Home/Archive'],
+		)
+		expect(await umbreld.client.search.excludedFolders.query()).toEqual(['/Home/Archive'])
+
+		// Two notes that each say something of their own: one in the folder,
+		// one beside it
+		const before = (await umbreld.client.search.indexing.query()).progress.text
+		await write('Archive/inventory.txt', 'The periscope is polished every seventh spring.')
+		await write('Documents/fairground.txt', 'The glockenspiel is tuned before the harvest fair.')
+
+		// The one beside it is read, and the lane is through with both
+		await pRetry(async () => {
+			expect(found(await searchEverything('glockenspiel'))[0]).toBe('fairground.txt: document by text')
+			const {text} = (await umbreld.client.search.indexing.query()).progress
+			expect(text.total).toBeGreaterThanOrEqual(before.total + 2)
+			expect(text.completed).toBe(text.total)
+		}, whenRead)
+
+		// The one in the folder was not: it is found by its name and by nothing else
+		expect(found(await searchEverything('periscope'))).not.toContain('inventory.txt: document by text')
+		const insights = await umbreld.client.search.insights.query({path: '/Home/Archive/inventory.txt'})
+		expect(insights.text).toBeUndefined()
+		expect(found(await searchEverything('inventory'))).toContain('inventory.txt: document by name')
+
+		// Once the folder is no longer left out, it is read after all
+		expect(await umbreld.client.search.setExcludedFolders.mutate({paths: []})).toEqual([])
+		await pRetry(
+			async () => expect(found(await searchEverything('periscope'))[0]).toBe('inventory.txt: document by text'),
+			whenRead,
+		)
 	})
 
 	test('shows nothing for a description that fits no photo', async () => {
@@ -586,6 +695,9 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		// The same portrait three times over: as it is, brighter and smaller,
 		// and mirrored. (Eileen Collins, a NASA photograph in the public domain.)
 		const portrait = await fse.readFile(nodePath.resolve(__dirname, 'fixtures/portrait.jpg'))
+		// What whoever has Photos open is told of while the portraits are read
+		const changes = umbreld.subscribeToEvents<{accountIds: string[]; only?: 'people'}>('photos:change')
+		await changes.started
 		await umbreld.vm.sshAsRoot(`
 			cd '${directory()}'
 			echo '${portrait.toString('base64')}' | base64 -d > portrait-one.jpg
@@ -606,6 +718,17 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 			return everyone[0]!
 		}, whenRead)
 		personId = person.id
+		// The portraits arriving changed the library. Their faces being given to
+		// someone changed only who is in the pictures, and that is what was said:
+		// nobody with Photos open reads the whole library again for it.
+		// (said within moments of the faces being placed, which they now are)
+		await pRetry(() => expect(changes.collected).toContainEqual({accountIds: ['0'], only: 'people'}), {
+			retries: 10,
+			factor: 1,
+			minTimeout: 500,
+		})
+		expect(changes.collected).toContainEqual({accountIds: ['0']})
+		changes.unsubscribe()
 		const theirs = await umbreld.client.photos.items.list.query({filter: {personIds: [person.id]}})
 		expect(await namesOf(theirs.items)).toEqual(['portrait-one.jpg', 'portrait-three.jpg', 'portrait-two.jpg'])
 
@@ -757,6 +880,12 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		// How far along the work is on their own file is what they are told, not on the owner's library
 		const theirs = (await umbreld.client.search.status.query()).indexing
 		expect(theirs.total).toBeGreaterThan(0)
+		// Whether films are left out is the owner's to see and to change
+		await expect(umbreld.client.search.filmsExcluded.query()).rejects.toThrow('owner')
+		await expect(umbreld.client.search.setFilmsExcluded.mutate({excluded: false})).rejects.toThrow('owner')
+		// ... and so is whether the models read on a GPU
+		await expect(umbreld.client.search.indexingOnGpu.query()).rejects.toThrow('owner')
+		await expect(umbreld.client.search.setIndexingOnGpu.mutate({enabled: false})).rejects.toThrow('owner')
 		// ... and an agent, which is let in as the owner, does not find it
 		const asOwner = await askAgent('umbrellas')
 		expect(asOwner.files.length).toBeGreaterThan(0)
@@ -788,6 +917,90 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		expect(await umbreld.client.photos.people.list.query({hidden: true})).toMatchObject([
 			{id: personId, name: 'Eileen', isHidden: true},
 		])
+	})
+
+	test('reads on the CPU once the owner has the models leave the GPU alone, through a restart too', async () => {
+		// What the model that reads photos is told to read on as it starts
+		const told = async () =>
+			(await umbreld.vm.sshAsRoot('cat /run/umbrel-embeddings-index.env 2>/dev/null || true')).trim()
+
+		// The models read on a GPU where there is one, until the owner says otherwise
+		expect(await umbreld.client.search.indexingOnGpu.query()).toBe(true)
+		expect(await umbreld.client.search.setIndexingOnGpu.mutate({enabled: false})).toBe(false)
+		expect(await umbreld.client.search.indexingOnGpu.query()).toBe(false)
+
+		// The model that reads photos is told to read on the CPU ...
+		await pRetry(async () => expect(await told()).toBe('UMBREL_SEARCH_MODEL_ON=cpu'), whenRead)
+
+		// ... where a photo that arrives is read like any other
+		const before = (await umbreld.client.search.indexing.query()).progress.embedding
+		await umbreld.vm.sshAsRoot(`
+			cd '${directory()}'
+			convert -size 1200x900 xc:white -fill purple -draw 'rectangle 350,200 850,700' picture-four.png
+			chown 1000:1000 picture-four.png
+		`)
+		await pRetry(async () => {
+			const {embedding} = (await umbreld.client.search.indexing.query()).progress
+			expect(embedding.total).toBeGreaterThan(before.total)
+			expect(embedding.completed).toBe(embedding.total)
+			expect(await search('a purple square')).toContain('picture-four.png')
+		}, whenRead)
+
+		// Restarted, the device has nothing left of what the model was told.
+		// The owner's choice is kept, and the model is told again as umbrelOS
+		// starts, before there is anything for it to read.
+		await umbreld.vm.powerOff()
+		await umbreld.vm.powerOn()
+		expect(await umbreld.client.search.indexingOnGpu.query()).toBe(false)
+		await pRetry(async () => expect(await told()).toBe('UMBREL_SEARCH_MODEL_ON=cpu'), whenRead)
+		// Search is answering again
+		await pRetry(async () => expect(await search('picture-four')).toEqual(['picture-four.png']), whenRead)
+
+		// The GPU is the models' again once the owner says so
+		expect(await umbreld.client.search.setIndexingOnGpu.mutate({enabled: true})).toBe(true)
+		expect(await umbreld.client.search.indexingOnGpu.query()).toBe(true)
+	})
+
+	test('reads films like any other video once the owner has them no longer left out', async () => {
+		// The three films the tests above left to their names
+		const films = [
+			'/Home/Downloads/Films/film.mp4',
+			'/Home/Videos/Series/dubbed.mp4',
+			'/Home/Videos/Series/Harbour.S01E02.HDTV.mp4',
+		]
+		const shown = async () =>
+			(await searchEverything('a yellow star')).filter(({match}) => match === 'visual').map(({file}) => file.path)
+		const lanes = ['embedding', 'faces', 'speech'] as const
+
+		// Every lane that reads videos is through with all it has, and none of
+		// the films is found by what it shows
+		await pRetry(async () => {
+			const {progress} = await umbreld.client.search.indexing.query()
+			for (const lane of lanes) expect(progress[lane].completed).toBe(progress[lane].total)
+		}, whenRead)
+		for (const film of films) expect(await shown()).not.toContain(film)
+
+		// They are left out until the owner says otherwise
+		expect(await umbreld.client.search.filmsExcluded.query()).toBe(true)
+		expect(await umbreld.client.search.setFilmsExcluded.mutate({excluded: false})).toBe(false)
+		expect(await umbreld.client.search.filmsExcluded.query()).toBe(false)
+
+		// Each of those lanes has them to read after all ...
+		const reading = new Set<string>()
+		await pRetry(async () => {
+			const {progress} = await umbreld.client.search.indexing.query()
+			for (const lane of lanes) if (progress[lane].completed < progress[lane].total) reading.add(lane)
+			expect([...reading].sort()).toEqual([...lanes].sort())
+		}, whenRead)
+		// ... and a film is found by what it shows as soon as its first frames
+		// are read. (Each is some hundred and eighty of them: too many to wait
+		// out on a virtual machine's CPU.)
+		await pRetry(async () => expect((await shown()).some((path) => films.includes(path))).toBe(true), whenRead)
+
+		// Left out again, what was read of them stays
+		expect(await umbreld.client.search.setFilmsExcluded.mutate({excluded: true})).toBe(true)
+		expect(await umbreld.client.search.filmsExcluded.query()).toBe(true)
+		expect((await shown()).some((path) => films.includes(path))).toBe(true)
 	})
 
 	test('goes by name alone while the model cannot be asked', async () => {

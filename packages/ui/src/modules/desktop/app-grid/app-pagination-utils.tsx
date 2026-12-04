@@ -4,7 +4,16 @@ import {chunk} from 'remeda'
 
 import type {WidgetRowLayout} from '@/modules/widgets/shared/widget-row'
 
-import {fitColumns, fitRows, homeFit, useIsTouch} from '../home-fit'
+import {
+	fitColumns,
+	fitPhoneApp,
+	fitPhoneColumns,
+	fitRows,
+	homeFit,
+	PHONE_LABEL_LEADING,
+	PHONE_LABELS_APART,
+	useIsTouch,
+} from '../home-fit'
 
 /** Where widgets switch to their compact layout (`w-regular` in index.css) */
 const COMPACT_BELOW_PX = 140
@@ -63,28 +72,28 @@ export function usePager({apps, widgets, forceBreakpoint}: PageT & {forceBreakpo
 
 	const paddingX = responsive([10, forceBreakpoint || windowSize.width >= FULL_MARGIN_MIN_W ? 32 : 16])
 	const appsPerRowMax = responsive([fit.low ? 8 : 4, 6])
-	const appH = responsive([fit.low ? 88 : 90, tight ? 100 : 110])
-	const appPad = responsive([12, tight ? 6 : 12])
-	const appIcon = responsive([48, 64])
-	const appIconRadius = responsive([10, 15])
-	const appLabel = responsive([11, 13])
-	const appCell = responsive([70, 120])
-	const appCellMin = responsive([70, 110])
-	const appXGapMax = responsive([20, 30])
-	const appXGapMin = responsive([12, 16])
+	// A phone's cell is little wider than its icon, so the columns stand close
+	// enough for big icons, and a 320px phone still fits four of them
+	const appCell = responsive([78, 120])
+	const appCellMin = responsive([66, 110])
+	const appXGapMax = responsive([24, 30])
+	const appXGapMin = responsive([10, 16])
 
 	// The grid's columns, with cells and gaps giving way to keep a column: a 344px
 	// outer display still fits four, and a 669px inner display five
-	const {
-		columns: appsPerRow,
-		cellW: appW,
-		gapX: appXGap,
-	} = fitColumns({
+	const fitted = fitColumns({
 		width: pageW,
 		maxColumns: appsPerRowMax,
 		cell: {min: appCellMin, max: appCell},
 		gap: {min: appXGapMin, max: appXGapMax},
 	})
+	// A phone held upright spaces its four columns evenly instead, edge to
+	// edge of the screen, as its own home screen does (see fitPhoneColumns)
+	const evenly =
+		breakpoint === 'S' && !fit.low && pageW > 0
+			? fitPhoneColumns({width: pageW + paddingX * 2, gap: appXGapMin})
+			: undefined
+	const {columns: appsPerRow, cellW: appW, gapX: appXGap} = evenly ?? fitted
 	const widgetW = appW + appXGap + appW
 
 	const appsInnerW = (appCell + appXGapMax) * appsPerRowMax - appXGapMax
@@ -112,7 +121,29 @@ export function usePager({apps, widgets, forceBreakpoint}: PageT & {forceBreakpo
 	const rowH = named ? widgetLabeledH : widgetH + UNNAMED_ROW_GAP_PX
 
 	// Rows spread out to fill a page, so a tall screen's apps don't huddle at the top
-	const appYGapRange = {min: responsive([0, tight ? 4 : 8]), max: responsive([14, 32])}
+	const appYGapRange = {min: responsive([0, tight ? 4 : 8]), max: responsive([20, 32])}
+	// On a phone an app is sized to the columns, and gives a little to keep a
+	// row on the first page (see fitPhoneApp). Everywhere else it is one size.
+	const phoneApp = fitPhoneApp({
+		pitch: appW + appXGap,
+		scarce: fit.low,
+		gap: appYGapRange,
+		rowsIn: widgets.length > 0 ? {height: pageH - rowH, gapAbove: true} : {height: pageH},
+	})
+	const appIcon = responsive([phoneApp.icon, 64])
+	const appH = responsive([phoneApp.cellH, tight ? 100 : 110])
+	const appPad = responsive([phoneApp.pad, tight ? 6 : 12])
+	const appGap = responsive([phoneApp.gap, 10])
+	// A little under a quarter of the icon, as the desktop's 15px is of its 64px
+	const appIconRadius = responsive([Math.round(phoneApp.icon * 0.23), 15])
+	const appLabel = responsive([phoneApp.label, 13])
+	const appLabelLeading = responsive([PHONE_LABEL_LEADING, 1.5])
+	// Medium on a phone, as a phone sets the names on its home screen: small
+	// type over a photograph reads better with a little more weight
+	const appLabelWeight = responsive([500, 400])
+	// On a phone a name has from its own column to the next, less the space
+	// two names side by side need between them to read as two names
+	const appLabelW = responsive([appW + appXGap - PHONE_LABELS_APART, appW])
 	const {rows: appsPerColWhenWidgetRow, gapY: appYGapWithWidgets} = fitRows({
 		height: pageH - rowH,
 		rowH: appH,
@@ -139,7 +170,11 @@ export function usePager({apps, widgets, forceBreakpoint}: PageT & {forceBreakpo
 		el.style.setProperty('--app-pad', `${appPad}px`)
 		el.style.setProperty('--app-icon', `${appIcon}px`)
 		el.style.setProperty('--app-icon-radius', `${appIconRadius}px`)
+		el.style.setProperty('--app-gap', `${appGap}px`)
 		el.style.setProperty('--app-label', `${appLabel}px`)
+		el.style.setProperty('--app-label-leading', `${appLabelLeading}`)
+		el.style.setProperty('--app-label-weight', `${appLabelWeight}`)
+		el.style.setProperty('--app-label-w', `${appLabelW}px`)
 		el.style.setProperty('--app-x-gap', `${appXGap}px`)
 		el.style.setProperty('--app-y-gap', `${appYGap}px`)
 		el.style.setProperty('--app-y-gap-apps', `${appYGapAppsOnly}px`)
@@ -159,6 +194,15 @@ export function usePager({apps, widgets, forceBreakpoint}: PageT & {forceBreakpo
 		forceBreakpoint,
 		rowH,
 		appW,
+		appH,
+		appPad,
+		appGap,
+		appLabelLeading,
+		appLabelWeight,
+		appIcon,
+		appIconRadius,
+		appLabel,
+		appLabelW,
 		appXGap,
 		appYGap,
 		appYGapAppsOnly,

@@ -226,10 +226,35 @@ function ownFiles(database: Database, accountId: string, now = Date.now()) {
 			.pluck()
 			.iterate(accountId) as IterableIterator<Buffer>
 		for (const hash of hashes) keys.add(fileKey(hash))
+		// ... and the photos others share with them, which Photos finds as theirs
+		const shared = database
+			.prepare(
+				`SELECT content_hash FROM photos_library_items INDEXED BY photos_library_items_summary
+				WHERE account_id = ? AND root_kind = 'home' AND shared_owner_id IS NOT NULL`,
+			)
+			.pluck()
+			.iterate(accountId) as IterableIterator<Buffer>
+		for (const hash of shared) keys.add(fileKey(hash))
 		kept.own.set(accountId, (own = {keys, after, until: now + OWN_FILES_KEPT_MS}))
 	}
 	return own
 }
+
+// Whether a content is the asker's to find: a file of theirs, or a photo
+// another account shares with them, which is in their library as their own
+// are (see PhotosReadModel.refreshShared in ../photos/read-model.ts). Takes
+// the account.
+const theirs = (hash: string) => `EXISTS (
+	SELECT 1 FROM (SELECT ? AS account_id) AS asker WHERE EXISTS (
+		SELECT 1 FROM contents JOIN entries ON entries.content_id = contents.id
+		JOIN index_roots ON index_roots.id = entries.root_id
+		WHERE contents.blake3 = ${hash} AND index_roots.owner_id = asker.account_id
+	) OR EXISTS (
+		SELECT 1 FROM photos_library_items AS shared INDEXED BY photos_library_items_key
+		WHERE shared.account_id = asker.account_id AND shared.content_hash = ${hash}
+			AND shared.root_kind = 'home' AND shared.shared_owner_id IS NOT NULL
+	)
+)`
 
 // One reason for a content, with what there is to show for it worked out
 // only if it turns out to be the best one
@@ -252,11 +277,7 @@ export function contentHits(
 	// holds. What is like what was typed is only looked for among them.
 	only?: Buffer[],
 ) {
-	const owned = database.prepare(
-		`SELECT 1 FROM contents JOIN entries ON entries.content_id = contents.id
-		JOIN index_roots ON index_roots.id = entries.root_id
-		WHERE contents.blake3 = ? AND index_roots.owner_id = ? LIMIT 1`,
-	)
+	const owned = database.prepare(`SELECT 1 FROM (SELECT ? AS hash) AS passages WHERE ${theirs('passages.hash')}`)
 	const reasons = new Map<string, Reason[]>()
 	const keep = (hash: Buffer, reason: Reason) => {
 		const key = hash.toString('hex')
@@ -269,11 +290,7 @@ export function contentHits(
 	// (see ../files/unspaced.ts): a passage has to have all of both
 	const {words, runs, terms} = typed(text)
 	const unspaced = new Set(terms.filter((term) => !words.includes(term)))
-	const ownsPassage = `EXISTS (
-		SELECT 1 FROM contents JOIN entries ON entries.content_id = contents.id
-		JOIN index_roots ON index_roots.id = entries.root_id
-		WHERE contents.blake3 = passages.hash AND index_roots.owner_id = ?
-	)`
+	const ownsPassage = theirs('passages.hash')
 	const lines = database
 		.prepare(`SELECT text FROM embeddings.passages WHERE hash = ? AND kind = 'picture' ORDER BY seq`)
 		.pluck()

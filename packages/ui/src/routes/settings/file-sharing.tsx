@@ -1,13 +1,12 @@
-import {PlusCircle} from 'lucide-react'
 import {AnimatePresence, motion} from 'motion/react'
-import {useEffect, useRef, useState} from 'react'
+import {useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {TbAlertTriangle} from 'react-icons/tb'
 
-import {Button} from '@/components/ui/button'
 import {Dialog, DialogHeader, DialogScrollableContent, DialogTitle} from '@/components/ui/dialog'
 import {Drawer, DrawerContent, DrawerHeader, DrawerScroller, DrawerTitle} from '@/components/ui/drawer'
 import {listClass} from '@/components/ui/list'
+import {PickList, PickListAdd, PickListHeading, PickListRow} from '@/components/ui/pick-list'
 import {Switch} from '@/components/ui/switch'
 import {HomeIcon} from '@/features/files/assets/home-icon'
 import {ChangeSmbPassword} from '@/features/files/components/dialogs/share-info-dialog/change-smb-password'
@@ -20,12 +19,12 @@ import {
 import {MiniBrowser} from '@/features/files/components/mini-browser'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
 import {FolderIcon} from '@/features/files/components/shared/file-item-icon/folder-icon'
+import {FolderTrail, useFolderTrail} from '@/features/files/components/shared/folder-trail'
 import {EXTERNAL_STORAGE_PATH} from '@/features/files/constants'
 import {useHomeDirectoryName} from '@/features/files/hooks/use-home-directory-name'
 import {useHomePath} from '@/features/files/hooks/use-home-path'
 import {useShares} from '@/features/files/hooks/use-shares'
 import {getShareUnavailableReason} from '@/features/files/utils/get-share-unavailable-reason'
-import {useIncreaseContrast} from '@/hooks/use-accessibility'
 import {useIsPhone} from '@/hooks/use-is-mobile'
 import {useSettingsDialogProps} from '@/routes/settings/_components/shared'
 import {trpcReact} from '@/trpc/trpc'
@@ -36,10 +35,10 @@ export default function FileSharingDrawerOrDialog() {
 	const title = t('settings.file-sharing')
 	const dialogProps = useSettingsDialogProps()
 	const isPhone = useIsPhone()
-	const [increaseContrast] = useIncreaseContrast()
 	const homeDirectoryName = useHomeDirectoryName()
 	// The account's home root: /Home for the owner, /Users/<slug> for members
 	const homePath = useHomePath()
+	const folderTrail = useFolderTrail()
 
 	const {
 		shares,
@@ -67,48 +66,17 @@ export default function FileSharingDrawerOrDialog() {
 	const [selectedPlatform, setSelectedPlatform] = useState<Platform | undefined>(getDefaultPlatform)
 	const [isAddFolderOpen, setAddFolderOpen] = useState(false)
 
-	// Stable-ordered list of all folders seen during this dialog session.
-	// Seeded with initial shares on first load, then updated on toggle-off and add.
-	// Items stay in their original position even when toggled off.
-	const [seenFolders, setSeenFolders] = useState<{name: string; path: string}[]>([])
-	const seededRef = useRef(false)
+	// Once a folder has been taken off the list here, the list stays up, even empty:
+	// going back to the first-run choice under the pointer would read as a reset
+	const [removedHere, setRemovedHere] = useState(false)
 
 	const homeShared = isHomeShared() ?? false
 
 	// Individual shares (non-Home)
-	const activeIndividualShares = shares?.filter((share) => share.path !== homePath) ?? []
-	const activePaths = new Set(activeIndividualShares.map((s) => s.path))
+	const individualShares = shares?.filter((share) => share.path !== homePath) ?? []
 
-	// Seed seenFolders with initial active shares once data loads
-	useEffect(() => {
-		if (!seededRef.current && !isLoadingShares && activeIndividualShares.length > 0) {
-			seededRef.current = true
-			setSeenFolders(activeIndividualShares.map((s) => ({name: s.name, path: s.path})))
-		}
-	}, [isLoadingShares, activeIndividualShares])
-
-	const seenPaths = new Set(seenFolders.map((f) => f.path))
-
-	// Build a stable-ordered list: seen folders first (preserves order),
-	// then append any new active shares not yet tracked (e.g. just added via MiniBrowser).
-	const activeSharesByPath = new Map(activeIndividualShares.map((s) => [s.path, s]))
-	const individualShares = [
-		...seenFolders.map((f) => ({
-			name: f.name,
-			path: f.path,
-			isShared: activePaths.has(f.path),
-			available: activeSharesByPath.get(f.path)?.available !== false,
-		})),
-		...activeIndividualShares
-			.filter((s) => !seenPaths.has(s.path))
-			.map((s) => ({name: s.name, path: s.path, isShared: true, available: s.available !== false})),
-	]
-
-	// Whether any folders were toggled off during this session
-	const hasRecentlyRemoved = seenFolders.some((f) => !activePaths.has(f.path))
-
-	// Show the first-run choice screen when nothing is shared and nothing was recently removed
-	const showChoiceScreen = !isEnabled && !hasRecentlyRemoved && !isLoadingShares
+	// Show the first-run choice screen when nothing is shared and nothing was just removed
+	const showChoiceScreen = !isEnabled && !removedHere && !isLoadingShares
 
 	// Derive name/sharename for platform instructions from the primary share
 	const primaryShare = shares?.find((s) => s.path === homePath) ?? shares?.[0]
@@ -124,20 +92,9 @@ export default function FileSharingDrawerOrDialog() {
 		}
 	}
 
-	// Individual share toggle handler
-	const handleShareToggle = async (path: string, name: string, checked: boolean, available: boolean) => {
-		if (checked) {
-			await addShare({path})
-		} else {
-			// Available shares stay visible (in seenFolders) so the user can re-toggle.
-			// Unavailable shares disappear immediately — re-toggling would fail.
-			if (available) {
-				setSeenFolders((prev) => (prev.some((f) => f.path === path) ? prev : [...prev, {name, path}]))
-			} else {
-				setSeenFolders((prev) => prev.filter((f) => f.path !== path))
-			}
-			await removeShare({path})
-		}
+	const handleRemoveShare = async (path: string) => {
+		setRemovedHere(true)
+		await removeShare({path})
 	}
 
 	const smbUrl =
@@ -211,76 +168,77 @@ export default function FileSharingDrawerOrDialog() {
 			</div>
 
 			{/* Individual shared folders — hidden when home is shared and no individual shares */}
-			{!(homeShared && activeIndividualShares.length === 0 && !hasRecentlyRemoved) && (
-				<div className='flex flex-col gap-y-2'>
-					<div className='flex items-center justify-between px-1'>
-						<h4 className='text-13 font-medium -tracking-2 text-white/60'>
-							{t('settings.file-sharing.shared-folders')}
-						</h4>
-						<Button size='sm' onClick={() => setAddFolderOpen(true)}>
-							{t('settings.file-sharing.add-folder')}
-							<PlusCircle className='h-3 w-3' />
-						</Button>
-					</div>
-					{homeShared && (
-						<p className='px-1 text-11 leading-tight -tracking-2 text-white/30'>
-							{t('settings.file-sharing.home-shared-note', {homeDirectoryName})}
-						</p>
-					)}
-					{individualShares.length > 0 && (
-						<div className={listClass}>
-							<AnimatePresence initial={false}>
-								{individualShares.map((share) => {
-									const unavailableReason = share.isShared ? getShareUnavailableReason(share, disks) : undefined
-									return (
-										<motion.label
-											key={share.path}
-											className={listItemClass}
-											initial={{opacity: 0, height: 0}}
-											// Dimmed while unavailable, but not with increased contrast, where the reason
-											// it gives has to stay readable
-											animate={{opacity: unavailableReason && !increaseContrast ? 0.5 : 1, height: 'auto'}}
-											exit={{opacity: 0, height: 0}}
-											transition={{duration: 0.2}}
-										>
-											<FileItemIcon
-												item={{
-													name: share.name,
-													path: share.path,
-													type: 'directory',
-													modified: 0,
-													size: 0,
-													operations: [],
-												}}
-												className='h-7 w-7 shrink-0'
-											/>
-											<div className='min-w-0 flex-1'>
-												<span className='block truncate text-14 font-medium'>{share.name}</span>
-												{unavailableReason && (
-													<div className='flex items-center gap-1 text-[#F5A623]'>
-														<TbAlertTriangle className='size-3 shrink-0' />
-														<span className='truncate text-11'>
-															{unavailableReason === 'drive-disconnected'
-																? t('files-share.unavailable-drive-disconnected')
-																: t('files-share.unavailable-folder-not-found')}
-														</span>
-													</div>
-												)}
+			{!(homeShared && individualShares.length === 0 && !removedHere) && (
+				<section className='flex flex-col gap-3'>
+					<PickListHeading
+						title={t('settings.file-sharing.shared-folders')}
+						description={
+							homeShared
+								? t('settings.file-sharing.home-shared-note', {homeDirectoryName})
+								: t('settings.file-sharing.shared-folders-description')
+						}
+					/>
+					<PickList
+						add={
+							<PickListAdd onClick={() => setAddFolderOpen(true)} disabled={isLoading}>
+								{t('settings.file-sharing.share-folder')}
+							</PickListAdd>
+						}
+					>
+						{individualShares.map((share) => {
+							const unavailableReason = getShareUnavailableReason(share, disks)
+							const segments = folderTrail(share.path)
+							const folderName = segments.at(-1) ?? share.name
+							return (
+								<PickListRow
+									key={share.path}
+									icon={
+										<FileItemIcon
+											item={{
+												name: share.name,
+												path: share.path,
+												type: 'directory',
+												modified: 0,
+												size: 0,
+												operations: [],
+											}}
+											className='size-6'
+										/>
+									}
+									// Dimmed while it can't be reached, which the line under its name gives the reason for
+									dimmed={!!unavailableReason}
+									// Two folders of one name are told apart on the network by a number after
+									// the second's. Where a folder isn't shared under its own name, the name
+									// other devices see is given too.
+									trailing={
+										share.name !== folderName && (
+											<span className='max-w-[40%] shrink-0 truncate text-12 text-white/40 contrast-more:text-white/70'>
+												{t('settings.file-sharing.shared-as', {name: share.name})}
+											</span>
+										)
+									}
+									onRemove={() => handleRemoveShare(share.path)}
+									removeLabel={t('settings.file-sharing.stop-sharing', {name: folderName})}
+									removeDisabled={isLoading}
+								>
+									<div className='min-w-0 flex-1'>
+										<FolderTrail segments={segments} />
+										{unavailableReason && (
+											<div className='mt-0.5 flex items-center gap-1 text-[#F5A623]'>
+												<TbAlertTriangle className='size-3 shrink-0' />
+												<span className='truncate text-11'>
+													{unavailableReason === 'drive-disconnected'
+														? t('files-share.unavailable-drive-disconnected')
+														: t('files-share.unavailable-folder-not-found')}
+												</span>
 											</div>
-											<Switch
-												checked={share.isShared}
-												onCheckedChange={(checked) =>
-													handleShareToggle(share.path, share.name, checked, share.available)
-												}
-												disabled={isLoading}
-											/>
-										</motion.label>
-									)
-								})}
-							</AnimatePresence>
-						</div>
-					)}
-				</div>
+										)}
+									</div>
+								</PickListRow>
+							)
+						})}
+					</PickList>
+				</section>
 			)}
 
 			{/* Connection instructions */}

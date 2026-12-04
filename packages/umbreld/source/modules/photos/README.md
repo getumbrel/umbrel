@@ -9,9 +9,10 @@ affected rows in the same transaction. Reads use the stored rows and their
 indexes. Item details join the original metadata for EXIF and read the source name
 from `photos_sources`. Renaming a source does not rebuild the library.
 
-The timeline indexes cover account, Home/Trash, date and stable item ID; separate
-indexes support kind, subtype and Favorites. The summary index contains all count
-and date-grouping inputs. Summary and album queries use the stored table directly,
+The timeline indexes cover account, Home/Trash, Hidden, date and stable item ID;
+separate indexes support kind, subtype and Favorites. Every read asks for hidden
+items or leaves them out, so Hidden follows Home/Trash in each of them (file-index
+v29). The summary index contains all count and date-grouping inputs. Summary and album queries use the stored table directly,
 so SQLite can keep their joins indexed. Filtered pages count before hydrating a
 bounded page. Search keeps the existing full-text indexes and account-scoped
 location checks.
@@ -100,10 +101,13 @@ previously stored pair edges. Old edges preserve dependencies after a motion is
 deleted or its metadata changes. Expand dependencies before replacing pair rows,
 then process bounded batches. Replacing only the directly changed hash can leave
 another photo's companion or visibility stale. Album membership stays in its
-durable table; Favorites update both durable state and stored rows directly.
+durable table; Favorites and Hidden update both durable state and stored rows
+directly. Hidden is stored only on Home rows: what is in Trash is never hidden.
+Someone whose photos are hidden is marked in `photos_people.hides_photos` (Photos
+schema v15), which is read when a content's faces are placed.
 
 Scope changes and large recovery operations rebuild an account's projection.
-Rebuilds preserve the durable favorites, albums and backup identities in
+Rebuilds preserve the durable favorites, hidden items, albums and backup identities in
 `umbrel.db`. File-index schema v18 has an initialization marker for first-time
 backfill, including when the disposable index is recreated. Photos schema v8
 adds the durable change journals. Startup checks the existing generation markers
@@ -123,6 +127,55 @@ hint arrives, and orphan cleanup may reclaim its derived metadata. The destinati
 reuses existing content/metadata where available and otherwise prepares it again.
 This keeps delete/restore results immediately addressable without relying on a
 later background enrichment pass.
+
+## Sharing between accounts
+
+What another account shares is stored as rows of the receiver's own library:
+`photos_library_items` and `photos_library_locations` carry a nullable
+`shared_owner_id`, NULL for the account's own rows. A shared row is a copy of
+its owner's row with `source_type = 'account'`, `source_id = 'account:<who
+shares it>'` and no paths, so every read above serves shared items with the
+queries it already had. `shared_owner_id` ends each listing index, so "only
+mine" (`Filter.mine`) is answered from the index. A device where nobody shares
+anything stores no such rows.
+
+Who shares what is durable state in `umbrel.db`: `photos_album_members` (one
+row per account an album is shared with), `photos_library_shares`, and
+`photos_albums.shared_with_everyone`. Triggers on those tables and on
+`photos_album_items` journal the affected content hashes into
+`photos_read_model_dirty_shares`; an empty hash means "everything". A refresh of
+an account's own rows journals the same hashes, since what others see is derived
+from them.
+
+`PhotosReadModel.refreshShared` drains that journal after the own-row refresh.
+It computes visibility per content from its owner outward with a recursive
+query: library shares pass on the owner's own rows, album items are visible to
+everyone in the album while whoever added them can see them, and so on along
+the chain. Starting from the owner means a loop of shares cannot keep a revoked
+item alive. It then stages the shared rows of the affected hashes, or of every
+account when the journal says everything, and writes only the rows that differ
+from what is stored: sharing a library costs its rows once, and a rebuild that
+changes nothing rewrites none of them. Rows an account loses are recorded so the
+faces it had placed from them are deleted.
+
+An account's own row always wins: a shared row is not written where the
+account has the same content in its Home, and the own-row refresh removes a
+shared row when the account gains a copy.
+
+Bytes are never served from a stored row alone. `resolveItem` answers with
+`owner: {accountId, revision}` for a shared item, and `openPhotoItem` opens the
+file as that account and rejects it unless it still matches the revision.
+
+Account creation adds the account to albums shared with everyone
+(`Photos.addAccount`), and startup removes sharing rows that name accounts that
+no longer exist. An account made while Photos is unavailable is made without
+them.
+
+Sharing is durable schema **14** (the two tables, `shared_with_everyone`,
+`photos_album_items.added_by` backfilled with each album's owner, and the
+journal triggers) and file-index schema **29** (`shared_owner_id` on the two
+library tables and at the end of the listing indexes, which are rebuilt in
+place; stored library rows are kept).
 
 ## Upgrade and rollback (2.0 rollout)
 

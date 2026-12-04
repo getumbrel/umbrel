@@ -10,8 +10,11 @@ import {ALBUM_STYLES, albumStyleId, fontSpec, formatAlbumDates} from '@/features
 import {useCoverTone} from '@/features/photos/components/albums/use-cover-tone'
 import {ItemThumbnail} from '@/features/photos/components/listing/item-thumbnail'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
+import {AvatarStack} from '@/features/photos/components/sharing/avatar-stack'
+import {useLeaveAlbum} from '@/features/photos/components/sharing/use-leave'
 import {BASE_ROUTE_PATH} from '@/features/photos/constants'
 import {useAlbumActions, type Album} from '@/features/photos/hooks/use-library'
+import {albumOthers, isOwnAlbum, useHasOthers, useMe} from '@/features/photos/hooks/use-sharing'
 import {useFontReady} from '@/hooks/use-font-ready'
 import {cn} from '@/lib/utils'
 import {useConfirmation} from '@/providers/confirmation/use-confirmation'
@@ -42,6 +45,14 @@ export function AlbumCard({
 	const confirm = useConfirmation()
 	const selection = usePhotosSelection()
 	const isTouchDevice = useIsTouchDevice()
+	// Everyone in it but the account looking: who it is shared with, or by
+	const me = useMe()
+	const mine = isOwnAlbum(album, me)
+	const others = mine ? album.sharedWith : me === undefined ? [] : albumOthers(album, me)
+	// With nobody to share it with there is no sharing to offer
+	const canShare = useHasOthers() || album.sharedWith.length > 0
+	const leave = useLeaveAlbum()
+	const share = () => navigate(linkToDialog('photos-share-album', {id: album.id}))
 	const style = ALBUM_STYLES[albumStyleId(album.id)]
 	const fontReady = useFontReady(fontSpec(style), album.name)
 	const {tone, ready: toneReady, onLoad} = useCoverTone(Boolean(album.coverId))
@@ -150,12 +161,18 @@ export function AlbumCard({
 					>
 						{album.name}
 					</span>
-					{dates && (
-						<span
-							className='text-[clamp(11px,5cqw,13px)] leading-tight font-medium opacity-60 transition-colors duration-300 contrast-more:opacity-90'
-							style={{color: tone.tint ?? 'white'}}
-						>
-							{dates}
+					{/* When its photos were taken, and after it who it is shared with,
+					    or by: on the caption's own shade, where a row of faces is read
+					    as the album's and not as people in its cover */}
+					{(dates || others.length > 0) && (
+						<span className='flex min-h-[18px] items-center justify-between gap-2'>
+							<span
+								className='min-w-0 truncate text-[clamp(11px,5cqw,13px)] leading-tight font-medium opacity-60 transition-colors duration-300 contrast-more:opacity-90'
+								style={{color: tone.tint ?? 'white'}}
+							>
+								{dates}
+							</span>
+							<AvatarStack userIds={others} size={18} />
 						</span>
 					)}
 				</span>
@@ -183,16 +200,26 @@ export function AlbumCard({
 						<MoreHorizontal className='size-4' />
 					</button>
 				</DropdownMenuTrigger>
-				<DropdownMenuContent align='end'>
-					<DropdownMenuItem onSelect={rename}>{t('photos-album.rename')}</DropdownMenuItem>
-					{/* An empty album has no items to be its cover */}
-					<DropdownMenuItem disabled={album.count === 0} onSelect={changeCover}>
-						{t('photos-album.change-cover')}
-					</DropdownMenuItem>
-					<DropdownMenuItem className={contextMenuClasses.item.rootDestructive} onSelect={remove}>
-						{t('photos-album.delete')}
-					</DropdownMenuItem>
-				</DropdownMenuContent>
+				{mine ? (
+					<DropdownMenuContent align='end'>
+						{canShare && <DropdownMenuItem onSelect={share}>{t('photos-sharing.share-menu')}</DropdownMenuItem>}
+						<DropdownMenuItem onSelect={rename}>{t('photos-album.rename')}</DropdownMenuItem>
+						{/* An empty album has no items to be its cover */}
+						<DropdownMenuItem disabled={album.count === 0} onSelect={changeCover}>
+							{t('photos-album.change-cover')}
+						</DropdownMenuItem>
+						<DropdownMenuItem className={contextMenuClasses.item.rootDestructive} onSelect={remove}>
+							{t('photos-album.delete')}
+						</DropdownMenuItem>
+					</DropdownMenuContent>
+				) : (
+					// Someone else's album is theirs to rename, to cover and to delete
+					<DropdownMenuContent align='end'>
+						<DropdownMenuItem className={contextMenuClasses.item.rootDestructive} onSelect={() => leave(album)}>
+							{t('photos-sharing.leave-album')}
+						</DropdownMenuItem>
+					</DropdownMenuContent>
+				)}
 			</DropdownMenu>
 		</div>
 	)

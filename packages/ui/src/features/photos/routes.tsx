@@ -1,12 +1,13 @@
-import {lazy} from 'react'
 import {RouteObject} from 'react-router-dom'
 
 import {PhotosListing} from '@/features/photos/components/listing'
 import {SourcesOverview} from '@/features/photos/components/sources/sources-overview'
+import {lazyWithPreload} from '@/utils/lazy-with-preload'
 
-const Photos = lazy(() => import('@/features/photos'))
+// Preloadable so a window warmed ahead renders without a Suspense fallback
+export const Photos = lazyWithPreload(() => import('@/features/photos'))
 // MapLibre and its worker are only fetched when the map is opened
-const PhotosMap = lazy(() => import('@/features/photos/components/map'))
+const PhotosMap = lazyWithPreload(() => import('@/features/photos/components/map'))
 
 export const photosRoutes: RouteObject[] = [
 	{

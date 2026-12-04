@@ -8,7 +8,9 @@ import {
 	useLayoutEffect,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from 'react'
+import {useLocation} from 'react-router-dom'
 import {usePreviousDistinct} from 'react-use'
 import {arrayIncludes} from 'ts-extras'
 
@@ -16,6 +18,10 @@ import {FadeInImg} from '@/components/ui/fade-in-img'
 import {Wallpaper23VideoSources} from '@/components/wallpaper-23-video-sources'
 import {useDocumentHidden} from '@/hooks/use-document-hidden'
 import {cn} from '@/lib/utils'
+import {readBootWallpaperId, removeBootWallpaperLayer, writeBootWallpaper} from '@/modules/auth/boot-wallpaper'
+import {AUTH_TOKEN_LOCAL_STORAGE_KEY} from '@/modules/auth/token-renewal'
+import {isSheetWindow} from '@/modules/window-manager/sections'
+import {useWindowStore} from '@/modules/window-manager/store'
 import {trpcReact} from '@/trpc/trpc'
 import {IS_IPHONE_BROWSER, keyBy} from '@/utils/misc'
 import {tw} from '@/utils/tw'
@@ -161,7 +167,15 @@ export function WallpaperProviderConnected({children}: {children: ReactNode}) {
 	// since that's most likely going to be the right one. But after the remote call returns, we show the remote
 	// one if it returns (usually when user is logged in), and otherwise we show either the local one.
 	// The default one is loaded when nothing is in local storage yet.
-	const wallpaper = remote.isLoading ? nullWallpaper : remoteWallpaper || nullWallpaper
+	// While the server is asked, the wallpaper the last load ended on (the one
+	// boot-wallpaper.js painted) stands in, so a load draws on from it: a window
+	// open straight away (a deep link) gets its material at once instead of
+	// staying black until the answer comes
+	const [provisional] = useState(() => {
+		const id = readBootWallpaperId(localStorage, window.location.pathname)
+		return id && arrayIncludes(wallpaperIds, id) ? wallpapersKeyed[id] : undefined
+	})
+	const wallpaper = remote.isLoading ? (provisional ?? nullWallpaper) : remoteWallpaper || nullWallpaper
 
 	return (
 		<WallpaperProvider wallpaper={wallpaper} onWallpaperChange={(w) => remote.setWallpaperId(w.id)}>
@@ -189,6 +203,7 @@ export function WallpaperProvider({
 
 	useWallpaperCssVars(wallpaper.id)
 	useWallpaperHeight()
+	useBootWallpaperRecord(wallpaper)
 
 	useLayoutEffect(() => {
 		if (wallpaper.id === prevId) return
@@ -225,6 +240,86 @@ export function WallpaperProvider({
 			<WallpaperVideoPauseProvider>{children}</WallpaperVideoPauseProvider>
 		</WallPaperContext>
 	)
+}
+
+// What public/boot-wallpaper.js paints on the next load, before any of this
+// code has run: the wallpaper on screen now (the login page's own on the login
+// page, the account's on Home), its theme colour and blurred thumbnail
+function useBootWallpaperRecord(wallpaper: Wallpaper | typeof nullWallpaper) {
+	useEffect(() => {
+		if (!wallpaper.id) return
+		writeBootWallpaper(
+			localStorage,
+			{
+				color: brandHslWithLightness(wallpaper.brandColorHsl, THEME_COLOR_LIGHTNESS),
+				image: getWallpaperAvifUrl(wallpaper, 'thumbnails'),
+				id: wallpaper.id,
+			},
+			// Without a token the wallpaper is the one the login page shows
+			{signedOut: !localStorage.getItem(AUTH_TOKEN_LOCAL_STORAGE_KEY)},
+		)
+	}, [wallpaper])
+}
+
+// Pages under AppWallpaper hand the boot layer over to their own wallpaper (see
+// Wallpaper). Pages outside it (onboarding, the RAID error page, the 404, a
+// machine's console) draw their own backgrounds and never would, so the layer
+// would stay under them all session, possibly another account's wallpaper.
+let appWallpaperMounts = 0
+
+// Full-screen pages drawn over the shared wallpaper (the storage read error,
+// the guards' covers). While one is up, AppWallpaper draws nothing under it:
+// the blurred image and the video behind an opaque page still cost their layers,
+// GPU memory and decoding
+let appWallpaperCovers = 0
+const coverListeners = new Set<() => void>()
+const subscribeToCovers = (listener: () => void) => {
+	coverListeners.add(listener)
+	return () => {
+		coverListeners.delete(listener)
+	}
+}
+const isAppWallpaperCovered = () => appWallpaperCovers > 0
+
+/** For a page that covers the whole window with its own opaque background */
+export function useCoversAppWallpaper() {
+	useLayoutEffect(() => {
+		appWallpaperCovers++
+		coverListeners.forEach((listener) => listener())
+		return () => {
+			appWallpaperCovers--
+			coverListeners.forEach((listener) => listener())
+		}
+	}, [])
+}
+
+/**
+ * Called once the app's routes have rendered: if no page took the boot layer
+ * over, it goes now. Two frames on, so the page that replaces it has painted.
+ */
+export function releaseBootWallpaperUnlessClaimed() {
+	let frame = requestAnimationFrame(() => {
+		frame = requestAnimationFrame(() => {
+			if (appWallpaperMounts === 0) removeBootWallpaperLayer()
+		})
+	})
+	return () => cancelAnimationFrame(frame)
+}
+
+// Runs `then` once `element` is drawn fully opaque (its fade-in done), checked
+// once a frame for at most a second and a half: a layer that never gets there
+// (hidden, or never shown) hands over regardless
+function whenOpaque(element: HTMLElement, then: () => void) {
+	const deadline = performance.now() + 1500
+	const check = () => {
+		if (getComputedStyle(element).opacity === '1' || performance.now() > deadline) {
+			// One more frame, so the opaque layer is on screen before what's under it goes
+			requestAnimationFrame(then)
+			return
+		}
+		requestAnimationFrame(check)
+	}
+	requestAnimationFrame(check)
 }
 
 // Dark enough to sit behind white browser chrome text, light enough to carry the wallpaper's hue
@@ -345,6 +440,12 @@ export function Wallpaper({
 					key={wallpaper.url + '-loading'}
 					src={wallpaper.url}
 					alt=''
+					// The page's own wallpaper is up (the login page's too, which never
+					// loads the full layer): the one painted at load, possibly another
+					// account's, goes, but only once this layer is fully opaque over it.
+					// Taken away any sooner, the page's plain theme colour showed through
+					// for a moment (a dark dip) while this layer or the video faded in
+					onLoad={(event) => whenOpaque(event.currentTarget, removeBootWallpaperLayer)}
 					// Stays fixed under Safari's bar on Home (see index.css): scaled up, it would make the page wider than the window
 					className={cn(
 						'pointer-events-none fixed inset-0 w-full scale-125 object-cover object-center blur-[var(--wallpaper-blur)] duration-700',
@@ -413,6 +514,64 @@ export function Wallpaper({
 				)}
 			/>
 		</>
+	)
+}
+
+// Pages that show the wallpaper blurred and dimmed behind their own content
+const isBlurredPath = (pathname: string) => pathname.startsWith('/login') || pathname.startsWith('/factory-reset')
+
+const WallpaperHoistedContext = createContext(false)
+
+/** Whether an `AppWallpaper` above already draws the wallpaper, so a page shouldn't draw its own */
+export const useIsWallpaperHoisted = () => useContext(WallpaperHoistedContext)
+
+/**
+ * One wallpaper for the login page and Home, mounted above both so it
+ * outlives the move between them. Going from login to Home is then the same
+ * image un-blurring and its dimming lifting, rather than one wallpaper torn
+ * down and another drawn from scratch: no frame of bare background, and no
+ * sharp image appearing before the unblur starts.
+ */
+export function AppWallpaper({children}: {children: ReactNode}) {
+	const {pathname} = useLocation()
+	// A load straight into a window (a deep link) keeps the wallpaper blurred,
+	// as it was painted, until that window is up over it: un-blurring Home first
+	// showed a sharp wallpaper the window then replaced. Only for the window the
+	// page loaded into: later opens leave the wallpaper as it is
+	const [loadedIntoWindow, setLoadedIntoWindow] = useState(() => isSheetWindow(useWindowStore.getState().target))
+	useEffect(() => {
+		if (!loadedIntoWindow) return
+		const settle = ({target, phase}: {target: unknown; phase: string}) => {
+			if (target === null || phase === 'presented') setLoadedIntoWindow(false)
+		}
+		settle(useWindowStore.getState())
+		return useWindowStore.subscribe(settle)
+	}, [loadedIntoWindow])
+	const blurred = isBlurredPath(pathname) || loadedIntoWindow
+	const covered = useSyncExternalStore(subscribeToCovers, isAppWallpaperCovered)
+	useLayoutEffect(() => {
+		appWallpaperMounts++
+		return () => {
+			appWallpaperMounts--
+		}
+	}, [])
+	// A cover is opaque: the wallpaper painted at load can go under it too
+	useEffect(() => {
+		if (covered) removeBootWallpaperLayer()
+	}, [covered])
+	return (
+		<WallpaperHoistedContext value={true}>
+			{!covered && <Wallpaper stayBlurred={blurred} />}
+			{/* The login page's dimming, lifted with the blur rather than cut */}
+			<div
+				aria-hidden='true'
+				className={cn(
+					'pointer-events-none fixed inset-0 bg-black/50 transition-opacity duration-500 contrast-more:bg-black',
+					blurred ? 'opacity-100' : 'opacity-0',
+				)}
+			/>
+			{children}
+		</WallpaperHoistedContext>
 	)
 }
 
@@ -490,6 +649,22 @@ function FullWallpaperImage({
 // Lets the sheet's 200ms enter animation land before the wallpaper's motion stops.
 const VIDEO_PAUSE_DELAY_MS = 250
 
+// A video element taken out of the page keeps its media (and decoder) for as
+// long as it has a source: Blink holds it alive as pending activity. Let it go
+// once React has removed it (a wallpaper change, a soft login re-rendering the
+// tree). Only once it is out of the document: a ref callback is also called
+// with null when only the callback changes, and the video is then still in use
+function releaseVideo(video: HTMLVideoElement) {
+	queueMicrotask(() => {
+		if (video.isConnected) return
+		video.pause()
+		for (const source of video.querySelectorAll('source')) source.remove()
+		video.removeAttribute('src')
+		video.removeAttribute('poster')
+		video.load()
+	})
+}
+
 function FullWallpaperVideo(props: FullWallpaperImageProps & {paused: boolean}) {
 	const {
 		wallpaper,
@@ -506,8 +681,10 @@ function FullWallpaperVideo(props: FullWallpaperImageProps & {paused: boolean}) 
 	const videoRef = useRef<HTMLVideoElement | null>(null)
 	const setVideoRef = useCallback(
 		(video: HTMLVideoElement | null) => {
+			const previous = videoRef.current
 			videoRef.current = video
 			if (wallpaperImgRef) wallpaperImgRef.current = video
+			if (!video && previous) releaseVideo(previous)
 		},
 		[wallpaperImgRef],
 	)
@@ -584,9 +761,15 @@ function FullWallpaperVideo(props: FullWallpaperImageProps & {paused: boolean}) 
 					!isPreview && 'h-(--wallpaper-height)',
 					className,
 				)}
-				style={{
-					animation: isLoading ? 'none' : 'animate-unblur 0.7s',
-				}}
+				style={
+					isLoading
+						? // Held out of sight until it plays. Shown before that, its sharp poster
+							// (and opaque theme-colour background) covered the blurred layer
+							// for a beat, and the unblur then started again from blurred: a
+							// sharp, blurred, sharp pulse on every load
+							{animation: 'none', opacity: 0}
+						: {animation: 'animate-unblur 0.7s'}
+				}
 				onPlaying={handlePlaying}
 				onAnimationEnd={onAnimationEnd}
 			>

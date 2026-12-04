@@ -8,6 +8,7 @@ import stripAnsi from 'strip-ansi'
 
 import type Umbreld from '../../index.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
+import type {HeldDirectory} from '../utilities/held-directory.ts'
 import runEvery from '../utilities/run-every.ts'
 
 import CloudAuth, {
@@ -67,6 +68,9 @@ type ResolveDestination = (
 	userId: string,
 	options?: {requireEmpty?: boolean; checkOnly?: boolean},
 ) => Promise<string>
+
+// Holds a sync's destination open, so that rclone works in that directory
+type HoldDestination = (destination: DestinationRef, userId: string) => Promise<HeldDirectory>
 
 type AuthSession =
 	| {kind: 'oauth'; oauth: OAuthSession}
@@ -416,6 +420,7 @@ export default class CloudManager {
 	readonly rclone: CloudRclone
 	readonly auth: CloudAuth
 	readonly resolveDestination: ResolveDestination
+	readonly holdDestination?: HoldDestination
 	readonly accountRuntimes = new Map<string, AccountRuntime>()
 	readonly syncRuntimes = new Map<string, SyncRuntime>()
 	readonly pendingDestinations = new Set<string>()
@@ -441,6 +446,7 @@ export default class CloudManager {
 	constructor({
 		umbreld,
 		resolveDestination,
+		holdDestination,
 		rclone = new CloudRclone({
 			dataDirectory: umbreld.dataDirectory,
 			fileOwner: {userId: 1000, groupId: 1000},
@@ -452,6 +458,7 @@ export default class CloudManager {
 	}: {
 		umbreld: Umbreld
 		resolveDestination: ResolveDestination
+		holdDestination?: HoldDestination
 		rclone?: CloudRclone
 		auth?: CloudAuth
 		now?: () => number
@@ -461,6 +468,7 @@ export default class CloudManager {
 		this.umbreld = umbreld
 		this.logger = umbreld.logger.createChildLogger('cloud')
 		this.resolveDestination = resolveDestination
+		this.holdDestination = holdDestination
 		this.rclone = rclone
 		this.auth = auth ?? new CloudAuth({rclone, now})
 		this.now = now
@@ -1640,12 +1648,14 @@ export default class CloudManager {
 
 		try {
 			runtime.phase = 'running'
+			await using held = await this.holdDestination?.(sync.destination, account.userId)
 			await this.rclone.sync({
 				accountId: account.id,
 				provider: account.provider,
 				syncId,
 				remote: sync.remote,
 				destination,
+				held,
 				minimumFreeBytes:
 					cloudDestinationDetails(sync.destination, account.userId).kind === 'home'
 						? CLOUD_HOME_FREE_SPACE_FLOOR

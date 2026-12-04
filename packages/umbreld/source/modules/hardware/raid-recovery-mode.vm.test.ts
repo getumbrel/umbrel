@@ -3,6 +3,7 @@ import pWaitFor from 'p-wait-for'
 
 import {createTestVm} from '../test-utilities/create-test-umbreld.ts'
 import {triggerFactoryReset, triggerRebootingAction} from '../test-utilities/rebooting-action.ts'
+import {sshLogin, sshLoginWhenListening} from '../system/ssh.vm-test-helpers.ts'
 
 describe('RAID mount failure detection', () => {
 	let umbreld: Awaited<ReturnType<typeof createTestVm>>
@@ -213,6 +214,30 @@ describe('RAID mount failure detection', () => {
 	test('enlarges /run in recovery mode', async () => {
 		// Rugix keeps its state in the RAM-backed /run when the data mount fails
 		expect(await runSizePercent()).toBeGreaterThanOrEqual(20)
+	})
+
+	test('the power button turns SSH on with the default password in recovery mode', async () => {
+		// The harness's key keeps SSH running for the tests. No password gets in.
+		const before = await sshLogin(umbreld, [{password: 'moneyprintergobrrr'}, {password: 'umbrel'}])
+		expect(before.accepted).toBeUndefined()
+		expect(before.offered).toStrictEqual(['publickey'])
+
+		// Ten presses in quick succession are the reset, which is the way in to a
+		// device whose storage is gone and which has no settings to turn SSH on in
+		await umbreld.vm.pressPowerButton({times: 10})
+
+		// The harness's key sees when the reset has applied, so that the login
+		// after it is not one sshd has to turn away
+		await pWaitFor(
+			async () =>
+				(await umbreld.vm.sshAsRoot(
+					"sshd -T 2>/dev/null | grep --quiet --line-regexp 'passwordauthentication yes' && echo yes || echo no",
+				)) === 'yes',
+			{interval: 1000, timeout: 60_000},
+		)
+		const after = await sshLoginWhenListening(umbreld, [{password: 'umbrel'}])
+		expect(after.accepted).toBe(0)
+		expect(umbreld.vm.isRunning()).toBe(true)
 	})
 
 	test('can restart from recovery mode', async () => {

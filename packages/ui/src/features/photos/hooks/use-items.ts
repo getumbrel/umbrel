@@ -8,18 +8,23 @@ import {
 	type QueryKey,
 } from '@tanstack/react-query'
 import {getQueryKey} from '@trpc/react-query'
-import {useEffect, useMemo} from 'react'
+import {useEffect, useMemo, useRef} from 'react'
 import {useParams} from 'react-router-dom'
 
+import {usePhotosHidden} from '@/features/photos/components/hidden-context'
 import {monthKeyOf, yearOf} from '@/features/photos/components/listing/time-rail/rail-scale'
+import {notifyCoverChange} from '@/features/photos/components/timeline-cards/cover-events'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {inBatches, inBatchesIsolating} from '@/features/photos/hooks/batches'
 import {moveActivity} from '@/features/photos/hooks/move-activity'
+import {isOnlyMine} from '@/features/photos/hooks/only-mine'
 import {SEARCH_QUERY_KEY, type SearchResponse} from '@/features/photos/hooks/use-search'
 import {authorizedHttpUrl} from '@/modules/auth/http-auth'
 import {RouterInput, RouterOutput, trpcClient, trpcReact} from '@/trpc/trpc'
 import {MS_PER_MINUTE} from '@/utils/date-time'
 
+// (`hidden`: absent or false is everything but the hidden items, true is
+// only them, which the server refuses until Hidden has been unlocked)
 export type ItemFilter = NonNullable<RouterInput['photos']['items']['list']['filter']>
 export type ItemsPage = RouterOutput['photos']['items']['list']
 export type Item = ItemsPage['items'][number]
@@ -157,6 +162,9 @@ export async function rereadList(queryClient: QueryClient, query: Query<ItemsLis
 	queryClient.setQueryData<ItemsList>(query.queryKey, {pages, pageParams})
 }
 
+// A filter but for whose photos it is of
+export const sansMine = (filter: ItemFilter) => JSON.stringify({...filter, mine: undefined})
+
 // The timeline: one infinite query per filter, newest first, keyset-paginated.
 // The page size is the session's (see PhotosView.pageSize): it is part of the
 // query's identity, so every caller — the grid, the lightbox, the selection
@@ -164,6 +172,9 @@ export async function rereadList(queryClient: QueryClient, query: Query<ItemsLis
 // `keepPrevious` holds the last filter's list up while the next one loads —
 // for a search being refined, where the old results morphing into the new
 // beats a spinner between every keystroke.
+// The same holds, always, between a view with what others share into it and
+// the same view without (see useOnlyMine): one list narrowed or widened, which
+// changes in place instead of emptying between the two.
 // `owner` is the listing that puts the list on screen, as against the bar
 // and the lightbox, which read whatever it holds: when it leaves, the list
 // is cut back to its first page.
@@ -172,8 +183,23 @@ export async function rereadList(queryClient: QueryClient, query: Query<ItemsLis
 // PhotosView.tail) until the list from the top has been paged down to meet
 // it. Every caller gets the same one, so what the lightbox steps through and
 // the selection bar counts is what the grid shows.
-export function useItems(filter: ItemFilter, {enabled = true, keepPrevious = false, owner = false} = {}) {
+//
+// Hidden's list is asked for only while Hidden is unlocked, whoever asks: the
+// server would refuse it, and nothing of it should be on screen before then.
+// `keepPrevious`: whether the list before this one stands in while this one
+// is fetched: always, or after a list the caller takes for the same photos,
+// fewer or more, as one that differs only in whose photos it is of always is
+export function useItems(
+	filter: ItemFilter,
+	{
+		enabled: wanted = true,
+		keepPrevious = false,
+		owner = false,
+	}: {enabled?: boolean; keepPrevious?: boolean | ((previous: ItemFilter) => boolean); owner?: boolean} = {},
+) {
 	const {pageSize, tail} = usePhotosView()
+	const {unlocked} = usePhotosHidden()
+	const enabled = wanted && (!filter.hidden || unlocked)
 	const queryClient = useQueryClient()
 	const paging = {
 		getNextPageParam: (lastPage: ItemsPage) => lastPage.nextCursor,
@@ -183,7 +209,20 @@ export function useItems(filter: ItemFilter, {enabled = true, keepPrevious = fal
 	}
 	const whole = trpcReact.photos.items.list.useInfiniteQuery(
 		{filter, limit: pageSize},
-		{...paging, enabled, placeholderData: keepPrevious ? keepPreviousData : undefined},
+		{
+			...paging,
+			enabled,
+			placeholderData:
+				keepPrevious === true
+					? keepPreviousData
+					: (previous, previousQuery) => {
+							if (!previousQuery) return undefined
+							const before = listFilter(previousQuery.queryKey)
+							return sansMine(before) === sansMine(filter) || (keepPrevious && keepPrevious(before))
+								? previous
+								: undefined
+						},
+		},
 	)
 	const key = useMemo(() => listKey(filter), [filter])
 	const wholeKey = useMemo(
@@ -193,10 +232,28 @@ export function useItems(filter: ItemFilter, {enabled = true, keepPrevious = fal
 	useEffect(() => {
 		if (enabled) refreshHead(queryClient, wholeKey)
 	}, [enabled, queryClient, wholeKey])
+	// The list its owner has left is cut back — not while it is still on
+	// screen, held up for the list that takes its place: once that one is here
+	const left = useRef(new Map<string, QueryKey>())
 	useEffect(() => {
 		if (!owner) return
-		return () => trimList(queryClient, wholeKey)
-	}, [owner, queryClient, wholeKey])
+		const lists = left.current
+		lists.delete(key)
+		return () => void lists.set(key, wholeKey)
+	}, [owner, key, wholeKey])
+	const held = whole.isPlaceholderData
+	useEffect(() => {
+		if (held) return
+		for (const queryKey of left.current.values()) trimList(queryClient, queryKey)
+		left.current.clear()
+	}, [held, key, queryClient])
+	useEffect(() => {
+		const lists = left.current
+		return () => {
+			for (const queryKey of lists.values()) trimList(queryClient, queryKey)
+			lists.clear()
+		}
+	}, [queryClient])
 	const before = tail?.list === key ? tail.before : undefined
 	const lower = useMemo(() => (before === undefined ? filter : tailFilter(filter, before)), [filter, before])
 	// The tail is fetched before it is opened: its pages are already here
@@ -214,6 +271,8 @@ export function useItems(filter: ItemFilter, {enabled = true, keepPrevious = fal
 		// How many the filter matches in all, beyond the pages loaded so far
 		total: whole.data?.pages[0]?.total,
 		isLoading: whole.isLoading,
+		// The list from the top is still the last filter's, held up for this one's
+		held,
 		error: query.error,
 		hasMore: Boolean(query.hasNextPage),
 		isLoadingMore: query.isFetchingNextPage,
@@ -276,12 +335,10 @@ function changeResults(
 const atLeastZero = <T extends Record<string, number>>(numbers: T) =>
 	Object.fromEntries(Object.entries(numbers).map(([name, value]) => [name, Math.max(0, value)])) as T
 
-// `count` items on their way to the Trash, or back from it to the library;
-// `items` is as many of them as the lists hold
-export function summaryAfterMove(summary: Summary, items: Item[], count: number, to: 'trash' | 'library'): Summary {
-	const by = to === 'trash' ? -1 : 1
+// `count` items leaving the library's own counts (`by` -1) or joining them
+// (1); `items` is as many of them as the lists hold
+function summaryShifted(summary: Summary, items: Item[], count: number, by: 1 | -1): Summary {
 	const counts = {...summary.counts, items: summary.counts.items + by * count}
-	counts.deleted -= by * count
 	const bySubKind = {...summary.bySubKind}
 	const months = new Map(summary.months.map(({year, month, count}) => [year * 12 + month - 1, count]))
 	for (const item of items) {
@@ -301,6 +358,19 @@ export function summaryAfterMove(summary: Summary, items: Item[], count: number,
 			.sort(([a], [b]) => b - a)
 			.map(([key, count]) => ({year: yearOf(key), month: key - yearOf(key) * 12 + 1, count})),
 	}
+}
+
+// `count` items on their way to the Trash, or back from it to the library
+export function summaryAfterMove(summary: Summary, items: Item[], count: number, to: 'trash' | 'library'): Summary {
+	const by = to === 'trash' ? -1 : 1
+	const shifted = summaryShifted(summary, items, count, by)
+	return {...shifted, counts: atLeastZero({...shifted.counts, deleted: shifted.counts.deleted - by * count})}
+}
+
+// … and on their way into Hidden, or back out of it: the library counts
+// nothing that is hidden, and the Trash is not involved
+export function summaryAfterHide(summary: Summary, items: Item[], count: number, hidden: boolean): Summary {
+	return summaryShifted(summary, items, count, hidden ? -1 : 1)
 }
 
 // Cache-level edits so a mutation shows instantly and never triggers a
@@ -354,11 +424,15 @@ export function useItemCache() {
 			queryKey,
 			predicate: inList && ((query: {queryKey: readonly unknown[]}) => inList(listFilter(query.queryKey))),
 		})
-		queryClient.setQueriesData<InfiniteData<ItemsPage>>(lists(ITEMS_LIST_KEY), (data) =>
-			data
-				? {...data, pages: data.pages.map((page) => ({...page, items: page.items.filter((item) => !set.has(item.id))}))}
-				: data,
-		)
+		queryClient.setQueriesData<InfiniteData<ItemsPage>>(lists(ITEMS_LIST_KEY), (data) => {
+			if (!data) return data
+			const pages = data.pages.map((page) => ({...page, items: page.items.filter((item) => !set.has(item.id))}))
+			// … and from its count of all it matches, which its first page carries
+			const [first, ...rest] = pages
+			const gone = data.pages.reduce((count, page, index) => count + page.items.length - pages[index]!.items.length, 0)
+			if (!first || first.total === undefined || gone === 0) return {...data, pages}
+			return {...data, pages: [{...first, total: Math.max(0, first.total - gone)}, ...rest]}
+		})
 		// A ranked search is the list of the view it was asked about: an item
 		// leaving Favorites leaves a search made there, and no other
 		queryClient.setQueriesData<SearchAnswer>(lists(SEARCH_QUERY_KEY), (data) =>
@@ -382,8 +456,12 @@ export function useItemCache() {
 		}
 		return [...found.values()]
 	}
-	const count = (change: (summary: Summary) => Summary) =>
-		utils.photos.library.summary.setData(undefined, (summary) => summary && change(summary))
+	// (Both summaries there are: with what others share, and without)
+	const count = (change: (summary: Summary) => Summary) => {
+		for (const input of [undefined, {mine: true}]) {
+			utils.photos.library.summary.setData(input, (summary) => summary && change(summary))
+		}
+	}
 	return {patch, remove, settle, recover, known, count}
 }
 
@@ -409,12 +487,31 @@ export function useItemActions() {
 	}
 	// The album whose page this is, if it is one: what leaves the library from
 	// here leaves that album too
-	const {albumId} = useParams()
+	const {albumId, section} = useParams()
+	// … and whether it is Hidden's, whose items the library never counted
+	const inHidden = section === 'hidden'
+	const leaveAlbum = (count: number) => {
+		if (!albumId) return
+		utils.photos.albums.list.setData(undefined, (albums) =>
+			albums?.map((album) => (album.id === albumId ? {...album, count: Math.max(0, album.count - count)} : album)),
+		)
+	}
 	const setFavorite = useMutation({
 		mutationFn: ({ids, favorite}: {ids: string[]; favorite: boolean}) =>
 			inBatches(ids, (batch) => server.setFavorite.mutate({ids: batch, favorite})),
 		onMutate: ({ids, favorite}) => {
-			const changed = known(ids).filter((item) => item.isFavorite !== favorite).length
+			const items = known(ids)
+			const changed = items.filter((item) => item.isFavorite !== favorite).length
+			// A favourite is how a month's or a year's cover is chosen: its card
+			// takes it at once. (Not someone else's photo, favourited in an album,
+			// while the library is narrowed to one's own.)
+			const others = new Set(isOnlyMine() ? items.filter((item) => item.sharedBy).map((item) => item.id) : [])
+			notifyCoverChange({
+				type: 'favorite',
+				ids: ids.filter((id) => !others.has(id)),
+				favorite,
+				items: items.filter((item) => !others.has(item.id)),
+			})
 			count((summary) => ({
 				...summary,
 				counts: {...summary.counts, favorites: Math.max(0, summary.counts.favorites + (favorite ? changed : -changed))},
@@ -443,18 +540,23 @@ export function useItemActions() {
 		onMutate: ({ids}: {ids: string[]}) => {
 			moveActivity.begin()
 			const items = known(ids)
-			count((summary) => summaryAfterMove(summary, items, ids.length, to))
-			if (albumId && to === 'trash') {
-				utils.photos.albums.list.setData(undefined, (albums) =>
-					albums?.map((album) =>
-						album.id === albumId ? {...album, count: Math.max(0, album.count - ids.length)} : album,
-					),
-				)
-			}
+			count((summary) =>
+				// What is deleted from Hidden was in none of the library's counts
+				inHidden
+					? {...summary, counts: {...summary.counts, deleted: summary.counts.deleted + ids.length}}
+					: summaryAfterMove(summary, items, ids.length, to),
+			)
+			// … and no card of Years or Months keeps a deleted photo as its cover
+			notifyCoverChange({type: to === 'trash' ? 'removed' : 'restored', ids, items})
+			if (to === 'trash') leaveAlbum(ids.length)
 			remove(ids)
 		},
 		onError: recover,
-		onSettled: settleMove,
+		onSettled: () => {
+			settleMove()
+			// The last of Hidden may just have left it, or come back to it
+			void utils.photos.hidden.status.invalidate()
+		},
 	})
 	const del = useMutation({
 		mutationFn: ({ids}: {ids: string[]}) => moveAll(ids, (batch) => server.delete.mutate({ids: batch})),
@@ -490,9 +592,54 @@ export function useItemActions() {
 			else recover()
 		},
 	})
+	// Hiding takes an item out of every list it is in, and out of the
+	// library's counts; unhiding takes it out of Hidden's, and the lists it
+	// belongs in pick it up when next shown
+	const setHidden = useMutation({
+		mutationFn: ({ids, hidden}: {ids: string[]; hidden: boolean}) =>
+			inBatches(ids, (batch) => server.setHidden.mutate({ids: batch, hidden})),
+		onMutate: ({ids, hidden}) => {
+			// (As a delete is: nothing is read while the server is still about it)
+			moveActivity.begin()
+			const items = known(ids)
+			count((summary) => summaryAfterHide(summary, items, ids.length, hidden))
+			// No card of Years or Months keeps a hidden photo as its cover
+			notifyCoverChange({type: hidden ? 'removed' : 'restored', ids, items})
+			if (hidden) {
+				leaveAlbum(ids.length)
+				// The sidebar's lock shows from the first item hidden
+				utils.photos.hidden.status.setData(undefined, {hasItems: true})
+			}
+			remove(ids, hidden ? undefined : (filter) => filter.hidden === true)
+		},
+		onError: recover,
+		onSettled: () => {
+			settleMove()
+			void utils.photos.hidden.status.invalidate()
+			// Album counts and covers, and each item's own detail
+			void utils.photos.albums.invalidate()
+			void utils.photos.items.get.invalidate()
+		},
+	})
+	// Only its owner deletes a photo. What others share is left where it is,
+	// in the lists too, and `kept` is how many of those there were, for the
+	// caller to say. (Told from what the lists hold; the server leaves alone
+	// any it is sent all the same.)
+	const deleteOwn = async ({ids}: {ids: string[]}) => {
+		const shared = new Set(
+			known(ids)
+				.filter((item) => item.sharedBy)
+				.map((item) => item.id),
+		)
+		if (shared.size === 0) return {...(await del.mutateAsync({ids})), kept: 0}
+		const own = ids.filter((id) => !shared.has(id))
+		if (own.length === 0) return {failed: [] as string[], kept: shared.size}
+		return {...(await del.mutateAsync({ids: own})), kept: shared.size}
+	}
 	return {
 		setFavorite: setFavorite.mutateAsync,
-		deleteItems: del.mutateAsync,
+		setHidden: setHidden.mutateAsync,
+		deleteItems: deleteOwn,
 		restoreItems: restore.mutateAsync,
 		deletePermanently: deletePermanently.mutateAsync,
 	}

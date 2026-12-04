@@ -21,10 +21,5 @@ export function useAppsAutoExcludedPaths() {
 		return map
 	}, [userApps, pathsQs])
 
-	const autoExcludedAppsCount = useMemo(
-		() => pathsQs.reduce((sum, q) => sum + (((q.data?.length as number | undefined) ?? 0) > 0 ? 1 : 0), 0),
-		[pathsQs],
-	)
-
-	return {pathsByAppId, autoExcludedAppsCount, isLoading}
+	return {pathsByAppId, isLoading}
 }

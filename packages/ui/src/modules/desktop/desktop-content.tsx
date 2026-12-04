@@ -1,5 +1,5 @@
-import {motion, Variant} from 'motion/react'
-import {useMemo} from 'react'
+import {motion} from 'motion/react'
+import {useDeferredValue, useLayoutEffect, useMemo} from 'react'
 import {useLocation} from 'react-router-dom'
 
 import {useMachines} from '@/features/machines/hooks/use-machines'
@@ -10,47 +10,57 @@ import {SEARCH_DOCK_GAP} from '@/modules/floating-island/lane'
 import {Widget} from '@/modules/widgets'
 import {WidgetContainer} from '@/modules/widgets/shared/shared'
 import {WidgetSlot} from '@/modules/widgets/shared/widget-row'
+import {coverHome, registerHome} from '@/modules/window-manager/presentation'
+import {sectionForPath, useWindowStore} from '@/modules/window-manager/store'
 import {useApps} from '@/providers/apps'
 import {trpcReact} from '@/trpc/trpc'
 
 import {AppGrid} from './app-grid/app-grid'
 import {AppIconConnected, AppLabel} from './app-icon'
 import {Search} from './desktop-misc'
-import {useDesktopRevealing} from './desktop-reveal'
 import {DockSpacer} from './dock'
 import {Header} from './header'
 import {useHomeFit} from './home-fit'
 import {MachineIcon} from './machine-icon'
 import {ShortcutIcon} from './shortcut-icon'
 
-// How the desktop presents for the current route: shown on the homescreen,
-// lifted away under the widget editor, and hidden outright (no transition)
-// everywhere else, until the window there starts to close. Shared with the
-// welcome desktop so both behave the same.
-type DesktopVariant = 'default' | 'edit-widgets' | 'overlayed'
-
-export const desktopVariants: Record<DesktopVariant, Variant> = {
-	default: {
-		opacity: 1,
-	},
-	'edit-widgets': {
-		translateY: -20,
-		opacity: 0,
-	},
-	overlayed: {
-		translateY: 0,
-		opacity: 0,
-		transition: {
-			duration: 0,
-		},
-	},
+// Whether a window (a sheet, or the widget editor) is over Home. It is the
+// window manager's target, set the moment a navigation starts.
+//
+// Home itself never reads it: a window opening or closing must not re-render
+// Home, whose icons and widgets measure their layout on every render, in the
+// click that starts the motion. The presentation driver moves Home, and makes
+// it inert once covered (see window-manager/presentation.ts). Only small leaves
+// that must know (Search, the welcome bento's living illustrations) read this,
+// deferred so even they render after the frame that starts the motion.
+export function useHomeCovered() {
+	return useDeferredValue(useWindowStore((state) => state.target !== null))
 }
 
-export function useDesktopVariant(): DesktopVariant {
+/**
+ * Whether a full-screen route that isn't a window (Machines) is over Home. Read
+ * from the location, which re-renders whoever reads it on every navigation, so
+ * again only small leaves do.
+ */
+export function useHomeRouteCovered() {
 	const {pathname} = useLocation()
-	const revealing = useDesktopRevealing()
-	if (pathname.startsWith('/edit-widgets')) return 'edit-widgets'
-	return pathname === '/' || revealing ? 'default' : 'overlayed'
+	return pathname !== '/' && sectionForPath(pathname) === null
+}
+
+/**
+ * Hides Home under such a route, at once and out of reach, as Home always was
+ * under anything but itself (see coverHome). Renders nothing.
+ */
+export function HomeRouteCover() {
+	const covered = useHomeRouteCovered()
+	useLayoutEffect(() => coverHome(covered), [covered])
+	return null
+}
+
+function HomeSearch({onClick}: {onClick?: () => void}) {
+	const covered = useHomeCovered()
+	const routeCovered = useHomeRouteCovered()
+	return <Search onClick={onClick} visible={!covered && !routeCovered} />
 }
 
 // One of the account's enabled widgets as it appears in the homescreen row:
@@ -85,7 +95,6 @@ export function desktopWidgetNode(widget: ReturnType<typeof useWidgets>['selecte
 }
 
 export function DesktopContent({onSearchClick}: {onSearchClick?: () => void}) {
-	const variant = useDesktopVariant()
 	const fit = useHomeFit()
 
 	const getQuery = trpcReact.user.get.useQuery()
@@ -141,15 +150,12 @@ export function DesktopContent({onSearchClick}: {onSearchClick?: () => void}) {
 
 	return (
 		<>
-			<motion.div
-				className='flex h-full w-full flex-col items-center justify-between'
-				// Hidden under a sheet, Machines or the widget editor, so out of reach too:
-				// Tab would otherwise walk the invisible home screen
-				inert={variant !== 'default'}
-				variants={desktopVariants}
-				animate={variant}
-				initial={{opacity: 1}}
-				transition={{duration: 0.15, ease: 'easeOut'}}
+			<div
+				ref={registerHome}
+				// Arrives as one piece: header, widgets and icons together
+				className='umbrel-home-enter flex h-full w-full flex-col items-center justify-between'
+				// Out of reach under a window is the driver's to set (it writes `inert`
+				// once Home is covered): a prop here would re-render Home to change it
 			>
 				<div style={{paddingTop: 'var(--home-gap)'}} />
 				<Header userName={name} inline={fit.inlineHeader} />
@@ -173,8 +179,10 @@ export function DesktopContent({onSearchClick}: {onSearchClick?: () => void}) {
 									opacity: 0,
 									scale: 0.75,
 								}}
+								// A short ripple across the first dozen, so the grid still
+								// arrives with the rest of Home rather than trickling in after it
 								transition={{
-									delay: (widgets.selected.length * 1.5 + i) * 0.01,
+									delay: Math.min(i, 12) * 0.01,
 									duration: 0.2,
 									ease: 'easeOut',
 								}}
@@ -190,11 +198,12 @@ export function DesktopContent({onSearchClick}: {onSearchClick?: () => void}) {
 						))}
 					/>
 				</div>
-				<Search onClick={onSearchClick} visible={variant === 'default'} />
+				<HomeSearch onClick={onSearchClick} />
+				<HomeRouteCover />
 				{/* The floating islands' row shares this gap */}
 				<div style={{paddingTop: SEARCH_DOCK_GAP}} />
 				<DockSpacer />
-			</motion.div>
+			</div>
 		</>
 	)
 }

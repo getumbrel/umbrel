@@ -51,6 +51,7 @@ export function ItemThumbnail({
 	loading = 'eager',
 	warmUntil = 0,
 	onLoad,
+	onFailed,
 	requestQueue,
 	requestIndex,
 }: {
@@ -67,6 +68,8 @@ export function ItemThumbnail({
 	warmUntil?: number
 	// The loaded, decoded image — for reading its pixels
 	onLoad?: (img: HTMLImageElement) => void
+	// The photograph would not load, after every retry: its colour stays
+	onFailed?: () => void
 	// The timeline grid gates its DOM images so the current viewport is admitted
 	// before overscan. Other surfaces omit these and retain their direct <img>
 	// behavior.
@@ -169,7 +172,8 @@ export function ItemThumbnail({
 						const img = event.currentTarget
 						requestQueue?.remember(authorizedUrl)
 						settleQueuedRequest(authorizedUrl)
-						setLoaded(performance.now() < fine.warmUntil ? 'instant' : 'fade')
+						const now = performance.now()
+						setLoaded(now < fine.warmUntil || now < (requestQueue?.arriveBy ?? 0) ? 'instant' : 'fade')
 						// The coarse layer goes once the finer pixels can truly
 						// paint; dropping it at the load event races the async decode
 						if (coarse !== null) img.decode().then(dropCoarse, dropCoarse)
@@ -180,7 +184,7 @@ export function ItemThumbnail({
 						const img = event.currentTarget
 						const state = retry.current
 						const wait = RETRY_MS[state.count]
-						if (wait === undefined) return
+						if (wait === undefined) return onFailed?.()
 						state.count++
 						clearTimeout(state.timer)
 						state.timer = setTimeout(() => {

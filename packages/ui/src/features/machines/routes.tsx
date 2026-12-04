@@ -14,7 +14,7 @@ const MachineWindow = React.lazy(() => import('@/features/machines/components/ma
 const MachineSettings = React.lazy(() => import('@/features/machines/components/machine-settings'))
 const FullscreenConsole = React.lazy(() => import('@/features/machines/components/fullscreen-console'))
 
-// Mounted inside the desktop layout (outside SheetLayout) so the Machines
+// Mounted inside the desktop layout (not a sheet window) so the Machines
 // feature renders as an immersive overlay with the dock still visible.
 // Machines are the owner's, so members are sent home.
 export const machinesRoutes: RouteObject[] = [

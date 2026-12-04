@@ -23,7 +23,7 @@ import {Spinner} from '@/components/ui/loading'
 import {dialogFooterClass} from '@/components/ui/shared/dialog'
 import UmbrelLogo from '@/components/umbrel-logo'
 import {cn} from '@/lib/utils'
-import {Wallpaper} from '@/providers/wallpaper'
+import {useCoversAppWallpaper, Wallpaper} from '@/providers/wallpaper'
 
 type Surface = 'wallpaper' | 'black'
 
@@ -97,7 +97,7 @@ export function Cover({
 							<p className='mt-2 text-14 leading-snug text-balance break-words text-white/60'>{description}</p>
 						)}
 						{progress === 'spinner' ? (
-							<div role='progressbar' aria-label={title} aria-valuetext={status} className='mt-6 flex [&>svg]:size-6'>
+							<div role='progressbar' aria-label={title} aria-valuetext={status} className='mt-6 flex [&>*]:size-6'>
 								<Spinner />
 							</div>
 						) : (
@@ -207,6 +207,8 @@ function CoverSurface({
 	standalone?: boolean
 	children: React.ReactNode
 }) {
+	// Opaque over the whole window: the app's shared wallpaper needn't be drawn under it
+	useCoversAppWallpaper()
 	const layers = (
 		<>
 			{surface === 'wallpaper' ? (

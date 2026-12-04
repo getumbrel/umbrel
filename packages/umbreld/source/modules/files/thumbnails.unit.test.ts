@@ -29,6 +29,8 @@ async function createThumbnails() {
 		fileIndex,
 		systemToVirtualPath: vi.fn((path: string) => `/Home/${nodePath.basename(path)}`),
 		virtualToSystemPath: vi.fn(async (path: string) => nodePath.join(root, nodePath.basename(path))),
+		// The file a request may reach, which here is number 42 on device 7
+		openFileForRead: vi.fn(async () => ({handle: {close: vi.fn()}, stats: {dev: 7n, ino: 42n}})),
 	}
 	const thumbnails = new Thumbnails({
 		dataDirectory: root,
@@ -57,7 +59,9 @@ test('keeps authorization in the facade and generates only when no ready thumbna
 	)
 	expect(files.virtualToSystemPath).toHaveBeenCalledWith('/Home/photo.png', 'alice')
 	expect(fileIndex.getExistingThumbnail).toHaveBeenCalledWith(nodePath.join(root, 'photo.png'), THUMBNAIL_VARIANT)
-	expect(fileIndex.ensureThumbnail).toHaveBeenCalledWith(nodePath.join(root, 'photo.png'), THUMBNAIL_VARIANT)
+	// The index is told which file a thumbnail may be made of
+	expect(files.openFileForRead).toHaveBeenCalledWith('/Home/photo.png', 'alice')
+	expect(fileIndex.ensureThumbnail).toHaveBeenCalledWith(nodePath.join(root, 'photo.png'), THUMBNAIL_VARIANT, '7:42')
 })
 
 test('returns a ready thumbnail without entering the generation lane', async () => {

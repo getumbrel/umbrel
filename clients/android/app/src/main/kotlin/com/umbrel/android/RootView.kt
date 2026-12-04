@@ -158,6 +158,7 @@ fun RootView() {
 				onSignedOut = ::showAllDevices,
 				onShowAllDevices = ::showAllDevices,
 				onReconnect = { reconnect(route.device) },
+				onRemove = { remove(route.device) },
 			)
 		}
 		RootRoute.AllDevices -> {
@@ -179,7 +180,8 @@ fun RootView() {
 					savedDeviceDiscovery.stop()
 					onboarding = OnboardingMode.ADD_DEVICE
 				},
-				removing = waiting,
+				onRemove = { device -> scope.launch { remove(device) } },
+				removing = if (waiting) removals.removing.keys else emptySet(),
 			)
 			if (waiting) BackHandler {}
 		}

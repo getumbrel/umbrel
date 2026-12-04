@@ -89,7 +89,7 @@ export default function TouchMachineConsole({
 				key={machine.id}
 				guest={guest}
 				title={machine.name}
-				subtitle={`${t('machines.cores-count', {count: machine.cores})} · ${t('machines.gb', {value: machine.memoryGb})}`}
+				subtitle={`${t('machines.cores-count', {count: machine.cores})} / ${t('machines.gb', {value: machine.memoryGb})}`}
 				icon={machineIconSrc(machine.osId, 'on')}
 				muted={muted}
 				onMuted={setMuted}

@@ -25,12 +25,15 @@ import type {
 	PhotoIndexingState,
 	PhotoItemDetail,
 	PhotoItem,
+	PhotoLibrarySharing,
 	PhotoPerson,
 	PhotoPersonSuggestion,
 	PhotoScopeMode,
+	PhotoSharingChange,
 	PhotoSource,
 	PhotoSummary,
 } from '../photos/types.ts'
+import type {ResolvedItem} from '../photos/repository.ts'
 import {
 	deserializeError,
 	type FileIndexNotificationMethod,
@@ -61,7 +64,7 @@ export type FileIndexOptions = {
 	batchSize?: number
 	// The running umbreld version. Enrichment that gave up is retried once per release.
 	release?: string
-	onPhotosChange?: (accountIds: string[]) => void
+	onPhotosChange?: (accountIds: string[], only?: 'people') => void
 	onPhotosIndexingProgress?: (progress: PhotoIndexingProgress[]) => void
 }
 
@@ -112,7 +115,7 @@ export default class FileIndex {
 	#stopping = false
 	#backgroundReconciliationStarted = false
 	#enabledThumbnailVariants = new Set<ThumbnailVariant>()
-	#onPhotosChange?: (accountIds: string[]) => void
+	#onPhotosChange?: (accountIds: string[], only?: 'people') => void
 	#onPhotosIndexingProgress?: (progress: PhotoIndexingProgress[]) => void
 	#rebuild?: Promise<void>
 
@@ -231,6 +234,11 @@ export default class FileIndex {
 			// Before any background work starts: the models are not to read a
 			// library whose owner has had them leave it alone
 			if (!this.#modelWork) this.#notifyFor(worker, generation, 'setModelWork', [false])
+			if (this.#excludedFolders.length > 0) {
+				this.#notifyFor(worker, generation, 'setExcludedFolders', [this.#excludedFolders])
+			}
+			if (!this.#filmsExcluded) this.#notifyFor(worker, generation, 'setFilmsExcluded', [false])
+			if (!this.#modelsOnGpu) this.#notifyFor(worker, generation, 'setModelsOnGpu', [false])
 			if (this.#backgroundReconciliationStarted) {
 				this.#notifyFor(worker, generation, 'startBackgroundReconciliation', [])
 			}
@@ -263,7 +271,8 @@ export default class FileIndex {
 				this.#available = message.available
 				return
 			case 'photos-change':
-				this.#onPhotosChange?.(message.accountIds)
+				if (message.only) this.#onPhotosChange?.(message.accountIds, message.only)
+				else this.#onPhotosChange?.(message.accountIds)
 				return
 			case 'photos-indexing-progress':
 				this.#onPhotosIndexingProgress?.(message.progress)
@@ -388,6 +397,30 @@ export default class FileIndex {
 		if (this.#workerReady) this.#notify('setModelWork', [enabled])
 	}
 
+	// The folders the models leave alone, by their virtual paths. A worker
+	// that starts later is told as it starts.
+	#excludedFolders: string[] = []
+	setExcludedFolders(paths: string[]) {
+		this.#excludedFolders = paths
+		if (this.#workerReady) this.#notify('setExcludedFolders', [paths])
+	}
+
+	// Whether the models leave films and episodes alone. A worker that starts
+	// later is told as it starts.
+	#filmsExcluded = true
+	setFilmsExcluded(excluded: boolean) {
+		this.#filmsExcluded = excluded
+		if (this.#workerReady) this.#notify('setFilmsExcluded', [excluded])
+	}
+
+	// Whether the models read on a GPU. A worker that starts later is told as
+	// it starts.
+	#modelsOnGpu = true
+	setModelsOnGpu(allowed: boolean) {
+		this.#modelsOnGpu = allowed
+		if (this.#workerReady) this.#notify('setModelsOnGpu', [allowed])
+	}
+
 	scheduleFullReconciliation(reason: string) {
 		this.#notify('scheduleFullReconciliation', [reason])
 	}
@@ -402,8 +435,10 @@ export default class FileIndex {
 		await this.#request('reconcileRoot', [virtualPath, reason])
 	}
 
-	async ensureThumbnail(systemPath: string, variant?: ThumbnailVariant) {
-		return this.#request<ThumbnailReference>('ensureThumbnail', [systemPath, variant])
+	// `identity` is the file a thumbnail may be made of, whatever is at the
+	// path: its device and inode, as `device:inode`
+	async ensureThumbnail(systemPath: string, variant?: ThumbnailVariant, identity?: string) {
+		return this.#request<ThumbnailReference>('ensureThumbnail', [systemPath, variant, identity])
 	}
 
 	async photosRegisterUpload(
@@ -533,8 +568,8 @@ export default class FileIndex {
 		return this.#request<boolean>('initializePhotos', [accountId])
 	}
 
-	async photosSummary(accountId: string) {
-		return this.#request<PhotoSummary>('photosSummary', [accountId])
+	async photosSummary(accountId: string, mine = false) {
+		return this.#request<PhotoSummary>('photosSummary', [accountId, mine])
 	}
 
 	async photosIndexingState(accountId: string) {
@@ -558,8 +593,8 @@ export default class FileIndex {
 		return this.#request<Uint8Array>('photosMapPoints', [accountId, filter])
 	}
 
-	async photosGetItem(accountId: string, id: string, deleted = false) {
-		return this.#request<PhotoItemDetail | undefined>('photosGetItem', [accountId, id, deleted])
+	async photosGetItem(accountId: string, id: string, deleted = false, includeHidden = false) {
+		return this.#request<PhotoItemDetail | undefined>('photosGetItem', [accountId, id, deleted, includeHidden])
 	}
 
 	async photosNeighbors(accountId: string, id: string, filter: PhotoFilter) {
@@ -570,8 +605,16 @@ export default class FileIndex {
 		return this.#request<number>('photosSetFavorite', [accountId, ids, favorite])
 	}
 
-	async photosResolveItems(accountId: string, ids: string[]) {
-		return this.#request<Array<{id: string; path: string; modifiedMs: number}>>('photosResolveItems', [accountId, ids])
+	async photosSetHidden(accountId: string, ids: string[], hidden: boolean) {
+		return this.#request<number>('photosSetHidden', [accountId, ids, hidden])
+	}
+
+	async photosHasHidden(accountId: string) {
+		return this.#request<boolean>('photosHasHidden', [accountId])
+	}
+
+	async photosResolveItems(accountId: string, ids: string[], includeHidden = false) {
+		return this.#request<ResolvedItem[]>('photosResolveItems', [accountId, ids, includeHidden])
 	}
 
 	async photosResolveItemFiles(accountId: string, ids: string[] | undefined, rootKind: 'home' | 'trash') {
@@ -582,8 +625,8 @@ export default class FileIndex {
 		])
 	}
 
-	async photosResolveLiveCompanion(accountId: string, id: string) {
-		return this.#request<{id: string; path: string} | undefined>('photosResolveLiveCompanion', [accountId, id])
+	async photosResolveLiveCompanion(accountId: string, id: string, includeHidden = false) {
+		return this.#request<ResolvedItem | undefined>('photosResolveLiveCompanion', [accountId, id, includeHidden])
 	}
 
 	async photosListAlbums(accountId: string) {
@@ -592,6 +635,18 @@ export default class FileIndex {
 
 	async photosListPeople(accountId: string, hidden: boolean) {
 		return this.#request<PhotoPerson[]>('photosListPeople', [accountId, hidden])
+	}
+
+	async photosListHiddenPeople(accountId: string) {
+		return this.#request<PhotoPerson[]>('photosListHiddenPeople', [accountId])
+	}
+
+	async photosCountPeoplePhotos(accountId: string, ids: string[], hidden: boolean) {
+		return this.#request<{count: number; kept: number}>('photosCountPeoplePhotos', [accountId, ids, hidden])
+	}
+
+	async photosSetPeoplePhotosHidden(accountId: string, ids: string[], hidden: boolean) {
+		return this.#request<number>('photosSetPeoplePhotosHidden', [accountId, ids, hidden])
 	}
 
 	async photosListPersonSuggestions(accountId: string) {
@@ -626,6 +681,26 @@ export default class FileIndex {
 		return this.#request<number>('photosRemoveAlbumItems', [accountId, id, ids])
 	}
 
+	async photosChangeSharing(accountId: string, change: PhotoSharingChange) {
+		return this.#request<boolean>('photosChangeSharing', [accountId, change])
+	}
+
+	async photosLibrarySharing(accountId: string) {
+		return this.#request<PhotoLibrarySharing>('photosLibrarySharing', [accountId])
+	}
+
+	async photosAccountSharing(accountId: string) {
+		return this.#request<{albums: number; libraries: number}>('photosAccountSharing', [accountId])
+	}
+
+	async photosAddAccount(accountId: string) {
+		return this.#request<number>('photosAddAccount', [accountId])
+	}
+
+	async photosPruneSharingAccounts(accountIds: string[]) {
+		return this.#request<boolean>('photosPruneSharingAccounts', [accountIds])
+	}
+
 	async photosListSources(accountId: string) {
 		return this.#request<PhotoSource[]>('photosListSources', [accountId])
 	}
@@ -635,7 +710,7 @@ export default class FileIndex {
 	}
 
 	async photosSourceRemovalItemCount(accountId: string, id: string) {
-		return this.#request<number>('photosSourceRemovalItemCount', [accountId, id])
+		return this.#request<{items: number; trashed: number}>('photosSourceRemovalItemCount', [accountId, id])
 	}
 
 	async photosSourceRemovalFiles(accountId: string, id: string) {

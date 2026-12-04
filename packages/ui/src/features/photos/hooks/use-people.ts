@@ -2,7 +2,9 @@ import {useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {getQueryKey} from '@trpc/react-query'
 import {useMemo} from 'react'
 
-import {useItemCache} from '@/features/photos/hooks/use-items'
+import {usePhotosHidden} from '@/features/photos/components/hidden-context'
+import {ITEMS_LIST_KEY, useItemCache} from '@/features/photos/hooks/use-items'
+import {SEARCH_QUERY_KEY} from '@/features/photos/hooks/use-search'
 import {RouterOutput, trpcReact} from '@/trpc/trpc'
 
 // Someone Photos has recognised across the library; unnamed until the user
@@ -23,12 +25,6 @@ export function findNamesake(people: readonly Person[], name: string, exceptId: 
 	return people.find((person) => person.id !== exceptId && person.name?.trim().toLocaleLowerCase() === wanted)
 }
 
-// The one a merge keeps: a name outranks none, then whoever is in more
-// photos — their name and their page are what survive
-export function mergeTarget(people: readonly Person[]) {
-	return sortPeople(people)[0]
-}
-
 // The visible people (or the hidden ones), in display order
 export function usePeople({hidden = false, enabled = true}: {hidden?: boolean; enabled?: boolean} = {}) {
 	const query = trpcReact.photos.people.list.useQuery({hidden}, {enabled})
@@ -41,6 +37,14 @@ export function usePerson(id: string | undefined) {
 	// A hidden person's page is still reachable (from the hidden shelf)
 	const hidden = usePeople({hidden: true, enabled: id !== undefined && !people.some((person) => person.id === id)})
 	return id === undefined ? undefined : (people.find((p) => p.id === id) ?? hidden.people.find((p) => p.id === id))
+}
+
+// The people whose photos are hidden, in display order: nobody while Hidden is locked
+export function useHiddenPeople() {
+	const {unlocked} = usePhotosHidden()
+	const query = trpcReact.photos.hidden.people.useQuery(undefined, {enabled: unlocked})
+	const people = useMemo(() => (unlocked ? sortPeople(query.data ?? []) : []), [unlocked, query.data])
+	return {people, isLoading: unlocked && query.isLoading}
 }
 
 // "Is this also Anna?": someone unnamed whom recognition takes for someone
@@ -67,7 +71,13 @@ export function usePersonSuggestions({enabled = true}: {enabled?: boolean} = {})
 			if (isLastToSettle(queryClient)) void utils.photos.people.invalidate()
 		},
 	})
-	return {suggestions: query.data ?? [], answered, dismiss: dismiss.mutateAsync}
+	return {
+		suggestions: query.data ?? [],
+		// Whether it is known yet if there is anything to ask: a read that failed asks nothing
+		isLoading: enabled && query.isLoading,
+		answered,
+		dismiss: dismiss.mutateAsync,
+	}
 }
 
 const PEOPLE_KEY = getQueryKey(trpcReact.photos.people)
@@ -87,7 +97,7 @@ const listsHidden = (queryKey: readonly unknown[]) =>
 export function usePeopleActions() {
 	const queryClient = useQueryClient()
 	const utils = trpcReact.useUtils()
-	const {remove: dropFromLists} = useItemCache()
+	const {remove: dropFromLists, recover: rereadLists} = useItemCache()
 	// Rewrites both cached lists; `hidden` says which one is being rewritten
 	const rewrite = (update: (people: Person[], hidden: boolean) => Person[]) => {
 		for (const [queryKey] of queryClient.getQueriesData<Person[]>({queryKey: PEOPLE_LIST_KEY})) {
@@ -96,8 +106,18 @@ export function usePeopleActions() {
 	}
 	const known = () =>
 		queryClient.getQueriesData<Person[]>({queryKey: PEOPLE_LIST_KEY}).flatMap(([, people]) => people ?? [])
+	// The questions ("Is this also Anna?") are about people as they were when
+	// they were asked for, and asking again takes seconds on a large library:
+	// a change to someone a question is about is made to the questions held,
+	// too, so none is put that the change has already answered or made
+	// nonsense of. (A read under way would bring them back as they were.)
+	const reask = async (update: (suggestions: PersonSuggestion[]) => PersonSuggestion[]) => {
+		await utils.photos.people.suggestions.cancel()
+		utils.photos.people.suggestions.setData(undefined, (suggestions) => suggestions && update(suggestions))
+	}
 	const refresh = () => {
 		if (isLastToSettle(queryClient)) void utils.photos.people.invalidate()
+		void utils.photos.hidden.people.invalidate()
 		// A lightbox's "who is in this" carries names too
 		void utils.photos.items.get.invalidate()
 	}
@@ -106,7 +126,18 @@ export function usePeopleActions() {
 	const rename = trpcReact.photos.people.rename.useMutation({
 		onMutate: async ({id, name}) => {
 			await utils.photos.people.list.cancel()
-			rewrite((people) => people.map((p) => (p.id === id ? {...p, name: name.trim() || undefined} : p)))
+			const named = name.trim() || undefined
+			rewrite((people) => people.map((p) => (p.id === id ? {...p, name: named} : p)))
+			// Whoever a question is asked about goes by their new name in it;
+			// with no name there is nobody to ask about, and someone given a
+			// name is no longer a stranger to ask of
+			await reask((suggestions) =>
+				suggestions.flatMap((suggestion) => {
+					if (suggestion.candidate.id === id) return named ? [] : [suggestion]
+					if (suggestion.person.id !== id) return [suggestion]
+					return named ? [{...suggestion, person: {...suggestion.person, name: named}}] : []
+				}),
+			)
 		},
 		...settle,
 	})
@@ -119,6 +150,11 @@ export function usePeopleActions() {
 			const gained = known().reduce((sum, p) => (gone.has(p.id) ? sum + p.count : sum), 0)
 			rewrite((people) =>
 				people.filter((p) => !gone.has(p.id)).map((p) => (p.id === into ? {...p, count: p.count + gained} : p)),
+			)
+			// A question about anyone who has just become someone else was
+			// asked of who they were
+			await reask((suggestions) =>
+				suggestions.filter(({person, candidate}) => !gone.has(person.id) && !gone.has(candidate.id)),
 			)
 		},
 		onSettled: () => {
@@ -137,10 +173,60 @@ export function usePeopleActions() {
 				const rest = people.filter((p) => p.id !== id)
 				return person && listHidden === hidden ? [...rest, {...person, isHidden: hidden}] : rest
 			})
+			// Nothing is asked about someone put out of sight
+			if (hidden) {
+				await reask((suggestions) =>
+					suggestions.filter(({person, candidate}) => person.id !== id && candidate.id !== id),
+				)
+			}
 		},
 		...settle,
 	})
-	const setCover = trpcReact.photos.people.setCover.useMutation(settle)
+	// A cover chosen shows at once. Where the person's face is in the photo
+	// chosen is not something a grid of photos knows, so the photo is asked
+	// for that (one item, and often one the viewer has just had open) and the
+	// face put in the lists then: the lists read again are what a large
+	// library takes seconds over, and until they came the old face stood.
+	const setCover = trpcReact.photos.people.setCover.useMutation({
+		onMutate: ({id, itemId}) => {
+			if (!itemId) return
+			void utils.photos.items.get
+				.fetch({id: itemId}, {staleTime: 30_000})
+				.then((item) => {
+					const face = item?.people.find((person) => person.id === id)?.face
+					if (!item || !face) return
+					const cover = {itemId, face, width: item.width, height: item.height, tint: item.tint}
+					rewrite((people) => people.map((p) => (p.id === id ? {...p, cover} : p)))
+				})
+				// (The lists read again will say)
+				.catch(() => {})
+		},
+		...settle,
+	})
+	// Everything they are in moves to Hidden, or back: which items those are only
+	// the server knows, so the lists are read again. The ones nobody is looking
+	// at are dropped, or what is now hidden would show in them for a moment.
+	// The person leaves where they were at once: People when their photos are
+	// hidden, Hidden's row of who is always hidden when they stop being.
+	const setPhotosHidden = trpcReact.photos.people.setPhotosHidden.useMutation({
+		onMutate: async ({ids, hidden}) => {
+			const gone = new Set(ids)
+			if (hidden) {
+				await utils.photos.people.list.cancel()
+				rewrite((people) => people.filter((person) => !gone.has(person.id)))
+			} else {
+				await utils.photos.hidden.people.cancel()
+				utils.photos.hidden.people.setData(undefined, (people) => people?.filter((person) => !gone.has(person.id)))
+			}
+		},
+		onSettled: () => {
+			queryClient.removeQueries({queryKey: ITEMS_LIST_KEY, type: 'inactive'})
+			queryClient.removeQueries({queryKey: SEARCH_QUERY_KEY, type: 'inactive'})
+			rereadLists()
+			refresh()
+			void utils.photos.hidden.status.invalidate()
+		},
+	})
 	// "This isn't them": the items leave the person's timeline at once
 	const removeItems = trpcReact.photos.people.removeItems.useMutation({
 		onMutate: ({id, ids}) => dropFromLists(ids, (filter) => filter.personIds?.includes(id) ?? false),
@@ -156,6 +242,7 @@ export function usePeopleActions() {
 		renamePerson: rename.mutateAsync,
 		mergePeople: merge.mutateAsync,
 		setPersonHidden: setHidden.mutateAsync,
+		setPhotosHidden: setPhotosHidden.mutateAsync,
 		setPersonCover: setCover.mutateAsync,
 		removeFromPerson: removeItems.mutateAsync,
 	}

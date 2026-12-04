@@ -93,8 +93,9 @@ type Kind = 'photo' | 'video'
 // Absent = plain photo/video.
 type SubKind = 'live' | 'panorama' | 'screenshot' | 'spherical'
 // A phone is 'iphone' or 'android' by the platform its app reported. Drives and
-// network shares land after v1
-type SourceType = 'umbrel' | 'iphone' | 'android'
+// network shares land after v1. An 'account' is another account on the device
+// that shares photos with this one (see Sharing between accounts).
+type SourceType = 'umbrel' | 'iphone' | 'android' | 'account'
 type ScopeMode = 'everything' | 'everything-except' | 'only'
 ```
 
@@ -118,14 +119,18 @@ type Item = {
 	durationMs?: number // videos only
 	isFavorite: boolean
 	tint?: number // average colour packed 0xRRGGBB, computed once at import
+	sharedBy?: string // the account that shares it with this one; absent for the account's own
 }
 
 // The viewer's info panel
 type ItemDetail = Item & {
 	fileName: string
 	sizeBytes: number
-	source: {id: string; name: string; type: SourceType}
-	path: string // virtual path in the selected Home or Trash projection ("Show in Files")
+	// `accountId` is who shares it, for an item that is not the account's own
+	source: {id: string; name: string; type: SourceType; accountId?: string}
+	// Virtual path in the selected Home or Trash projection ("Show in Files").
+	// Absent for an item someone else shares: nothing says where its owner keeps it.
+	path?: string
 	createdAt: number // embedded creation/capture time, else the same fallback as takenAt
 	importedAt: number // epoch ms the import wrote the row
 	// Partial camera metadata plus EXIF UserComment. Camera values are
@@ -155,6 +160,10 @@ type Filter = {
 	subKind?: SubKind // the Panoramas / Screenshots / Live Photos / 360° sections
 	favorite?: boolean // absent = don't care
 	deleted?: boolean // absent or false = live items only; true = deleted items only
+	// Absent or false = hidden items are left out; true = hidden items only, and
+	// FORBIDDEN unless this session has Hidden open (see Hidden below). Nothing
+	// in Trash is hidden, so Deleted lists everything deleted either way.
+	hidden?: boolean
 	sourceIds?: string[]
 	albumIds?: string[]
 	dates?: {from: number; to: number}[] // half-open [from, to) over takenAt
@@ -163,6 +172,7 @@ type Filter = {
 	// never match. Longitudes outside -180..180 or latitudes outside -90..90
 	// are rejected: BAD_REQUEST over tRPC, 400 from the map points endpoint.
 	bounds?: {west: number; south: number; east: number; north: number}
+	mine?: boolean // true = the account's own items only, without what others share with it
 }
 
 type Album = {
@@ -173,6 +183,10 @@ type Album = {
 	takenFrom?: number // oldest member's takenAt; absent when empty
 	takenTo?: number // newest member's takenAt
 	createdAt: number // epoch ms the album was created
+	ownerId: string // whose album it is
+	sharedWith: string[] // the accounts it is shared with, its owner not among them
+	sharedWithEveryone: boolean // also shared with accounts added later
+	joinedAt?: number // epoch ms it was shared with this account; absent for the account's own
 }
 
 // States, progress, paths and auto-import settings return with the post-v1
@@ -183,8 +197,14 @@ type Source = {
 	name: string // account name / device name
 	lastImportAt?: number // epoch ms; a phone's last backup
 	createdAt: number // epoch ms the source was added
-	stats: {photos: number; videos: number; sizeBytes: number}
+	stats: {photos: number; videos: number; sizeBytes: number} // as the library counts: hidden items left out
 	scope?: {mode: ScopeMode; paths: string[]} // the umbrel source: which folders count
+	// An 'account' source: who it is, and whether they share their whole library
+	// or only what is in albums. Its name is empty (the UI names it after the
+	// account) and its sizeBytes is 0: what they share takes none of this
+	// account's space.
+	accountId?: string
+	sharesLibrary?: boolean
 }
 ```
 
@@ -285,14 +305,26 @@ served at `GET /api/photos/live/:id`. All playback UX is the frontend's.
 
 ### library
 
-- `summary()` → `{counts: {items, favorites, photos, videos, deleted}, sizeBytes: number, bySubKind: Record<SubKind, number>, bySource: Record<string, number>, months: {year: number, month: number, count: number}[]}`
+- `summary({mine?: boolean})` → `{counts: {items, favorites, photos, videos, deleted, shared}, sizeBytes: number, bySubKind: Record<SubKind, number>, bySource: Record<string, number>, months: {year: number, month: number, count: number}[]}`
   — the one call the sidebar, header and search share. All counts except
   `deleted` are over live (non-deleted) items; `items` is the whole library.
-  `sizeBytes` = the live originals' total bytes ("48,210 items · 312 GB").
+  With `mine` everything is counted over the account's own items only, except
+  `shared`, which is always how many items others share with the account.
+  `sizeBytes` = the account's own live originals' total bytes ("48,210 items · 312 GB").
   `bySubKind` carries all four keys, 0 when the library has none.
   `months` is the library calendar: only months that hold items, newest first,
   `month` 1–12 — (year, month) rather than epochs so a server/browser timezone
-  difference can't shift a label.
+  difference can't shift a label. Hidden items are in none of it.
+
+- `sharing()` → `{sharedWith: string[], sharedBy: string[]}` — the accounts
+  this one shares its whole library with, and the ones that share theirs with it.
+- `share({accountId})` / `unshare({accountId})` — share the account's whole
+  library with another account, or stop. BAD_REQUEST when there is no such
+  other account, NOT_FOUND when nothing changed.
+- `leave({ownerId})` — stop receiving a library someone else shares.
+- `accountSharing({userId})` → `{albums: number, libraries: number}` — owner
+  only: how many albums an account shares and how many accounts it shares its
+  library with, for the delete dialog in Settings. Only the numbers.
 
 ### items
 
@@ -305,6 +337,8 @@ served at `GET /api/photos/live/:id`. All playback UX is the frontend's.
 - `neighbors({id, filter})` → `{prevId?: string, nextId?: string}` — the item's
   neighbours under the same order and filter as `list`; the lightbox's deep-link case.
 - `setFavorite({ids, favorite})` — bulk.
+- `setHidden({ids, hidden})` — bulk. Hiding needs only the account; unhiding is
+  FORBIDDEN while this session has Hidden locked.
 - `delete({ids})` — moves every selected, account-owned Home media copy into the
   account's Files Trash. A live companion moves only when every still in that
   Home projection that references it is selected.
@@ -334,7 +368,19 @@ served at `GET /api/photos/live/:id`. All playback UX is the frontend's.
 - `setCover({id, itemId?})` — `itemId` must be a member; omitted = back to the
   derived newest-member cover.
 - `delete({id})` — items stay in the library.
-- `addItems({id, ids})` / `removeItems({id, ids})` — bulk membership.
+- `addItems({id, ids})` / `removeItems({id, ids})` — bulk membership. Both
+  resolve to how many items changed. In an album someone else shares, only the
+  items the account added itself are removed.
+- `share({id, accountId})` / `unshare({id, accountId})` — the album's owner
+  only. Errors as for `library.share`.
+- `setEveryone({id, everyone})` — the album's owner only. On, every account is
+  added and accounts created later are added too. Off, nobody is removed: it
+  only stops adding new accounts.
+- `leave({id})` — leave an album someone else shares. What the account added
+  to it leaves with it.
+
+`rename`, `setCover` and `delete` are the album's owner's alone (NOT_FOUND for
+anyone else).
 
 Favorites, album membership and covers are keyed by account plus content hash.
 They therefore survive Home/Trash moves and a disposable file-index rebuild,
@@ -355,14 +401,113 @@ new hash and deliberately does not inherit old state.
   item rather than risking deletion of an independently kept duplicate. It
   also keeps bytes another iPhone's receipt names. The `umbrel` source refuses
   removal.
-- `removalItemCount({id})` → `number` — for the remove dialog, how many of a
-  phone's items `keepItems: false` would move to Recently Deleted, counted as
-  `list` counts them: the ones nowhere else in Home and named by no other
-  phone's receipt. It reads the index as it stands, while removal rescans Home
+- `removalItemCount({id})` → `{items: number, trashed: number}` — for the remove
+  dialog: how many items the phone has, hidden ones included (unlike its
+  `stats`, which leave them out as the library does), and how many of them
+  `keepItems: false` would move to Recently Deleted: the ones nowhere else in
+  Home and named by no other phone's receipt. It reads the index as it stands, while removal rescans Home
   first. NOT_FOUND for anything but one of the account's phones.
+
+### hidden
+
+Hidden is the part of the library the user has taken out of it, behind the
+account's password. Hidden items are kept out of every list that doesn't ask for
+`hidden: true`, search included, and out of `neighbors`, `library.summary`,
+album counts, dates and covers, source stats, People and the map's points.
+
+Hidden is searched by `search.query` with scope `photos` and a `filter` with
+`hidden: true`, FORBIDDEN while this session has Hidden locked like its list.
+It is looked for among hidden items only, and the names of people and places it
+understands are those of hidden items. Every other search leaves hidden items
+out, Hidden open or not, and does not know the name of someone who is only in
+Hidden.
+
+- `status()` → `{hasItems: boolean}` — answered locked or not, and never a count:
+  a locked Hidden shows the password field when something is behind it and
+  nothing else.
+- `unlock({password})` → `true` — checks the password as `user.verifyPassword`
+  does, with the same errors (UNAUTHORIZED, and TOO_MANY_REQUESTS after too many
+  wrong guesses), and opens Hidden for this session. umbreld's own session
+  (MCP, the command line) can never open it.
+- `lock()` → `true` — closes it at once.
+- `people()` → `PhotoPerson[]` — the people whose photos are hidden
+  (`people.setPhotosHidden`), however seldom they were seen, with counts and
+  covers from what is hidden. Not the others in what is hidden: someone in an
+  item hidden by hand, or kept out of People (`people.setHidden`), isn't listed
+  for it. FORBIDDEN while locked.
+
+A person's photos are hidden together:
+
+- `people.setPhotosHidden({ids, hidden: true})` moves everything these people are
+  in to Hidden, whoever else is in it, and whatever they are recognised in
+  afterwards, as their face is placed in it. Until then a new photo of them is in
+  the library. A face is placed once, so an item brought back by hand stays back.
+- `people.setPhotosHidden({ids, hidden: false})` ends that and brings back every
+  hidden item they are in, hidden with them or on its own, but for those with
+  someone else in them whose photos stay hidden. FORBIDDEN while locked.
+- `people.countPhotos({ids, hidden})` → `{count, kept}` — what the same call would
+  move, and leave for someone else's sake. FORBIDDEN for `hidden: false` while
+  locked.
+
+Bringing back by hand the last hidden item of someone whose photos are hidden
+ends it for them too. Merged into them, someone else's photos are hidden with
+theirs; merged into someone else, nothing is hidden or brought back, and what
+comes next isn't hidden. It has nothing to do with `people.setHidden`, which
+keeps a face out of People and leaves the library as it is.
+
+umbreld keeps the unlock in memory, by session. It ends on `lock`, after 15
+minutes in which the session asks for nothing hidden, or when umbreld
+restarts. The UI holds no token and treats FORBIDDEN from Hidden's list as
+the lock having come back. Every credential of a browser session (the
+dashboard token, the session cookie, the HTTP URL token) is the same session,
+so thumbnails and originals need nothing extra, and tabs of one browser share
+the unlock.
+
+While a session has Hidden locked, hidden items are NOT_FOUND by id:
+`items.get`, `createDownload` and the download it makes, the thumbnail,
+original and live endpoints, MCP's photos, and Search's insights for a photo.
+A copy of the same bytes in Trash is still found, since Deleted shows it.
+Hidden items' bytes are sent `Cache-Control: private, no-store` so the browser
+keeps nothing the lock is meant to hide; what it kept before the item was
+hidden stays in its cache.
+
+Hidden is a state of the library, kept with favorites by account and content
+hash. Every copy of the same bytes is hidden together, while an edited copy is
+new bytes and is not. Their files stay in Files like any other.
 
 Errors: plain tRPC errors (NOT_FOUND etc.) — the UI shows generic toasts, no
 special error-code vocabulary.
+
+### Sharing between accounts
+
+A share is a permission, never a copy. An album is shared with chosen accounts
+or with everyone; a whole library is shared with one account at a time. There
+is no accept step: what is shared is in the receiver's `items.list`, `summary`,
+map points, People and Photos search at once, each item marked `sharedBy`, and
+each sharing account is a `Source` of type `account`.
+
+- **Access is one row per account.** Sharing adds a row, leaving deletes one's
+  own, and someone who left has access again only when shared with again.
+- **Whoever receives** can read the originals, favourite (their own
+  favourite), hide for themselves, add to albums and save a copy
+  (`POST /api/photos/save/:id`).
+  `delete`, `restore` and `deletePermanently` leave items they do not own alone
+  and do not count them.
+- **Albums**: everyone in a shared album can add their own items. An item
+  stays with whoever added it and leaves the album when they do.
+- **Onward sharing**: an item someone shares can be put in an album and that
+  album shared. It is visible there while an unbroken chain of shares leads
+  back to its owner, and an album item shows only while whoever added it can
+  still see it. A library share passes on the account's own items only.
+- **The account's own copy wins**: where the same bytes are in both libraries
+  the account sees its own item, with its path, and can delete it.
+- **Hidden is never shared**: an item an account hides is in nobody else's
+  library, by a library share or an album, for as long as it is hidden, its own
+  or one it passed on. An item someone shares can be hidden by whoever receives
+  it, for themselves alone (their own Hidden, as with favourites): it stays its
+  owner's and everyone else's.
+- **Nothing of the owner's location is exposed**: a shared item has no `path`.
+- **Deleting an account** removes what it shared and every share it was in.
 
 ## HTTP endpoints
 
@@ -389,6 +534,17 @@ of these URLs from item ids — API responses carry no URL fields.
 
 - `GET /api/photos/original/:id` — the original bytes; range requests for video.
   `?download` switches to attachment disposition.
+- An item someone else shares is read through the same endpoints. Whether the
+  account can see it is resolved again on every request, the file is opened as
+  its owner, and the read is refused (404) unless the opened file is still the
+  revision that was indexed. Its thumbnails are only ever the content-addressed
+  renditions.
+- `POST /api/photos/save/:id` — "Save to my library": stores a copy, in the
+  account's own library, of an item someone else shares with it. The bytes are
+  read from the owner's file on the device and must hash to `:id`. A Live
+  Photo's clip is saved with it. Answers like an upload,
+  `{status: 'imported' | 'duplicate'}`; 404 for an item that is the account's
+  own or that it cannot see.
 - `GET /api/photos/live/:id` — a live pair's motion clip; only for items with
   `subKind: 'live'`, NOT_FOUND otherwise. Range requests like the original.
 - `photos.items.createDownload({ids})` returns a short-lived, account-bound,
@@ -554,7 +710,7 @@ can't be claimed until the phone that made them claims (and so names) them.
 `photos.backupSources()` → `{capabilities: 'continue-source'[], sources: {id,
 name, createdAt, lastImportAt?, lastSeenAt?, platform?, stats: {photos, videos,
 sizeBytes}}[]}` lists the account's backup sources by the client's source id,
-so a phone can continue one.
+so a phone can continue one. Its stats are `sources.list`'s, hidden items left out.
 `lastSeenAt` is when the source last got an upload grant, and `platform` is what
 its app reported then (`ios` or `android`), so a phone only continues its own
 platform's backups. Clients detect support with it: 2.0.0 answers 404 and has

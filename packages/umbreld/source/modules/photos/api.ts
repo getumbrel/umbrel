@@ -6,6 +6,7 @@
 //   GET  /api/photos/live/:id
 //   GET  /api/photos/download?ticket=…
 //   POST /api/photos/upload?name=IMG_1234.jpg&album=<id>&lastModified=<ms> (browser import)
+//   POST /api/photos/save/:id (a copy, in one's own library, of an item someone else shares)
 //   POST /api/photos/upload + X-Umbrel-Photo-Backup-* headers (PhotoKit backup;
 //        optional X-Umbrel-Photo-Cloud-Identifier-Base64 + X-Umbrel-Photo-Resource-Role)
 //   POST /api/photos/claim {resources} (PhotoKit backup; marks files its backup
@@ -28,14 +29,17 @@ import {PRIVATE_IMMUTABLE_CACHE_CONTROL} from '../server/cache-control.ts'
 import type {ThumbnailVariant} from '../files/thumbnail-support.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 
+import {openPhotoItem, photoItemThumbnail} from './item-file.ts'
 import {
 	PHOTO_CLOUD_IDENTIFIER_MAX_BYTES,
 	PHOTO_FILE_EXTENSION_PATTERN,
 	PHOTO_ORIGINAL_FILENAME_MAX_BYTES,
 	PHOTO_RESOURCE_KEY_PATTERN,
 	PHOTO_RESOURCE_ROLE_PATTERN,
+	PhotosHiddenLockedError,
 } from './photos.ts'
 import {backupResourceClaimsInput, filterSchema} from './routes.ts'
+import type {ResolvedItem as PhotoFile} from './repository.ts'
 import {supportsPhotos} from './types.ts'
 
 // A build of the basemap never changes, so a tile asked for under the build
@@ -244,11 +248,19 @@ const THUMB_VARIANTS: Record<string, ThumbnailVariant> = {
 	'1280': 'preview-1280-webp-v2',
 }
 
-function accountId(response: express.Response) {
+function principal(response: express.Response) {
 	const principal = response.locals.principal as Principal | undefined
 	if (!principal) throw new Error('Missing authenticated principal')
-	return principal.accountId
+	return principal
 }
+
+function accountId(response: express.Response) {
+	return principal(response).accountId
+}
+
+// A hidden item's bytes are served for the moment they are asked for: the
+// browser keeping them would show them after Hidden is locked again
+const HIDDEN_CACHE_CONTROL = 'private, no-store'
 
 function uploadDirectoryForAccount(id: string) {
 	return id === OWNER_USER_ID ? '/Home/Photos' : `/Users/${id}/Photos`
@@ -306,7 +318,7 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 			authorization = authorizeHttpRequest(umbreld, request, 'file-view', path)
 		} else if (request.method === 'GET' && path === '/download') {
 			authorization = authorizeHttpRequest(umbreld, request, 'file-download', path)
-		} else if (request.method === 'POST' && path === '/upload') {
+		} else if (request.method === 'POST' && (path === '/upload' || path.startsWith('/save/'))) {
 			authorization = authorizeDashboardRequest(umbreld, request)
 		}
 		if (!authorization) return response.status(401).json({error: 'unauthorized'})
@@ -360,11 +372,15 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 	api.options('/upload', (_request, response) => response.sendStatus(501))
 
 	// Resolve the account-scoped content hash, then re-authorize the current
-	// virtual path at the Files boundary before touching the original.
+	// virtual path at the Files boundary before touching the original. Whether
+	// the account may see the item is asked afresh on every request, so what
+	// is no longer shared with it is no longer served. An item someone else
+	// shares is read as theirs (see item-file.ts). A hidden one only for a
+	// session that has Hidden open (see Photos#byId).
 	async function resolveItemId(id: string, response: express.Response) {
-		const item = await umbreld.photos.resolveItem(accountId(response), id)
+		const item = await umbreld.photos.resolveItem(principal(response), id)
 		if (!item) throw new Error('[photos-item-not-found]')
-		return {virtualPath: item.path, modifiedMs: item.modifiedMs}
+		return item
 	}
 
 	function resolveItem(request: express.Request, response: express.Response) {
@@ -372,12 +388,16 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 	}
 
 	async function streamAuthorizedFile(
-		virtualPath: string,
+		item: PhotoFile,
 		request: express.Request,
 		response: express.Response,
-		{download = false, contentAddressed = false}: {download?: boolean; contentAddressed?: boolean} = {},
+		{
+			download = false,
+			contentAddressed = false,
+			hidden = false,
+		}: {download?: boolean; contentAddressed?: boolean; hidden?: boolean} = {},
 	) {
-		const file = await umbreld.files.openFileForRead(virtualPath, accountId(response))
+		const file = await openPhotoItem(umbreld, accountId(response), item)
 		try {
 			const size = Number(file.stats.size)
 			const range = requestedByteRange(request.get('Range'), size)
@@ -385,7 +405,8 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 				response.setHeader('Content-Range', `bytes */${size}`)
 				return response.status(416).end()
 			}
-			if (contentAddressed) response.setHeader('Cache-Control', PRIVATE_IMMUTABLE_CACHE_CONTROL)
+			if (hidden) response.setHeader('Cache-Control', HIDDEN_CACHE_CONTROL)
+			else if (contentAddressed) response.setHeader('Cache-Control', PRIVATE_IMMUTABLE_CACHE_CONTROL)
 			response.setHeader('Accept-Ranges', 'bytes')
 			response.setHeader('Content-Length', String(size === 0 ? 0 : range.end - range.start + 1))
 			response.setHeader('Last-Modified', new Date(Number(file.stats.mtimeMs)).toUTCString())
@@ -413,25 +434,15 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 			const s = String(request.query.s ?? '')
 			const variant = THUMB_VARIANTS[s]
 			if (!variant) return response.status(400).json({error: 'invalid s parameter'})
-			const {virtualPath} = await resolveItem(request, response)
-			const send = (thumbnailSystemPath: string) => {
-				response.setHeader('Cache-Control', PRIVATE_IMMUTABLE_CACHE_CONTROL)
-				response.setHeader('X-Content-Type-Options', 'nosniff')
-				return response.sendFile(thumbnailSystemPath, {cacheControl: false, dotfiles: 'deny'})
-			}
-			// An item's id is its content hash, which also names its renditions. One
-			// that exists is served without looking at the file, so thumbnails stay
-			// fast while the index is busy, and keep working while Photos still
-			// lists a moved file at the path it had before the index caught up.
-			const existing = await umbreld.files.thumbnails.existingContentThumbnail(String(request.params.id), variant)
-			if (existing) return send(existing)
-			const thumbnailUrl = await umbreld.files.thumbnails.getThumbnailOnDemand(
-				virtualPath,
-				accountId(response),
+			const {systemPath, hidden} = await photoItemThumbnail(
+				umbreld,
+				principal(response),
+				String(request.params.id),
 				variant,
 			)
-			const filename = nodePath.posix.basename(new URL(thumbnailUrl, 'http://localhost').pathname)
-			return send(await umbreld.files.thumbnails.resolveThumbnailRequest(filename, virtualPath, accountId(response)))
+			response.setHeader('Cache-Control', hidden ? HIDDEN_CACHE_CONTROL : PRIVATE_IMMUTABLE_CACHE_CONTROL)
+			response.setHeader('X-Content-Type-Options', 'nosniff')
+			return response.sendFile(systemPath, {cacheControl: false, dotfiles: 'deny'})
 		} catch {
 			return response.status(404).json({error: 'not found'})
 		}
@@ -448,11 +459,12 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 			return response.status(400).json({error: 'invalid filter'})
 		}
 		try {
-			const points = await umbreld.photos.mapPoints(accountId(response), filter)
-			response.setHeader('Cache-Control', 'private, no-cache')
+			const points = await umbreld.photos.mapPoints(principal(response), filter)
+			response.setHeader('Cache-Control', filter.hidden ? HIDDEN_CACHE_CONTROL : 'private, no-cache')
 			response.type('application/octet-stream')
 			return response.send(Buffer.from(points.buffer, points.byteOffset, points.byteLength))
-		} catch {
+		} catch (error) {
+			if (error instanceof PhotosHiddenLockedError) return response.status(403).json({error: 'hidden is locked'})
 			return response.status(500).json({error: 'map points unavailable'})
 		}
 	})
@@ -482,15 +494,16 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 	// `?download` switches to attachment disposition.
 	api.get('/original/:id', async (request, response) => {
 		try {
-			const {virtualPath} = await resolveItem(request, response)
+			const item = await resolveItem(request, response)
 			response.setHeader('X-Content-Type-Options', 'nosniff')
 			response.setHeader(
 				'Content-Security-Policy',
 				"sandbox; default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'",
 			)
-			return await streamAuthorizedFile(virtualPath, request, response, {
+			return await streamAuthorizedFile(item, request, response, {
 				download: request.query.download !== undefined,
 				contentAddressed: true,
+				hidden: item.hidden,
 			})
 		} catch {
 			return response.status(404).json({error: 'not found'})
@@ -502,10 +515,10 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 	// does not content-address the motion bytes, so this URL is not immutable.
 	api.get('/live/:id', async (request, response) => {
 		try {
-			const companion = await umbreld.photos.resolveLiveCompanion(accountId(response), String(request.params.id))
+			const companion = await umbreld.photos.resolveLiveCompanion(principal(response), String(request.params.id))
 			if (!companion) throw new Error('[photos-live-not-found]')
 			response.setHeader('X-Content-Type-Options', 'nosniff')
-			return await streamAuthorizedFile(companion.path, request, response)
+			return await streamAuthorizedFile(companion, request, response, {hidden: companion.hidden})
 		} catch {
 			return response.status(404).json({error: 'not found'})
 		}
@@ -524,14 +537,23 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 			const items = await Promise.all(ids.map((id) => resolveItemId(String(id), response)))
 			if (items.length === 1) {
 				response.setHeader('X-Content-Type-Options', 'nosniff')
-				return await streamAuthorizedFile(items[0]!.virtualPath, request, response, {download: true})
+				return await streamAuthorizedFile(items[0]!, request, response, {
+					download: true,
+					hidden: items[0]!.hidden,
+				})
 			}
 			response.setHeader('Content-Type', 'application/zip')
 			response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''umbrel-photos.zip`)
-			await pipeline(
-				await umbreld.files.archive.createAuthorizedFlatFileZipStream(items, accountId(response)),
-				response,
+			if (items.some(({hidden}) => hidden)) response.setHeader('Cache-Control', HIDDEN_CACHE_CONTROL)
+			const zip = await umbreld.files.archive.createAuthorizedFlatFileZipStream(
+				items.map(({path, modifiedMs, owner}) => ({
+					virtualPath: path,
+					modifiedMs,
+					...(owner ? {sharedBy: {userId: owner.accountId, expectedRevision: owner.revision}} : {}),
+				})),
+				accountId(response),
 			)
+			await umbreld.files.archive.send(zip, response)
 		} catch {
 			if (!response.headersSent) response.status(404).json({error: 'not found'})
 		}
@@ -605,6 +627,67 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 			// are published they remain filesystem-authoritative so index recovery
 			// can discover them without a pathname-based rollback race.
 			if (!response.headersSent) response.status(500).json({error: 'upload failed'})
+		}
+	})
+
+	// POST /api/photos/save/:id — "Save to my library": a copy of their own of
+	// an item someone else shares with the caller, which stays when the
+	// sharing ends. It is stored like an upload of the same bytes, read from
+	// the owner's file on the device instead of sent, with the clip of a Live
+	// Photo beside it. Answers as an upload does: `duplicate` where the
+	// caller already has it.
+	api.post('/save/:id', async (request, response) => {
+		const id = accountId(response)
+		// What is read is what is stored, and what is stored has to be what was
+		// asked for: a file changed where it is since it was indexed is not
+		const save = async (item: PhotoFile, name: string) => {
+			let importStatus: 'imported' | 'duplicate' | undefined
+			const file = await openPhotoItem(umbreld, id, item)
+			try {
+				const upload = await receiveUpload(umbreld, uploadDiskPreflight, request, response, {
+					virtualPath: `${uploadDirectoryForAccount(id)}/${name}`,
+					collision: 'keep-both',
+					calculateBlake3: true,
+					source: {stream: file.handle.createReadStream({autoClose: false}), size: Number(file.stats.size)},
+					modifiedMs: Number(file.stats.mtimeMs),
+					onBeforePublish: async (blake3) => {
+						if (blake3.toString('hex') !== item.id) throw new Error('[photos-item-changed]')
+						const status = await umbreld.photos.prepareUpload(id, blake3)
+						if (status === 'duplicate') {
+							importStatus = status
+							return 'skip'
+						}
+						return 'publish'
+					},
+					onPublished: async (published) => {
+						if (!published.blake3) throw new Error('Missing upload hash')
+						importStatus = await umbreld.photos.registerUpload(
+							id,
+							published.systemPath,
+							published.blake3,
+							published.revision,
+						)
+					},
+				})
+				if (!upload) return
+				if (!importStatus) throw new Error('Photos import did not complete')
+				return importStatus
+			} finally {
+				await file.handle.close().catch(() => {})
+			}
+		}
+		try {
+			const itemId = String(request.params.id)
+			const item = await umbreld.photos.resolveItem(principal(response), itemId)
+			// Only what someone else shares is saved: the caller's own is theirs already
+			if (!item?.owner) return response.status(404).json({error: 'not found'})
+			const companion = await umbreld.photos.resolveLiveCompanion(principal(response), itemId)
+			if (companion?.owner && !(await save(companion, nodePath.posix.basename(companion.path)))) return
+			const status = await save(item, nodePath.posix.basename(item.path))
+			if (!status) return
+			return response.status(200).json({status})
+		} catch {
+			if (!response.headersSent) response.status(500).json({error: 'save failed'})
 		}
 	})
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import {finishLogout, finishLogoutOnUnauthorized} from './logout.ts'
+import {finishLogout, finishLogoutOnUnauthorized, forgetAccountKeys} from './logout.ts'
 import {parseNativeSessionClient, parseSessionUserAgent} from './session-user-agent.ts'
 import {AUTH_TOKEN_LOCAL_STORAGE_KEY, AUTH_TOKEN_REFRESH_LOCAL_STORAGE_KEY} from './token-renewal.ts'
 
@@ -19,6 +19,14 @@ class MemoryStorage {
 	removeItem(key: string) {
 		this.#values.delete(key)
 	}
+
+	get length() {
+		return this.#values.size
+	}
+
+	key(index: number) {
+		return [...this.#values.keys()][index] ?? null
+	}
 }
 
 test('finishing a current-session revocation clears auth state before navigating to login', () => {
@@ -32,6 +40,20 @@ test('finishing a current-session revocation clears auth state before navigating
 	assert.equal(storage.getItem(AUTH_TOKEN_LOCAL_STORAGE_KEY), null)
 	assert.equal(storage.getItem(AUTH_TOKEN_REFRESH_LOCAL_STORAGE_KEY), null)
 	assert.deepEqual(redirects, ['/login'])
+})
+
+test('a session the server ended forgets what was kept about the account too', () => {
+	const storage = new MemoryStorage()
+	storage.setItem(AUTH_TOKEN_LOCAL_STORAGE_KEY, 'expired-token')
+	storage.setItem('photos:covers:v2:0', '{}')
+	storage.setItem('photos:library-level', 'years')
+
+	assert.equal(
+		finishLogoutOnUnauthorized({data: {code: 'UNAUTHORIZED'}}, storage, () => {}),
+		true,
+	)
+	assert.equal(storage.getItem('photos:covers:v2:0'), null)
+	assert.equal(storage.getItem('photos:library-level'), 'years')
 })
 
 test('an unauthorized WS ticket response clears a stale session instead of retrying forever', () => {
@@ -405,4 +427,21 @@ test('unknown native clients degrade without requiring a UI catalog entry', () =
 	})
 	assert.equal(futureUmbrel.label, 'Umbrel')
 	assert.equal(futureUmbrel.clientIcon, '/assets/umbrel-ios.png')
+})
+
+test('a sign-out forgets what was kept about the account, and keeps its preferences', () => {
+	const kept = new Map([
+		['photos:library-level', 'years'],
+		['photos:covers:v2:mayank', '{}'],
+		['photos:covers:v0:guest', '{}'],
+		['umbrel-text-size', '2'],
+	])
+	forgetAccountKeys({
+		get length() {
+			return kept.size
+		},
+		key: (index) => [...kept.keys()][index] ?? null,
+		removeItem: (key) => void kept.delete(key),
+	})
+	assert.deepEqual([...kept.keys()], ['photos:library-level', 'umbrel-text-size'])
 })

@@ -48,11 +48,16 @@ export type FileIndexRequestMethod =
 	| 'photosGetItem'
 	| 'photosNeighbors'
 	| 'photosSetFavorite'
+	| 'photosSetHidden'
+	| 'photosHasHidden'
 	| 'photosResolveItems'
 	| 'photosResolveItemFiles'
 	| 'photosResolveLiveCompanion'
 	| 'photosListAlbums'
 	| 'photosListPeople'
+	| 'photosListHiddenPeople'
+	| 'photosCountPeoplePhotos'
+	| 'photosSetPeoplePhotosHidden'
 	| 'photosListPersonSuggestions'
 	| 'photosChangePeople'
 	| 'photosSearch'
@@ -62,6 +67,11 @@ export type FileIndexRequestMethod =
 	| 'photosDeleteAlbum'
 	| 'photosAddAlbumItems'
 	| 'photosRemoveAlbumItems'
+	| 'photosChangeSharing'
+	| 'photosLibrarySharing'
+	| 'photosAccountSharing'
+	| 'photosAddAccount'
+	| 'photosPruneSharingAccounts'
 	| 'photosListSources'
 	| 'photosUpdateSource'
 	| 'photosSourceRemovalFiles'
@@ -77,6 +87,9 @@ export type FileIndexNotificationMethod =
 	| 'noteWatcherBurst'
 	| 'startBackgroundReconciliation'
 	| 'setModelWork'
+	| 'setExcludedFolders'
+	| 'setFilmsExcluded'
+	| 'setModelsOnGpu'
 	| 'scheduleFullReconciliation'
 
 export type FileIndexWorkerRequest = {
@@ -104,7 +117,7 @@ export type SerializedError = {
 export type FileIndexWorkerOutboundMessage =
 	| {type: 'ready'; threadId: number}
 	| {type: 'availability'; available: boolean}
-	| {type: 'photos-change'; accountIds: string[]}
+	| {type: 'photos-change'; accountIds: string[]; only?: 'people'}
 	| {type: 'photos-indexing-progress'; progress: PhotoIndexingProgress[]}
 	| {type: 'response'; id: number; result: unknown}
 	| {type: 'response'; id: number; error: SerializedError}

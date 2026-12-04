@@ -311,7 +311,10 @@ export function useSeek({
 				cached?.state.data !== undefined &&
 				(cached.getObserversCount() > 0 ||
 					(!cached.state.isInvalidated && Date.now() - cached.state.dataUpdatedAt < TAIL_FRESH_MS))
-			if (cached && !usable) queryClient.removeQueries({queryKey: tailKey, exact: true})
+			// (One being fetched is on its way already, asked for as a card was
+			// pressed: see useTailPrefetch. It is waited for, not asked for twice.)
+			const arriving = cached?.state.fetchStatus === 'fetching'
+			if (cached && !usable && !arriving) queryClient.removeQueries({queryKey: tailKey, exact: true})
 			const held = usable ? lists.tail(before) : undefined
 			const ready = held
 				? Promise.resolve(held)
@@ -351,5 +354,34 @@ export function useSeek({
 	return useMemo(
 		() => ({busy: paging && !tailed, target, start, cancel, loadAll}),
 		[paging, tailed, target, start, cancel, loadAll],
+	)
+}
+
+// Asks for a month's stretch of a timeline before anyone has gone there: for
+// a card that is about to be opened on that month (a pointer resting on it,
+// or pressing it). It is the very request the jump there makes, so the jump
+// finds it in hand, or on its way, and waits for nothing twice. Nothing is
+// asked when the list from the top already holds the month.
+export function useTailPrefetch(filter: ItemFilter) {
+	const queryClient = useQueryClient()
+	const utils = trpcReact.useUtils()
+	const {pageSize} = usePhotosView()
+	return useCallback(
+		(key: MonthKey) => {
+			const before = monthStartUtc(key + 1)
+			const pages = utils.photos.items.list.getInfiniteData({filter, limit: pageSize})?.pages ?? []
+			const oldest = oldestLoaded(pages)
+			if ((oldest && oldest.takenAt < before) || pages[pages.length - 1]?.nextCursor === undefined) return
+			const input = {filter: tailFilter(filter, before), limit: pageSize}
+			const tailKey = getQueryKey(trpcReact.photos.items.list, input, 'infinite')
+			const cached = queryClient.getQueryCache().find({queryKey: tailKey, exact: true})
+			const fresh =
+				cached?.state.data !== undefined &&
+				!cached.state.isInvalidated &&
+				Date.now() - cached.state.dataUpdatedAt < TAIL_FRESH_MS
+			if (fresh || cached?.state.fetchStatus === 'fetching') return
+			void utils.photos.items.list.prefetchInfinite(input, {initialCursor: undefined})
+		},
+		[filter, pageSize, queryClient, utils],
 	)
 }

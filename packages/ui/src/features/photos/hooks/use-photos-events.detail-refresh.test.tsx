@@ -36,6 +36,7 @@ vi.mock('@/trpc/trpc', () => ({
 				sources: {invalidate: mocks.invalidateSources},
 				albums: {invalidate: mocks.invalidateAlbums},
 				people: {invalidate: vi.fn()},
+				hidden: {people: {invalidate: vi.fn()}},
 				items: {
 					get: {
 						cancel: () => queryClient.cancelQueries({queryKey: ITEM_DETAIL_KEY}),

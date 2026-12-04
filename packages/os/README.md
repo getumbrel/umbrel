@@ -34,32 +34,64 @@ The amd64 build fails if:
 
 ### Bumping the kernel
 
-Backports picks up a new kernel series about every two months. To bump, update
-`KERNEL_BACKPORTS_SNAPSHOT_DATE` and check:
+Backports picks up a new kernel series about every two months, and upstream
+stops fixing the previous series about a month after that. Debian doesn't
+backport fixes to a series backports has left, so staying on one means going
+without kernel security fixes. To bump, update `KERNEL_BACKPORTS_SNAPSHOT_DATE`
+and check:
 
-- **ZFS builds against it.** trixie's ZFS refuses kernels newer than its
-  upstream `Linux-Maximum` (7.2 for 2.3.9), so the build fails once backports
-  moves past that. trixie rarely updates ZFS, so the fix is to add `src:zfs-linux`
-  to the pin and take ZFS from backports too.
+- **ZFS supports the kernel.** ZFS refuses to build against kernels newer than
+  its upstream `Linux-Maximum` (see `/usr/src/zfs-*/META`). Backports kernels
+  often land before any OpenZFS release supports them: no release supported
+  7.3 six weeks after it came out. See
+  [ZFS on a newer kernel](#zfs-on-a-newer-kernel).
 - **NVIDIA's DKMS module still builds against it.**
 - **Existing pools import and ZFS works on real hardware**, along with
   networking, GPUs and anything else the new kernel's drivers touch.
 
-### ZFS from backports
+On amd64 the kernel comes from `linux-signed-amd64`, which reaches backports a
+week or more after `linux`.
 
-Once ZFS comes from backports, also check:
+### ZFS on a newer kernel
 
+OpenZFS adds support for a new kernel series to its development branch within
+days of the kernel's release, but a release that includes it can take months.
+Until one is safe to take, the `zfs-dkms-build` stage rebuilds trixie's
+`zfs-dkms` package, the source DKMS builds the kernel module from, with the
+upstream compatibility commits in `zfs-patches/` applied. These only change
+the code between ZFS and the kernel. The ZFS version, tools and libraries stay
+trixie's.
+
+To support a newer kernel series, replace the patches with the upstream commits
+for it:
+
+- Take them from the pull request that backports them to an OpenZFS release
+  branch (titled "Linux X.Y compat") where there is one, since those are
+  adapted to a release. Otherwise take the commits from `master`.
+- Include the `META` commit that raises `Linux-Maximum`.
+- Compare the set with what Ubuntu's `zfs-linux` and Proxmox's `zfsonlinux`
+  carry for the same kernel. Both ship ZFS on new kernels ahead of OpenZFS
+  releases.
+- Run the RAID VM tests and test on real arrays, since nobody else runs this
+  exact combination.
+
+### Moving to a newer ZFS
+
+Backports follows the newest OpenZFS major version. To take ZFS from it, add
+`src:zfs-linux` to the pin and check first:
+
+- **Known bugs in that release.** Read the OpenZFS issues and the next
+  release's patch set for bugs that affect RAID-Z, encrypted datasets, special
+  vdevs and L2ARC, which every umbrelOS array uses some of. 2.4.4 was skipped
+  for three of them.
 - **The backports ZFS supports the kernel.** Debian builds backports ZFS with
-  `--enable-linux-experimental`, so it builds against kernels upstream hasn't
-  validated. A successful build proves nothing: compare `Linux-Maximum` in
-  `/usr/src/zfs-*/META` with the kernel version. Backports kernels sometimes
-  land before a supporting ZFS (7.1 ran four weeks ahead), so pick a snapshot
-  date where they line up. On amd64 the kernel comes from `linux-signed-amd64`,
-  which reaches backports a week or more after `linux`.
-- **New pool features.** Backports follows the newest OpenZFS major version.
-  umbrelOS creates pools with `compatibility=openzfs-2.3`, so a newer ZFS
-  doesn't enable features that would stop a pool importing after an OTA
-  rollback. Existing pools aren't upgraded automatically.
+  `--enable-linux-experimental`, so a successful build against a kernel
+  upstream hasn't validated proves nothing. Compare `Linux-Maximum` with the
+  kernel version.
+- **New pool features.** umbrelOS creates pools with
+  `compatibility=openzfs-2.3`, so a newer ZFS doesn't enable features that
+  would stop a pool importing after an OTA rollback. Existing pools aren't
+  upgraded automatically, and nothing should run `zpool upgrade` on them.
 
 ### Raspberry Pi
 

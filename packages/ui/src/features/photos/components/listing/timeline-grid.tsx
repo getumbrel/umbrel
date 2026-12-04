@@ -35,7 +35,18 @@ import {ThumbnailQueue} from '@/features/photos/components/listing/thumbnail-que
 import {TileLayer} from '@/features/photos/components/listing/tile-layer'
 import {createTileLift} from '@/features/photos/components/listing/tile-lift'
 import {DateScrubber} from '@/features/photos/components/listing/time-rail/date-scrubber'
-import {monthKeyOf, monthsFromItems, railDomain} from '@/features/photos/components/listing/time-rail/rail-scale'
+import {
+	firstIndexBefore,
+	monthKeyOf,
+	monthNamedAt,
+	monthRange,
+	monthsFromItems,
+	monthStartUtc,
+	railDomain,
+	scrollForTime,
+	scrollNamingMonth,
+	type MonthKey,
+} from '@/features/photos/components/listing/time-rail/rail-scale'
 import {
 	RAIL_HIDE_VIEWPORTS,
 	RAIL_SHOW_VIEWPORTS,
@@ -50,10 +61,12 @@ import {
 	columnValue,
 	defaultFocalY,
 	findAnchor,
+	firstItemBelow,
 	FOOTER_HEIGHT,
 	gridLayout,
 	groupItems,
 	HEADER_HEIGHT,
+	headerGrouping,
 	headersIn,
 	itemAt,
 	itemsInRect,
@@ -74,6 +87,7 @@ import {
 } from '@/features/photos/components/listing/timeline-rows'
 import {ZoomGesture} from '@/features/photos/components/listing/zoom-gesture'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
+import {monthTitle} from '@/features/photos/components/timeline-cards/card-text'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import type {Item, ItemFilter, ThumbSize} from '@/features/photos/hooks/use-items'
 import {useLibrarySummary} from '@/features/photos/hooks/use-library'
@@ -83,6 +97,7 @@ import {useIsMobile} from '@/hooks/use-is-mobile'
 import {marqueeBoxClass, useMarquee} from '@/hooks/use-marquee'
 import {useSwipeSelect} from '@/hooks/use-swipe-select'
 import {useDockClearance} from '@/modules/desktop/dock'
+import {useWindowActiveCheck} from '@/modules/window-manager/use-window-active'
 import {formatNumberI18n} from '@/utils/number'
 
 const NONE: ReadonlySet<string> = new Set()
@@ -125,6 +140,23 @@ const SEAM_WARM_MS = 1500
 const FLYING_VIEWPORTS = 4
 const FLYING_WITHIN_MS = 100
 const LANDED_MS = 120
+// How long a grid opening on a month waits for the list it was handed to
+// become the one it has, before opening on whatever it does have
+const ARRIVE_MS = 2000
+
+// What a grid is laid out as, as far as a scroll position in it goes: the
+// same list in the same columns at the same height is the same place for the
+// same scrollTop. For a grid come back to (see `arriveAt`).
+const shapeOf = (layout: Layout, viewport: number) =>
+	[
+		layout.before ?? '',
+		layout.items.length,
+		layout.items[0]?.id ?? '',
+		layout.columns,
+		layout.tile,
+		layout.total,
+		viewport,
+	].join(':')
 
 // What the DOM shows: a layout, the rows mounted from it and the scroll
 // position it was committed at. Adopted whole (see below), never piecemeal.
@@ -196,9 +228,15 @@ export function TimelineGrid({
 	loadMore,
 	frame,
 	inDeleted,
+	inHidden = false,
+	header,
 	footer,
 	ranked,
 	tileSize: fixedTileSize,
+	headersFollowZoom = false,
+	arriveAt,
+	arriveBy,
+	onReady,
 }: {
 	items: Item[]
 	// The filter's full match count, beyond the pages loaded so far — what
@@ -214,6 +252,13 @@ export function TimelineGrid({
 	loadMore: () => void
 	frame: Frame
 	inDeleted: boolean
+	inHidden?: boolean
+	// Something above the first row, which scrolls with it: `frame.inset` has
+	// its height in it already. A list that changes because of what was done
+	// in it (`chose` is then another value) is seen from there: the grid stays
+	// scrolled where it is rather than keeping a tile under the eye, or what
+	// was just pressed would move away from under the pointer.
+	header?: {node: ReactNode; height: number; chose?: unknown}
 	// A quiet status line after the last row, once every page is loaded —
 	// the layout reserves its band (see FOOTER_HEIGHT)
 	footer?: ReactNode
@@ -233,6 +278,23 @@ export function TimelineGrid({
 	// A fixed tile size, for a list beside something else: tiles of that
 	// size, which a pinch leaves alone, and no time rail down its narrow edge
 	tileSize?: number
+	// The Library's own page: its date headers follow the zoom (see
+	// headerGrouping), since its bar's Years / Months / Days are its levels
+	// and not what its grid is grouped by
+	headersFollowZoom?: boolean
+	// The grid opens on this month, however far down the timeline it is: its
+	// first paint is the month (`fraction` of the way through it), never the
+	// top of the list on the way there. For the Library's Days come to from a
+	// year's or a month's card (see timeline-cards/level-stage.tsx). Read once,
+	// as the grid mounts.
+	// (`exact`: where it was scrolled to when it was last left on that month,
+	// and what it was laid out as then; it opens there again if it still is)
+	arriveAt?: {month: MonthKey; fraction?: number; exact?: {scrollTop: number; shape: string}}
+	// … and is itself arriving on screen until then (performance.now()): its
+	// photographs that load by then are shown at once (see ThumbnailQueue)
+	arriveBy?: number
+	// The grid has its first rows on screen, where it was to open
+	onReady?: () => void
 }) {
 	const {inset, handoff} = frame
 	const {t, i18n} = useTranslation()
@@ -242,7 +304,16 @@ export function TimelineGrid({
 	const isTouch = useIsTouchDevice()
 	const touchScrub = isMobile && isTouch
 	const reduceMotion = useReducedMotion() ?? false
-	const {zoom, tileSize: preferredTileSize, setTileSize, setGrid, setSection, pageSize, tail} = usePhotosView()
+	const {
+		zoom,
+		tileSize: preferredTileSize,
+		setTileSize,
+		setGrid,
+		setSection,
+		pageSize,
+		tail,
+		levels: {travel},
+	} = usePhotosView()
 	const fixed = fixedTileSize !== undefined
 	const tileSize = fixedTileSize ?? preferredTileSize
 	const selection = usePhotosSelection()
@@ -292,7 +363,20 @@ export function TimelineGrid({
 	// are tens of thousands of them: the grouping is years, full stop. It is
 	// derived rather than stored, so the user's own choice is untouched and
 	// comes back the moment they come back up.
-	const grouping: Zoom = gpu ? 'years' : zoom
+	// The Library's own grid is one of its three levels, and the bar's Years /
+	// Months / Days choose between them, so what its headers are grouped by
+	// follows the zoom instead (see headerGrouping). So are the results of a
+	// search of the Library that keeps their dates (not a ranked one): the bar
+	// steps its three words aside for a search, and has no say there either.
+	const isRanked = ranked !== undefined
+	const wholeLibrary = useMemo(() => isWholeLibrary(filter), [filter])
+	// (The Library itself, unsearched: the level its cards give way to)
+	const isLibrary = wholeLibrary && !isRanked && !fixed
+	const grouping: Zoom = gpu
+		? 'years'
+		: headersFollowZoom && !isRanked && !fixed
+			? headerGrouping(columns, width, isMobile)
+			: zoom
 	// Grouping depends on the list and not on the column count, so it survives
 	// every zoom stop; the layout below is a running sum over its sections
 	const hasFooter = footer !== undefined
@@ -312,10 +396,23 @@ export function TimelineGrid({
 	)
 	// The first row is the current section's (empty) header: it sits in the
 	// faded band under the bar, so tiles start at the inset itself
-	const layout = useMemo(
+	const natural = useMemo(
 		() => layoutAt(timeline, columns, tile, gap, Math.max(0, inset - HEADER_HEIGHT)),
 		[timeline, columns, tile, gap, inset],
 	)
+	// The end of the timeline, put on screen by a jump (see use-seek.ts), when
+	// it is too short to fill the window: it stands where it will once the rest
+	// of the list is joined above it, which is at the window's foot. Laid out
+	// from the top it was moved down there at the join, a moment after it
+	// appeared. (Any other list is the layout above itself, the same object
+	// whatever the window's height: a new one each time the height changed had
+	// every grid write its scroll position again, which ends a scroll that is
+	// still gliding.)
+	const layout = useMemo(() => {
+		const short = height - (natural.total + endSpacer)
+		if (before === undefined || hasMore || height === 0 || short <= 0) return natural
+		return layoutAt(timeline, columns, tile, gap, Math.max(0, inset - HEADER_HEIGHT) + short)
+	}, [natural, timeline, columns, tile, gap, inset, before, hasMore, height, endSpacer])
 
 	// ── The time rail ──
 	//
@@ -330,15 +427,119 @@ export function TimelineGrid({
 	// the months loaded from the top: while a seek has the list's tail on
 	// screen instead, the rail keeps the domain it had.
 	const {data: librarySummary, isError: summaryFailed} = useLibrarySummary()
-	const wholeLibrary = useMemo(() => isWholeLibrary(filter), [filter])
-	const [thumbnailQueue] = useState(() => new ThumbnailQueue())
+	// A deferred adoption re-runs the adoption effect through `attempt`: its
+	// other inputs are unchanged by then, so without it the layout would be
+	// dropped (the grid stayed one gutter narrower than its scroller at startup)
+	const [attempt, retry] = useReducer((n: number) => n + 1, 0)
+	const [thumbnailQueue] = useState(() => {
+		const queue = new ThumbnailQueue()
+		queue.arriveBy = arriveBy ?? 0
+		return queue
+	})
 	const thumbnailsIdle = useCallback(() => thumbnailQueue.idle(), [thumbnailQueue])
 	const seek = useSeek({filter, pageSize, scrollerRef, idle: thumbnailsIdle})
 	// A list the seek is putting on screen, and where to land on it (see Landing)
 	const landingRef = useRef<Landing | null>(null)
+	// ── Arriving on a month ──
+	//
+	// A grid told to open on a month (`arriveAt`) goes there the way the rail
+	// jumps to one, and by nothing else: the seek is asked for the month, and
+	// what it hands back (the list from the top when that holds the month, the
+	// month's own stretch of the timeline when it does not) is given the same
+	// landing a jump gives it. The one difference is that nothing is on screen
+	// yet, so nothing is put there until the month is: the grid adopts no list
+	// (see the adoption below, which this holds) until the one it is to land on
+	// is the one it has. A seek that comes to nothing, a request that failed,
+	// lets the grid open where it would have: at the top.
+	const [arrival] = useState(arriveAt)
+	const arriving = useRef<'waiting' | 'landing' | 'done'>(arrival ? 'waiting' : 'done')
+	const pagingRef = useRef({hasMore, loadMore})
+	pagingRef.current = {hasMore, loadMore}
+	const seekStartRef = useRef(seek.start)
+	seekStartRef.current = seek.start
+	const arriveTimer = useRef(0)
+	useEffect(() => () => window.clearTimeout(arriveTimer.current), [])
+	const windowRef = useRef({inset, endSpacer})
+	windowRef.current = {inset, endSpacer}
+	// Before the adoption effect below, so a month the list already holds is
+	// landed on by the very first one. Asked again when the effect runs again
+	// with the arrival still awaited: Strict Mode unmounts every effect once,
+	// and the seek abandons its jump when it is (see useSeek).
+	useLayoutEffect(() => {
+		if (!arrival || arriving.current !== 'waiting') return
+		const {month, fraction = 0, exact} = arrival
+		seekStartRef.current(month, ({first, show}) => {
+			arriving.current = 'landing'
+			// (As a jump's landing does, it gives up on a list that never comes)
+			window.clearTimeout(arriveTimer.current)
+			arriveTimer.current = window.setTimeout(() => {
+				if (arriving.current !== 'landing') return
+				// (The landing is kept: a list that does come, late, is still landed on)
+				arriving.current = 'done'
+				retry()
+			}, ARRIVE_MS)
+			landingRef.current = {
+				first,
+				top: ({layout, height: viewport}) => {
+					const {inset, endSpacer: trailing} = windowRef.current
+					const where = {inset, viewport, trailing, handoff: handoffRef.current}
+					// Laid out exactly as it was when it was left: exactly where it was
+					if (exact && shapeOf(layout, viewport) === exact.shape) return exact.scrollTop
+					// The newest month of all opens at the top, as the timeline does
+					const {start, end} = monthRange(layout.items, month)
+					const atStart = Math.floor(Math.min(1, Math.max(0, fraction)) * (end - start)) === 0
+					if (layout.before === undefined && start === 0 && end > 0 && atStart) return 0
+					// Any other with its title handed to the bar: the bar names the
+					// month that was asked for, and its newest row comes first
+					return (
+						scrollNamingMonth(layout, month, fraction, where) ?? scrollForTime(layout, monthStartUtc(month + 1), where)
+					)
+				},
+			}
+			show()
+			retry()
+		})
+	}, [arrival])
+	const seekTarget = seek.target
+	const sawSeek = useRef(false)
+	useEffect(() => {
+		if (seekTarget !== null) sawSeek.current = true
+		else if (sawSeek.current && arriving.current === 'waiting') {
+			arriving.current = 'done'
+			retry()
+		}
+	}, [seekTarget])
+	// ── Whose photos ──
+	//
+	// A timeline narrowed to its owner's photos, or widened again to what
+	// others share into it (see useOnlyMine), changes under the grid: the same
+	// timeline with some photographs taken out of it, or put back in. It stays
+	// where it is in time. At its top it stays at its top, and the newest of
+	// what arrived comes in above. Anywhere else the photograph under the eye
+	// is held where it is, as through any reflow, or the one taken next when it
+	// was one of those that left. And when the list that arrives does not reach
+	// that far down (it has the pages it has been scrolled through, which is
+	// not how far the other was), the stretch from the top row on is asked for
+	// the way the rail asks for a month, and nothing moves until it is here:
+	// the grid keeps the list it had, then lands on that one in a single paint.
+	const mine = filter.mine === true
+	const adoptedMine = useRef(mine)
+	const reowning = useRef<{phase: 'seeking' | 'landing'; month: MonthKey} | null>(null)
+	const reownTimer = useRef(0)
+	useEffect(() => () => window.clearTimeout(reownTimer.current), [])
+	// A jump still awaited was to a month of the list before
+	const seekCancel = seek.cancel
+	useLayoutEffect(() => seekCancel, [mine, seekCancel])
+	// The stretch asked for never came (the request failed), or another jump
+	// took its place: the grid goes on with the list it has
+	useEffect(() => {
+		const current = reowning.current
+		if (current?.phase !== 'seeking' || seekTarget === current.month) return
+		reowning.current = null
+		retry()
+	}, [seekTarget])
 	const [fromTop, setFromTop] = useState(items)
 	if (before === undefined && fromTop !== items) setFromTop(items)
-	const isRanked = ranked !== undefined
 	const loadedMonths = useMemo(() => (isRanked ? [] : monthsFromItems(fromTop)), [fromTop, isRanked])
 	const railBuckets = useMemo(
 		() =>
@@ -388,6 +589,36 @@ export function TimelineGrid({
 	useLayoutEffect(() => {
 		viewRef.current = view
 	}, [view])
+	// Where the eye is in the Library's grid, for the level it is left for to
+	// open on the same time: the month the bar is naming, and how far through
+	// it the row under the bar is (so coming back finds that row again)
+	useEffect(() => {
+		if (!isLibrary) return
+		const focus = () => {
+			const current = viewRef.current
+			const scroller = scrollerRef.current
+			// A grid still waiting for the month it was opened on has the eye on
+			// that month already: it is what the bar names (see `awaited`). Left
+			// for another level before its photos came, on a slow link, it is left
+			// from there, and not from nowhere, which opened the next at its top.
+			if (!current || !scroller) return arrival && {month: arrival.month, fraction: arrival.fraction}
+			const where = {inset: windowRef.current.inset, handoff: handoffRef.current}
+			const month = monthNamedAt(current.layout, scroller.scrollTop, where)
+			if (month === undefined) return undefined
+			const {start, end} = monthRange(current.layout.items, month)
+			const first = firstItemBelow(current.layout, scroller.scrollTop + where.inset)
+			const index = Math.min(end - 1, Math.max(start, first))
+			return {
+				month,
+				fraction: (index - start + 0.5) / Math.max(1, end - start),
+				exact: {scrollTop: scroller.scrollTop, shape: shapeOf(current.layout, scroller.clientHeight)},
+			}
+		}
+		travel.focus = focus
+		return () => {
+			if (travel.focus === focus) travel.focus = null
+		}
+	}, [isLibrary, travel, arrival])
 	// The section at the top of the grid: the last one whose header has
 	// reached the hand-off — where its title sits exactly where the bar's
 	// does, so the title seems to arrive and stay — or the first until any has
@@ -400,10 +631,14 @@ export function TimelineGrid({
 		const next = sectionAt(layout, scrollTop + handoffRef.current) ?? null
 		setCurrent((prev) => (prev?.key === next?.key && prev?.title === next?.title ? prev : next))
 	}
-	// Published before paint, so the bar shows the title in the same frame the grid appears
+	// Published before paint, so the bar shows the title in the same frame the
+	// grid appears. A grid opening on a month names that month until it has
+	// sections of its own to name: the month was asked for, and the bar says so
+	// at once, while its photos are still on their way.
+	const awaited = arrival && view === null ? monthTitle(arrival.month, i18n.language) : null
 	useLayoutEffect(() => {
-		setSection(current?.title ?? null)
-	}, [current, setSection])
+		setSection(current?.title ?? awaited)
+	}, [current, awaited, setSection])
 	useEffect(() => () => setSection(null), [setSection])
 	// Where to zoom about, in viewport px, when the pointer set it (wheel/pinch)
 	const focalRef = useRef<{x: number; y: number} | null>(null)
@@ -465,13 +700,14 @@ export function TimelineGrid({
 	// Reflows are paced: a flick across the slider crosses many stops in a few
 	// frames, and every stop re-rasterizes each tile at its new size. Adopting
 	// the latest layout after a short beat instead lets the springs blend two
-	// or three reflows into one continuous motion — and keeps the frames.
-	// A deferred adoption re-runs the effect below through `attempt`: its other
-	// inputs are unchanged by then, so without it the layout would be dropped
-	// (the grid stayed one gutter narrower than its scroller at startup)
-	const [attempt, retry] = useReducer((n: number) => n + 1, 0)
+	// or three reflows into one continuous motion — and keeps the frames (see
+	// `attempt`, which is how a deferred adoption comes round again).
 	const answer = ranked?.answer
 	const adoptedAnswer = useRef(answer)
+	const chose = header?.chose
+	const adoptedChoice = useRef(chose)
+	// … and what the list last adopted was grouped by
+	const adoptedGrouping = useRef(grouping)
 	useLayoutEffect(() => {
 		if (width === 0 || height === 0) return
 		if (view && view.layout === layout && view.height === height) return
@@ -483,6 +719,35 @@ export function TimelineGrid({
 		// the canvas drew — holding that commit back left the grid frozen on a
 		// stale frame for the rest of the drag.
 		if (view?.gpu && gesture.live && gpu) return
+		// A grid opening on a month puts nothing on screen until the list it is
+		// to land on is the one it has (see "Arriving on a month")
+		if (arriving.current === 'waiting') return
+		if (arriving.current === 'landing') {
+			const waited = landingRef.current
+			if (waited && waited.first !== undefined && layout.items[0]?.id !== waited.first) return
+			// … and reaches far enough below the month to open on it. The list
+			// from the top can end a row into the month (a jump made earlier paged
+			// it that far, or the scrolling did): it holds the month, but opened as
+			// it is the window would come to rest short of it, on the month above,
+			// which the bar would then name. Its next page is asked for, and this
+			// is run again when it comes.
+			const {hasMore: more, loadMore: load} = pagingRef.current
+			const top = more && arrival ? waited?.top({layout, height}) : undefined
+			const where = {inset: windowRef.current.inset, handoff: handoffRef.current}
+			if (top !== undefined && monthNamedAt(layout, top, where) !== arrival?.month) {
+				load()
+				return
+			}
+			arriving.current = 'done'
+		}
+		// … and one whose list changed whose photos it shows, nothing until the
+		// stretch that keeps it where it was is the one it has (see "Whose photos")
+		if (reowning.current?.phase === 'seeking') return
+		if (reowning.current?.phase === 'landing') {
+			const waited = landingRef.current
+			if (waited && waited.first !== undefined && layout.items[0]?.id !== waited.first) return
+			reowning.current = null
+		}
 		const now = performance.now()
 		const sinceLast = now - adoptedAt.current
 		// Pacing exists because a DOM reflow re-rasterizes every <img>; the
@@ -545,18 +810,76 @@ export function TimelineGrid({
 		// under the eye, and nothing flies the length of the jump.
 		const fresh = adoptedAnswer.current !== answer
 		adoptedAnswer.current = answer
+		// A list changed from its header (see `header.chose`) stays where it is scrolled
+		const chosen = adoptedChoice.current !== chose
+		adoptedChoice.current = chose
 		// A list at its top stays there when the window changes width. The
 		// tile kept for it would be the middle one of the first row, which in
 		// a narrower window with fewer columns (a phone's, come to from a
 		// tablet's or a desktop's) is in a row further down: held where it
 		// was, it left the list scrolled by a row, the first one under the bar.
-		const atTop = view !== null && view.width !== width && current <= 0
-		const kept =
-			fresh || landed !== undefined || atTop
+		// And when it is grouped another way: the same tile, kept where it was
+		// under headers it did not have before, left the newest photos scrolled
+		// up under the bar.
+		const regrouped = adoptedGrouping.current !== grouping
+		adoptedGrouping.current = grouping
+		// And when it is of other people's photos too, or no longer is: what
+		// came in above the first row is the newest of the list, not something
+		// to be left scrolled past (see "Whose photos")
+		const reowned = adoptedMine.current !== mine
+		adoptedMine.current = mine
+		const atTop = view !== null && (view.width !== width || regrouped || reowned) && current <= 0
+		let kept =
+			fresh || landed !== undefined || atTop || chosen
 				? undefined
 				: inGesture
 					? last
 					: (headAnchor ?? (view ? findAnchor(view.layout, current, focal) : undefined))
+		// The photograph under the eye is not in the list that arrived (see
+		// "Whose photos"): it was someone else's, or the list stops short of it
+		const left = reowned && view && kept && !isRanked ? view.layout.indexOf.get(kept.id) : undefined
+		if (view && kept && left !== undefined && !layout.indexOf.has(kept.id)) {
+			const next = firstIndexBefore(layout.items, view.layout.items[left]!.takenAt + 1)
+			const row = findAnchor(view.layout, current, {x: 0, y: windowRef.current.inset})
+			const first = row && view.layout.items[view.layout.indexOf.get(row.id)!]
+			if (next < layout.items.length || !pagingRef.current.hasMore || !row || !first) {
+				// The one taken next stands where it stood
+				const stand = layout.items[Math.min(next, layout.items.length - 1)]
+				kept = stand && {id: stand.id, top: kept.top}
+			} else {
+				// From the top row on: a stretch of the timeline starts a row of its
+				// own, so that row is the one that can stay exactly where it is
+				const from = first.takenAt + 1
+				const month = monthKeyOf(first.takenAt)
+				reowning.current = {phase: 'seeking', month}
+				window.clearTimeout(reownTimer.current)
+				reownTimer.current = window.setTimeout(() => {
+					if (reowning.current === null) return
+					// (The landing is kept: a list that does come, late, is still landed on)
+					reowning.current = null
+					retry()
+				}, ARRIVE_MS)
+				seekStartRef.current(
+					month,
+					({first: head, show}) => {
+						if (reowning.current?.phase !== 'seeking') return
+						reowning.current = {phase: 'landing', month}
+						landingRef.current = {
+							first: head,
+							top: ({layout: landed}) => {
+								if (landed.items.length === 0) return undefined
+								const index = Math.min(landed.items.length - 1, firstIndexBefore(landed.items, from))
+								return rectOf(landed, index).y - row.top
+							},
+						}
+						show()
+						retry()
+					},
+					{before: from},
+				)
+				return
+			}
+		}
 		// The room kept under the bar is not the list's: when it changes (a
 		// window widened into the desktop layout, a tablet turned on its side)
 		// what is kept still moves down or up with it. Held where it was, a
@@ -583,7 +906,7 @@ export function TimelineGrid({
 			gpu,
 			warmUntil: view?.gpu && !gpu ? now + SEAM_WARM_MS : 0,
 		})
-	}, [layout, width, height, endSpacer, view, reduceMotion, gpu, attempt, noteMove, before, answer])
+	}, [layout, width, height, endSpacer, view, reduceMotion, gpu, attempt, noteMove, before, answer, chose, grouping])
 
 	// Scrolling only moves the row window (and the current section); the
 	// geometry is untouched
@@ -681,6 +1004,14 @@ export function TimelineGrid({
 		}
 		rects.current = {tiles, headers: placed}
 	})
+	// Its first rows are on screen, where it was to open: said once, and after
+	// the effect above, which is what scrolls the grid there
+	const onReadyRef = useRef(onReady)
+	onReadyRef.current = onReady
+	const shown = view !== null
+	useLayoutEffect(() => {
+		if (shown) onReadyRef.current?.()
+	}, [shown])
 
 	// Fetch ahead of the render window. `loadMore` is idempotent while a page is
 	// in flight, so re-running on every window change is harmless. This also
@@ -1257,8 +1588,11 @@ export function TimelineGrid({
 	// then (PhotosSelection.selectingAll). A ranked search's results are
 	// Search's pages, not the timeline's, and are paged by their own list.
 	const loadAll = ranked?.loadAll ?? seek.loadAll
+	const isWindowActive = useWindowActiveCheck()
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
+			// Only while Photos is the window in front (not while it leaves)
+			if (!isWindowActive()) return
 			const target = event.target as Element
 			if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
 			// Only while the grid is the top layer: a lightbox, dialog or menu
@@ -1266,7 +1600,11 @@ export function TimelineGrid({
 			const layer = target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
 			if (layer && !layer.contains(scrollerRef.current)) return
 			if (event.key === 'Escape' && selection.selecting && !picking) selection.done()
-			else if (event.key === 'a' && (event.metaKey || event.ctrlKey)) {
+			// Picking for an album keeps its Escape too, so it doesn't reach the
+			// window and close Photos with the picks
+			else if (event.key === 'Escape' && picking) {
+				// Held, not acted on: Cancel is in the bar
+			} else if (event.key === 'a' && (event.metaKey || event.ctrlKey)) {
 				// All of it is here already: the whole list, loaded to its end
 				if (!hasMore && before === undefined) selection.set([...heldRef.current, ...itemIds])
 				else selection.selectAll(itemIds, loadAll(), heldRef.current)
@@ -1288,6 +1626,7 @@ export function TimelineGrid({
 		hasMore,
 		before,
 		loadAll,
+		isWindowActive,
 	])
 
 	const formattedCount = formatNumberI18n({n: items.length, showDecimals: false, locale: i18n.language})
@@ -1322,6 +1661,14 @@ export function TimelineGrid({
 				}}
 				onPointerLeave={leaveHover}
 			>
+				{/* Until the grid knows its width it has only what is above it to show, where it will be */}
+				{!view && header && (
+					<div className='relative'>
+						<div className='absolute inset-x-0 z-10' style={{top: inset - header.height, height: header.height}}>
+							{header.node}
+						</div>
+					</div>
+				)}
 				{view && (
 					<div
 						ref={contentRef}
@@ -1333,6 +1680,11 @@ export function TimelineGrid({
 							['--umbrel-photos-tile-radius' as string]: `${tileRadius(view.layout.tile, isMobile)}px`,
 						}}
 					>
+						{header && (
+							<div className='absolute inset-x-0 z-10' style={{top: inset - header.height, height: header.height}}>
+								{header.node}
+							</div>
+						)}
 						{headers.map((header) => (
 							<GroupHeader key={header.key} header={header} registry={headerEls} />
 						))}
@@ -1340,6 +1692,7 @@ export function TimelineGrid({
 							ref={layerRef}
 							items={itemById}
 							inDeleted={inDeleted}
+							inHidden={inHidden}
 							selecting={selection.selecting}
 							selected={selectedIds}
 							itemAtPoint={itemAtPoint}
@@ -1379,6 +1732,8 @@ export function TimelineGrid({
 										registry={tileEls}
 										selected={selectedIds.has(item.id)}
 										selectable={selection.selecting}
+										// A person's face is taken from a photo
+										unavailable={selection.coveringFor?.kind === 'person' && item.kind === 'video'}
 										thumbnailQueue={thumbnailQueue}
 									/>
 								))
@@ -1405,7 +1760,10 @@ export function TimelineGrid({
 					</div>
 				)}
 			</FadedScroller>
+			{/* (Not before the grid has anything on screen: a grid opening on a
+			    month is waiting on a seek of its own, which a rail would also drive) */}
 			{showRail &&
+				view !== null &&
 				(touchScrub ? (
 					<DateScrubber
 						buckets={railBuckets}
@@ -1508,6 +1866,7 @@ const TileSlot = memo(function TileSlot({
 	registry,
 	selected,
 	selectable,
+	unavailable,
 	thumbnailQueue,
 }: {
 	index: number
@@ -1523,6 +1882,7 @@ const TileSlot = memo(function TileSlot({
 	registry: Map<string, HTMLElement>
 	selected: boolean
 	selectable: boolean
+	unavailable: boolean
 	thumbnailQueue: ThumbnailQueue
 }) {
 	const ref = useRegistration(item.id, registry)
@@ -1540,6 +1900,7 @@ const TileSlot = memo(function TileSlot({
 				live={live}
 				selected={selected}
 				selectable={selectable}
+				unavailable={unavailable}
 				thumbnailQueue={thumbnailQueue}
 				thumbnailIndex={index}
 			/>

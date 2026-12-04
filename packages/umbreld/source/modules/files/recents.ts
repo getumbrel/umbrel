@@ -21,8 +21,7 @@ export default class Recents {
 		])
 		const recents = await Promise.allSettled(
 			candidates.map(async ({virtualPath}) => {
-				const systemPath = await this.#umbreld.files.virtualToSystemPath(virtualPath, userId)
-				return this.#umbreld.files.status(systemPath, userId)
+				return this.#umbreld.files.statusOf(virtualPath, userId)
 			}),
 		)
 
