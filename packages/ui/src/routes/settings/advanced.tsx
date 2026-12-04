@@ -156,6 +156,7 @@ export default function AdvancedSettingsDrawerOrDialog() {
 					{t('open')}
 				</IconButtonLink>
 			</label>
+			{sshSettingRow}
 			<label className={cn(cardClass, advancedSelection === 'beta-program' && 'umbrel-pulse-a-few-times')}>
 				<CardText title={t('beta-program')} description={t('beta-program-description')} trailingIcon={PiFlaskFill} />
 				<Switch
@@ -165,7 +166,6 @@ export default function AdvancedSettingsDrawerOrDialog() {
 					disabled={isBetaChannel.isLoading}
 				/>
 			</label>
-			{sshSettingRow}
 			{networkSettingRow}
 			{thunderboltSettingRow}
 			{remoteTorAccessSettingRow}

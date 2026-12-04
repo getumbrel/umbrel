@@ -1,7 +1,9 @@
-import {useState} from 'react'
+import {useId, useState} from 'react'
 import {useTranslation} from 'react-i18next'
+import {PiFilmSlateFill} from 'react-icons/pi'
 
 import {useDrawerOrDialog} from '@/components/ui/drawer-or-dialog'
+import {InfoTooltip} from '@/components/ui/info-tooltip'
 import {PickList, PickListAdd, PickListHeading, PickListRow} from '@/components/ui/pick-list'
 import {Switch} from '@/components/ui/switch'
 import {toast} from '@/components/ui/toast'
@@ -32,6 +34,7 @@ export default function SearchDrawerOrDialog() {
 	const homePath = useHomePath()
 	const folderTrail = useFolderTrail()
 	const [pickerOpen, setPickerOpen] = useState(false)
+	const filmsSwitchId = useId()
 
 	const utils = trpcReact.useUtils()
 	const statusQ = trpcReact.search.status.useQuery(undefined, {refetchInterval: COUNT_EVERY_MS})
@@ -118,19 +121,23 @@ export default function SearchDrawerOrDialog() {
 					if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
 				}}
 			>
-				<Header>
+				{/* The title keeps its place, and sits as close to the paragraph about it as a header's own would */}
+				<Header className='-mb-2.5'>
 					<Title>{t('settings.search')}</Title>
-					<Description>
-						{namesOnly
-							? t('settings.search.page-description.names-only')
-							: window.matchMedia('(pointer: coarse)').matches
-								? t('settings.search.page-description.touch')
-								: t('settings.search.page-description', {shortcut: `${cmdOrCtrl()}K`})}
-					</Description>
 				</Header>
 				<Scroller>
 					<div className='flex flex-col gap-6'>
-						{/* How far along the work is, and each kind of it */}
+						{/* What Smart Search is. It scrolls away with the page: pinned above it,
+						    a paragraph leaves a phone little room for anything else. */}
+						<Description className='text-13 leading-snug text-white/50 contrast-more:text-white/70'>
+							{namesOnly
+								? t('settings.search.page-description.names-only')
+								: window.matchMedia('(pointer: coarse)').matches
+									? t('settings.search.page-description.touch')
+									: t('settings.search.page-description', {shortcut: `${cmdOrCtrl()}K`})}
+						</Description>
+
+						{/* Analysis: how far along it is, each kind of it, and what it runs on */}
 						<section className='overflow-hidden rounded-12 bg-white/6'>
 							<div className='flex items-baseline gap-3 px-4 pt-4 pb-3.5'>
 								<h3 className='min-w-0 flex-1 text-15 leading-tight font-medium -tracking-2'>
@@ -211,45 +218,28 @@ export default function SearchDrawerOrDialog() {
 									})}
 								</ul>
 							)}
+							{/* Whether the models use the GPU: one setting for the whole device, and the owner's */}
+							{isOwner && hasGpu && !namesOnly && (
+								<label className='flex items-start gap-x-4 border-t border-white/6 p-4'>
+									<div className='min-w-0 flex-1'>
+										<h3 className='text-15 leading-tight font-medium -tracking-2'>
+											{t('settings.search.use-gpu.title')}
+										</h3>
+										<p className='mt-1 text-13 leading-snug text-white/50'>
+											{t('settings.search.use-gpu.description')}
+										</p>
+									</div>
+									<Switch
+										className={cn(setOnGpu.isPending && 'umbrel-pulse')}
+										checked={onGpu}
+										onCheckedChange={(enabled) => setOnGpu.mutate({enabled})}
+										disabled={!onGpuQ.isSuccess || setOnGpu.isPending}
+									/>
+								</label>
+							)}
 						</section>
 
-						{/* Whether films and TV episodes are left out */}
-						{isOwner && (
-							<label className='flex items-start gap-x-4 rounded-12 bg-white/6 p-4'>
-								<div className='min-w-0 flex-1'>
-									<h3 className='text-15 leading-tight font-medium -tracking-2'>
-										{t('settings.search.exclude-films.title')}
-									</h3>
-									<p className='mt-1 text-13 leading-snug text-white/50'>
-										{t('settings.search.exclude-films.description')}
-									</p>
-								</div>
-								<Switch
-									checked={filmsExcluded}
-									onCheckedChange={(excluded) => setFilmsExcluded.mutate({excluded})}
-									disabled={!filmsExcludedQ.isSuccess || setFilmsExcluded.isPending}
-								/>
-							</label>
-						)}
-
-						{/* Whether the models use the GPU */}
-						{isOwner && hasGpu && !namesOnly && (
-							<label className='flex items-start gap-x-4 rounded-12 bg-white/6 p-4'>
-								<div className='min-w-0 flex-1'>
-									<h3 className='text-15 leading-tight font-medium -tracking-2'>
-										{t('settings.search.use-gpu.title')}
-									</h3>
-									<p className='mt-1 text-13 leading-snug text-white/50'>{t('settings.search.use-gpu.description')}</p>
-								</div>
-								<Switch
-									checked={onGpu}
-									onCheckedChange={(enabled) => setOnGpu.mutate({enabled})}
-									disabled={!onGpuQ.isSuccess || setOnGpu.isPending}
-								/>
-							</label>
-						)}
-
-						{/* The folders the account has left out */}
+						{/* Exclusions: what is left out of the analysis */}
 						<section className='flex flex-col gap-3'>
 							<PickListHeading
 								title={t('settings.search.excluded.title')}
@@ -262,6 +252,46 @@ export default function SearchDrawerOrDialog() {
 									</PickListAdd>
 								}
 							>
+								{/* Films and TV episodes: on the list for good, and switched rather than
+								    taken off. One setting for the whole device, and the owner's. */}
+								{isOwner && (
+									<PickListRow
+										key='films'
+										icon={
+											<span className='flex size-6 items-center justify-center rounded-6 bg-white/10'>
+												<PiFilmSlateFill className='size-3.5 text-white/80' />
+											</span>
+										}
+										trailing={
+											<Switch
+												id={filmsSwitchId}
+												className={cn(setFilmsExcluded.isPending && 'umbrel-pulse')}
+												checked={filmsExcluded}
+												onCheckedChange={(excluded) => setFilmsExcluded.mutate({excluded})}
+												disabled={!filmsExcludedQ.isSuccess || setFilmsExcluded.isPending}
+											/>
+										}
+									>
+										{/* Both lines flip the switch. The "i" between them does not: it says how
+										    a film is told from a video of your own. */}
+										<div className='min-w-0 flex-1 py-2'>
+											<div className='flex items-center gap-1.5'>
+												<label htmlFor={filmsSwitchId} className='truncate text-14 -tracking-2'>
+													{t('settings.search.exclude-films.title')}
+												</label>
+												<InfoTooltip className='translate-y-[0.5px]'>
+													{t('settings.search.exclude-films.tooltip')}
+												</InfoTooltip>
+											</div>
+											<label
+												htmlFor={filmsSwitchId}
+												className='block text-12 leading-snug text-white/40 contrast-more:text-white/70'
+											>
+												{t('settings.search.exclude-films.description')}
+											</label>
+										</div>
+									</PickListRow>
+								)}
 								{excluded.map((path) => {
 									const segments = folderTrail(path)
 									const name = segments.at(-1) ?? path

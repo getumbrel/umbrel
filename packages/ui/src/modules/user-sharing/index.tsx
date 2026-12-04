@@ -1,10 +1,10 @@
-import * as TooltipPrimitive from '@radix-ui/react-tooltip'
 import {motion, useReducedMotion} from 'motion/react'
 import {useState} from 'react'
 import {useTranslation} from 'react-i18next'
-import {TbChevronRight, TbInfoCircle, TbX} from 'react-icons/tb'
+import {TbChevronRight, TbX} from 'react-icons/tb'
 
 import {AppIcon} from '@/components/app-icon'
+import {InfoTooltip} from '@/components/ui/info-tooltip'
 import {Switch} from '@/components/ui/switch'
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip'
 import {FolderIcon} from '@/features/files/components/shared/file-item-icon/folder-icon'
@@ -47,36 +47,13 @@ export function ShareAllToggle({
 	onCheckedChange: (checked: boolean) => void
 	className?: string
 }) {
-	// Controlled so the info icon also opens on click/tap — Radix tooltips
-	// otherwise only respond to hover, which reads as broken on touch
-	const [tooltipOpen, setTooltipOpen] = useState(false)
 	return (
 		<div className={cn('flex min-h-[25px] items-center gap-1.5', className)}>
 			<label className='flex cursor-pointer items-center gap-2'>
 				<Switch className='scale-90' checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
 				<span className='text-13 font-medium -tracking-2 whitespace-nowrap text-white/90'>{label}</span>
 			</label>
-			<Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen} delayDuration={150}>
-				<TooltipTrigger asChild>
-					<button
-						type='button'
-						onClick={() => setTooltipOpen((open) => !open)}
-						className='rounded-full text-white/30 transition-colors hover:text-white/60 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-white/20'
-					>
-						<TbInfoCircle className='size-3.5' />
-					</button>
-				</TooltipTrigger>
-				{/* Portaled so the dialog's overflow doesn't clip it */}
-				<TooltipPrimitive.Portal>
-					<TooltipContent
-						side='top'
-						collisionPadding={12}
-						className='z-50 max-w-60 rounded-8 border-hpx border-white/10 px-3 py-2 text-center text-12 leading-snug text-white/90 shadow-xl [--tooltip-background:var(--color-neutral-800)]'
-					>
-						{tooltip}
-					</TooltipContent>
-				</TooltipPrimitive.Portal>
-			</Tooltip>
+			<InfoTooltip>{tooltip}</InfoTooltip>
 		</div>
 	)
 }
