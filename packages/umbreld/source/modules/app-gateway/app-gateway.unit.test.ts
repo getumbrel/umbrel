@@ -345,34 +345,41 @@ describe('app gateway request targets', () => {
 		})
 		upstream.listen(0, '127.0.0.1')
 		await once(upstream, 'listening')
-		const gateway = new AppGateway(
-			{
-				logger: {error: vi.fn()},
-				auth: {
-					authenticate: async () => {
-						throw new Error('Not logged in')
+		const gateways: AppGateway[] = []
+		const startGateway = async (authBlacklist: string[]) => {
+			const gateway = new AppGateway(
+				{
+					logger: {error: vi.fn()},
+					auth: {
+						authenticate: async () => {
+							throw new Error('Not logged in')
+						},
+						appAccessRevision: 0,
 					},
-					appAccessRevision: 0,
+				} as never,
+				{
+					appId: 'targets',
+					appName: 'Targets',
+					appIcon: '',
+					targetProtocol: 'http',
+					targetHost: '127.0.0.1',
+					targetPort: (upstream.address() as net.AddressInfo).port,
+					auth: true,
+					authWhitelist: ['/api/*'],
+					authBlacklist,
+					trustUpstream: false,
+					timeout: 0,
 				},
-			} as never,
-			{
-				appId: 'targets',
-				appName: 'Targets',
-				appIcon: '',
-				targetProtocol: 'http',
-				targetHost: '127.0.0.1',
-				targetPort: (upstream.address() as net.AddressInfo).port,
-				auth: true,
-				authWhitelist: ['/api/*'],
-				authBlacklist: [],
-				trustUpstream: false,
-				timeout: 0,
-			},
-		)
-		gateway.server.listen(0, '127.0.0.1')
-		await once(gateway.server, 'listening')
-		const send = async (request: string) => {
-			const client = net.connect((gateway.server.address() as net.AddressInfo).port, '127.0.0.1')
+			)
+			gateways.push(gateway)
+			gateway.server.listen(0, '127.0.0.1')
+			await once(gateway.server, 'listening')
+			return gateway
+		}
+		const gateway = await startGateway([])
+		const gatewayWithBlacklist = await startGateway(['/api/users', '/api/admin/*', '/api/My%20Keys'])
+		const send = async (request: string, to = gateway) => {
+			const client = net.connect((to.server.address() as net.AddressInfo).port, '127.0.0.1')
 			client.on('error', () => {})
 			client.write(request)
 			let data = ''
@@ -395,6 +402,120 @@ describe('app gateway request targets', () => {
 			for (const target of ['/api//../admin', '/api/\\../admin', 'foo://h/\\admin/api/x', '/api/http:/../../admin']) {
 				expect(await send(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)).toBe('HTTP/1.1 302 Found')
 			}
+			// Paths that are whitelisted however an app reads them reach it as sent
+			const plainTargets = [
+				'/api/files/a%2Fb',
+				'/api/files/a%5Cb',
+				'/api/items/100%2525',
+				'/api/items/100%25252525',
+				'/api/x;session=1/y',
+				'/api/caf%C3%A9',
+				'/api/search/%3Fq',
+				'/api/%3Fq',
+				'/api/files/Track%20%231.mp3',
+				'/api/%23Favourites/1.jpg',
+				'/api/.hidden/...',
+				'/api/users',
+				'/api/files/My%20Docs%2FReport%20(1)%3B2.pdf;v=2',
+				'/api/proxy/https%3A%2F%2Fexample.com%2Fa%2520b%3Bc%2Fd%252Fe%253Bf.jpg',
+				'/api/proxy/https%3A%2F%2Fcdn.example%2Fresize%2Fhttps%253A%252F%252Fmedia.example%252FMy%252520Photos%252FParis%25253B%252520France%25252F2024.jpg%3Fcrop%3D1%3B2%3B3%3B4',
+			]
+			for (const target of plainTargets) {
+				expect(await send(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)).toBe('HTTP/1.1 200 OK')
+			}
+			for (const target of [
+				// A dot segment needs a login wherever the path leads
+				'/x/../api/x',
+				'/x/./../api/x',
+				'/api/../page',
+				'/api/x/../../page',
+				'/api/x/../y',
+				'/api/./x',
+				'/api/.',
+				// However the dot segment is written
+				'/x/%2e%2e/api/x',
+				'/api/.%2E/page',
+				'/api/..%2fpage',
+				'/api/x%2f..%2f..%2fpage',
+				'/api/..%5cpage',
+				'/api/%2e%2e%2fpage',
+				'/api/%252e%252e%252fpage',
+				'/api/%25252e%25252e/page',
+				'/api%2f..%2fpage',
+				'/api/..;/page',
+				'/api/..;x=1/page',
+				'/api;/../page',
+				'/api/..%3b/page',
+				'/api/%2e%2e;%2fpage',
+				'/api/..%3f',
+				'/api/..%23',
+				'/api/a%2fb/%2e%2e/%2e%2e/page',
+				'/api/a%5cb/%2e%2e/%2e%2e/page',
+				'/api/a%3bb%2fc/../../page',
+				// Nothing is left under the whitelisted path once an app has read it
+				'/api/;x',
+				'/api/%3bx',
+				'/api/%2f',
+				'/api/%5c',
+				'/api/;x%2fy',
+				'/api/;x%2fy%5cz',
+				// Escapes and characters only some apps understand
+				'/api/%u002e%u002e/page',
+				'/api/%25u002e%25u002e/page',
+				'/api/x%00/y',
+				'/api/x%09/y',
+				'/api/x%250a/y',
+				// More layers of escaping than the gateway reads through
+				`/api/x%${'25'.repeat(9)}41`,
+				`/api/x%${'25'.repeat(300)}41`,
+			]) {
+				expect(await send(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)).toBe('HTTP/1.1 302 Found')
+			}
+			// Blacklisted paths need a login however they are written
+			for (const target of [
+				'/api/users',
+				'/api/users/',
+				'/api/Users',
+				'/api/%75sers',
+				'/api/%55SERS',
+				'/api/%2575sers',
+				'/api//users',
+				'/api/users%2f',
+				'/api/%2fusers',
+				'/api/my%20keys',
+				'/api/admin/settings',
+				'/api/admin',
+				'/api/admin/',
+				'/api/ADMIN/settings',
+				'/api/%61dmin/settings',
+				'/api/admin%2fsettings',
+				'/api/admin%5csettings',
+				// Apps don't agree on where a `;` parameter ends
+				'/api/users;x=1',
+				'/api/x;y/z',
+				'/api/%3ba%252fb%2fadmin/settings',
+			]) {
+				expect(await send(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`, gatewayWithBlacklist)).toBe(
+					'HTTP/1.1 302 Found',
+				)
+			}
+			const plainTargetsWithBlacklist = ['/api/usersearch', '/api/administrator', '/api/files/a%2Fb']
+			for (const target of plainTargetsWithBlacklist) {
+				expect(await send(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`, gatewayWithBlacklist)).toBe(
+					'HTTP/1.1 200 OK',
+				)
+			}
+			// The same goes for WebSocket upgrades
+			expect(
+				await send(
+					'GET /x/../api/socket HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+				),
+			).toBe('HTTP/1.1 401 Unauthorized')
+			expect(
+				await send(
+					'GET /api/a%2fb/%2e%2e/%2e%2e/socket HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+				),
+			).toBe('HTTP/1.1 401 Unauthorized')
 			await send(
 				'GET //api/socket#/../../admin HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
 			)
@@ -406,11 +527,15 @@ describe('app gateway request targets', () => {
 				'/api/x',
 				'/api/[',
 				'/api/http://other/x',
+				...plainTargets,
+				...plainTargetsWithBlacklist,
 				'/api/socket',
 			])
 		} finally {
-			gateway.server.closeAllConnections()
-			await new Promise<void>((resolve) => gateway.server.close(() => resolve()))
+			for (const gateway of gateways) {
+				gateway.server.closeAllConnections()
+				await new Promise<void>((resolve) => gateway.server.close(() => resolve()))
+			}
 			upstream.closeAllConnections()
 			await new Promise<void>((resolve) => upstream.close(() => resolve()))
 		}
