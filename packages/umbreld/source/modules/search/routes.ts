@@ -68,6 +68,12 @@ export default router({
 		.input(z.object({excluded: z.boolean()}))
 		.mutation(({ctx, input}) => ctx.umbreld.search.setFilmsExcluded(input.excluded)),
 
+	// Whether the models read on a GPU: the owner's to see and to change
+	indexingOnGpu: privateProcedure.query(({ctx}) => ctx.umbreld.search.indexingOnGpu()),
+	setIndexingOnGpu: privateProcedure
+		.input(z.object({enabled: z.boolean()}))
+		.mutation(({ctx, input}) => ctx.umbreld.search.setIndexingOnGpu(input.enabled)),
+
 	// Exactly one of `path` (a virtual Files path) or `photoId`
 	insights: privateProcedureWithMembers
 		.input(z.union([z.object({path: text}), z.object({photoId: z.string().regex(/^[a-f0-9]{64}$/)})]))

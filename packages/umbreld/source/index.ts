@@ -98,6 +98,9 @@ type StoreSchema = {
 		// Whether the models leave alone the long videos that look like films
 		// and episodes: they do unless the owner has had them read those too
 		searchExcludeFilms?: boolean
+		// Whether the models read on a GPU where there is one: they do unless
+		// the owner has had them leave it alone
+		searchIndexingOnGpu?: boolean
 		staticIp?: Record<
 			string,
 			{
@@ -362,6 +365,7 @@ export default class Umbreld {
 		this.files.fileIndex.setModelWork((await this.store.get('settings.searchIndexing')) !== false)
 		this.files.fileIndex.setExcludedFolders((await this.store.get('settings.searchExcludedFolders')) ?? [])
 		this.files.fileIndex.setFilmsExcluded((await this.store.get('settings.searchExcludeFilms')) !== false)
+		this.files.fileIndex.setModelsOnGpu((await this.store.get('settings.searchIndexingOnGpu')) !== false)
 
 		// Initialise modules
 		await Promise.all([

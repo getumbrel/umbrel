@@ -400,6 +400,7 @@ export function createSettingsCatalog(
 				t('settings.search.status.analyzing'),
 				t('settings.search.excluded.title'),
 				t('settings.search.excluded.description'),
+				t('settings.search.use-gpu.title'),
 				...(['previews', 'embedding', 'faces', 'text', 'speech'] as const).map((kind) =>
 					t(`settings.search.kind.${kind}`),
 				),

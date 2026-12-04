@@ -437,6 +437,8 @@ export default class FileIndexEnrichment {
 	// #queueNoLongerExcluded)
 	#excludedFolders = '[]'
 	#excludedLookedAt = new Map<ModelWork, number>()
+	// Whether the models read on a GPU at all (see setModelsOnGpu)
+	#modelsOnGpu = true
 	// Whether speech is written down on a GPU when one is free (see #hear)
 	#speechOnGpu = true
 	// Whether speech has written anything down on the GPU in this turn of its
@@ -645,6 +647,23 @@ export default class FileIndexEnrichment {
 		this.#filmsExcluded = excluded
 		this.#filmsLookedAt.clear()
 		this.kick()
+	}
+
+	// Whether the models read on a GPU where there is one: they do unless the
+	// owner has had them leave it alone, for other things to have it to
+	// themselves or for the quiet. Kept off it, the model that reads photos
+	// reads on the CPU (see #haveSearchModelOn) and speech is written down
+	// there (see #gpuForSpeech), each several times as slowly.
+	setModelsOnGpu(allowed: boolean) {
+		if (allowed === this.#modelsOnGpu) return
+		this.#modelsOnGpu = allowed
+		this.logger.log(`The models that read the library ${allowed ? 'read on a GPU again' : 'leave the GPU alone'}`)
+		// The model that reads photos stays on the GPU for a while after its
+		// turn (see #endModelTurn): not one that is to leave it. With a turn,
+		// it leaves before the next thing it reads (see #onSearchModel).
+		if (!allowed && !this.#modelTurns.has('embedding')) void this.#haveSearchModelOn('cpu')
+		// Speech that waits for the cores may have the GPU after all
+		this.#giveCpuTurn()
 	}
 
 	async enableThumbnailVariants(variants: readonly ThumbnailVariant[]) {
@@ -1474,6 +1493,8 @@ export default class FileIndexEnrichment {
 	// Has the model that reads photos read on the GPU or on the CPU from here
 	// on: its service is told which as it starts (see its unit)
 	async #haveSearchModelOn(on: 'gpu' | 'cpu') {
+		// Kept off the GPU, it reads on the CPU however much room there is
+		if (!this.#modelsOnGpu) on = 'cpu'
 		if (this.#searchModelOn === on) return
 		const tell = (on: 'gpu' | 'cpu') =>
 			writeFile(SEARCH_MODEL_ENVIRONMENT, on === 'cpu' ? 'UMBREL_SEARCH_MODEL_ON=cpu\n' : '')
@@ -1708,6 +1729,8 @@ export default class FileIndexEnrichment {
 	// 5's is not one) or is short of memory, it takes its turn at the cores like
 	// the other models.
 	async #onSearchModel<T>(read: () => Promise<T>) {
+		// Kept off the GPU part of the way through a video, it reads the rest on the CPU
+		if (!this.#modelsOnGpu) await this.#haveSearchModelOn('cpu')
 		this.#searchModelReadsOn = await this.#embeddings.searchModelOn(this.#embeddingAbort.signal)
 		return this.#searchModelReadsOn === 'gpu' ? read() : this.#onEveryCore(read)
 	}
@@ -2092,6 +2115,7 @@ export default class FileIndexEnrichment {
 		// Short of memory, speech is written down on the CPU, where its models
 		// take a third of what they do on a GPU that shares the device's memory.
 		return (
+			this.#modelsOnGpu &&
 			this.#speechOnGpu &&
 			!this.#stopping &&
 			!this.#modelsNarrow &&

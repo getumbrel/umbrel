@@ -158,6 +158,22 @@ export default class Search {
 		return excluded
 	}
 
+	// Whether the models read the library on a GPU where the device has one
+	// they can use: they do unless the owner has had them leave it alone, to
+	// keep it for other things or to keep it quiet. They read on the CPU
+	// then, which takes several times as long. What they have read is the
+	// same either way. It is one GPU for the whole device, and the owner's
+	// to give or keep.
+	async indexingOnGpu() {
+		return (await this.#umbreld.store.get('settings.searchIndexingOnGpu')) !== false
+	}
+
+	async setIndexingOnGpu(enabled: boolean) {
+		await this.#umbreld.store.set('settings.searchIndexingOnGpu', enabled)
+		this.#umbreld.files.fileIndex.setModelsOnGpu(enabled)
+		return enabled
+	}
+
 	async #watchMemory() {
 		const {waitingForMemorySince, noRoomForModels} = await this.#umbreld.files.fileIndex.photosSearch(OWNER_USER_ID, {
 			type: 'status',

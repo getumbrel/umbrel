@@ -238,6 +238,7 @@ export default class FileIndex {
 				this.#notifyFor(worker, generation, 'setExcludedFolders', [this.#excludedFolders])
 			}
 			if (!this.#filmsExcluded) this.#notifyFor(worker, generation, 'setFilmsExcluded', [false])
+			if (!this.#modelsOnGpu) this.#notifyFor(worker, generation, 'setModelsOnGpu', [false])
 			if (this.#backgroundReconciliationStarted) {
 				this.#notifyFor(worker, generation, 'startBackgroundReconciliation', [])
 			}
@@ -410,6 +411,14 @@ export default class FileIndex {
 	setFilmsExcluded(excluded: boolean) {
 		this.#filmsExcluded = excluded
 		if (this.#workerReady) this.#notify('setFilmsExcluded', [excluded])
+	}
+
+	// Whether the models read on a GPU. A worker that starts later is told as
+	// it starts.
+	#modelsOnGpu = true
+	setModelsOnGpu(allowed: boolean) {
+		this.#modelsOnGpu = allowed
+		if (this.#workerReady) this.#notify('setModelsOnGpu', [allowed])
 	}
 
 	scheduleFullReconciliation(reason: string) {

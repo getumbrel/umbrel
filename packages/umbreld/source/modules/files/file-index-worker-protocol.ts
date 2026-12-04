@@ -84,6 +84,7 @@ export type FileIndexNotificationMethod =
 	| 'setModelWork'
 	| 'setExcludedFolders'
 	| 'setFilmsExcluded'
+	| 'setModelsOnGpu'
 	| 'scheduleFullReconciliation'
 
 export type FileIndexWorkerRequest = {

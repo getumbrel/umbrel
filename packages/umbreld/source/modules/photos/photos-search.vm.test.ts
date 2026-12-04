@@ -883,6 +883,9 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		// Whether films are left out is the owner's to see and to change
 		await expect(umbreld.client.search.filmsExcluded.query()).rejects.toThrow('owner')
 		await expect(umbreld.client.search.setFilmsExcluded.mutate({excluded: false})).rejects.toThrow('owner')
+		// ... and so is whether the models read on a GPU
+		await expect(umbreld.client.search.indexingOnGpu.query()).rejects.toThrow('owner')
+		await expect(umbreld.client.search.setIndexingOnGpu.mutate({enabled: false})).rejects.toThrow('owner')
 		// ... and an agent, which is let in as the owner, does not find it
 		const asOwner = await askAgent('umbrellas')
 		expect(asOwner.files.length).toBeGreaterThan(0)
@@ -914,6 +917,48 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		expect(await umbreld.client.photos.people.list.query({hidden: true})).toMatchObject([
 			{id: personId, name: 'Eileen', isHidden: true},
 		])
+	})
+
+	test('reads on the CPU once the owner has the models leave the GPU alone, through a restart too', async () => {
+		// What the model that reads photos is told to read on as it starts
+		const told = async () =>
+			(await umbreld.vm.sshAsRoot('cat /run/umbrel-embeddings-index.env 2>/dev/null || true')).trim()
+
+		// The models read on a GPU where there is one, until the owner says otherwise
+		expect(await umbreld.client.search.indexingOnGpu.query()).toBe(true)
+		expect(await umbreld.client.search.setIndexingOnGpu.mutate({enabled: false})).toBe(false)
+		expect(await umbreld.client.search.indexingOnGpu.query()).toBe(false)
+
+		// The model that reads photos is told to read on the CPU ...
+		await pRetry(async () => expect(await told()).toBe('UMBREL_SEARCH_MODEL_ON=cpu'), whenRead)
+
+		// ... where a photo that arrives is read like any other
+		const before = (await umbreld.client.search.indexing.query()).progress.embedding
+		await umbreld.vm.sshAsRoot(`
+			cd '${directory()}'
+			convert -size 1200x900 xc:white -fill purple -draw 'rectangle 350,200 850,700' picture-four.png
+			chown 1000:1000 picture-four.png
+		`)
+		await pRetry(async () => {
+			const {embedding} = (await umbreld.client.search.indexing.query()).progress
+			expect(embedding.total).toBeGreaterThan(before.total)
+			expect(embedding.completed).toBe(embedding.total)
+			expect(await search('a purple square')).toContain('picture-four.png')
+		}, whenRead)
+
+		// Restarted, the device has nothing left of what the model was told.
+		// The owner's choice is kept, and the model is told again as umbrelOS
+		// starts, before there is anything for it to read.
+		await umbreld.vm.powerOff()
+		await umbreld.vm.powerOn()
+		expect(await umbreld.client.search.indexingOnGpu.query()).toBe(false)
+		await pRetry(async () => expect(await told()).toBe('UMBREL_SEARCH_MODEL_ON=cpu'), whenRead)
+		// Search is answering again
+		await pRetry(async () => expect(await search('picture-four')).toEqual(['picture-four.png']), whenRead)
+
+		// The GPU is the models' again once the owner says so
+		expect(await umbreld.client.search.setIndexingOnGpu.mutate({enabled: true})).toBe(true)
+		expect(await umbreld.client.search.indexingOnGpu.query()).toBe(true)
 	})
 
 	test('reads films like any other video once the owner has them no longer left out', async () => {

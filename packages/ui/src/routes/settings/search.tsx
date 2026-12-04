@@ -62,6 +62,16 @@ export default function SearchDrawerOrDialog() {
 	// Shown as asked for while it is saved. Left out until the owner says otherwise.
 	const filmsExcluded = setFilmsExcluded.isPending ? setFilmsExcluded.variables.excluded : (filmsExcludedQ.data ?? true)
 
+	// Whether the models use the GPU is one setting for the whole device too, on a device that has one
+	const hasGpu = (trpcReact.hardware.gpu.getInfo.useQuery(undefined, {enabled: isOwner}).data?.gpus.length ?? 0) > 0
+	const onGpuQ = trpcReact.search.indexingOnGpu.useQuery(undefined, {enabled: isOwner})
+	const setOnGpu = trpcReact.search.setIndexingOnGpu.useMutation({
+		onSuccess: (onGpu) => utils.search.indexingOnGpu.setData(undefined, onGpu),
+		onError: () => toast.error(t('settings.search.use-gpu.failed'), {area: 'settings'}),
+	})
+	// Shown as asked for while it is saved. Used until the owner says otherwise.
+	const onGpu = setOnGpu.isPending ? setOnGpu.variables.enabled : (onGpuQ.data ?? true)
+
 	const status = statusQ.data
 	const indexing = indexingQ.data
 	const excluded = excludedQ.data ?? []
@@ -218,6 +228,23 @@ export default function SearchDrawerOrDialog() {
 									checked={filmsExcluded}
 									onCheckedChange={(excluded) => setFilmsExcluded.mutate({excluded})}
 									disabled={!filmsExcludedQ.isSuccess || setFilmsExcluded.isPending}
+								/>
+							</label>
+						)}
+
+						{/* Whether the models use the GPU */}
+						{isOwner && hasGpu && !namesOnly && (
+							<label className='flex items-start gap-x-4 rounded-12 bg-white/6 p-4'>
+								<div className='min-w-0 flex-1'>
+									<h3 className='text-15 leading-tight font-medium -tracking-2'>
+										{t('settings.search.use-gpu.title')}
+									</h3>
+									<p className='mt-1 text-13 leading-snug text-white/50'>{t('settings.search.use-gpu.description')}</p>
+								</div>
+								<Switch
+									checked={onGpu}
+									onCheckedChange={(enabled) => setOnGpu.mutate({enabled})}
+									disabled={!onGpuQ.isSuccess || setOnGpu.isPending}
 								/>
 							</label>
 						)}

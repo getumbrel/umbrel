@@ -404,6 +404,9 @@ function notification(method: FileIndexNotificationMethod, args: unknown[]) {
 		case 'setFilmsExcluded':
 			index.setFilmsExcluded(args[0] !== false)
 			return
+		case 'setModelsOnGpu':
+			index.setModelsOnGpu(args[0] !== false)
+			return
 		case 'scheduleFullReconciliation':
 			index.scheduleFullReconciliation(stringArg(args))
 	}

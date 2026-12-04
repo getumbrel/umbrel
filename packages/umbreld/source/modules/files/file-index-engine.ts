@@ -970,6 +970,11 @@ export default class FileIndexEngine {
 		this.#enrichment.setFilmsExcluded(excluded)
 	}
 
+	// Whether the models read on a GPU (see FileIndexEnrichment#setModelsOnGpu)
+	setModelsOnGpu(allowed: boolean) {
+		this.#enrichment.setModelsOnGpu(allowed)
+	}
+
 	startBackgroundReconciliation() {
 		if (!this.#started || this.#stopping) return
 		this.#enrichment.startBackground()
