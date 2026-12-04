@@ -37,9 +37,9 @@ export function TokenIcon({token, className, size = 14}: {token: SearchToken; cl
 // The same device artwork the sidebar shows for this source
 function SearchSourceIcon({id, size}: {id: string; size: number}) {
 	const {sources} = usePhotoSources()
-	const type = sources.find((source) => source.id === id)?.type
-	if (!type) return null
-	return <SourceIcon type={type} size={size} />
+	const source = sources.find((source) => source.id === id)
+	if (!source) return null
+	return <SourceIcon type={source.type} accountId={source.accountId} size={size} />
 }
 
 // The person's own face; a quiet circle until the people list has it

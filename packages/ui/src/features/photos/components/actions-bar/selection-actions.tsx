@@ -15,6 +15,8 @@ import {PillButton, PillButtonGroup, PillButtonGroupItem} from '@/components/ui/
 import {toast} from '@/components/ui/toast'
 import {useListing} from '@/features/photos/components/listing/use-listing'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
+import {AlbumMenuLabel} from '@/features/photos/components/sharing/album-menu-label'
+import {useKeptNotice, useNotRemovedNotice} from '@/features/photos/components/sharing/use-shared-items'
 import {useDownloadItems, useItemActions} from '@/features/photos/hooks/use-items'
 import {useAlbumActions, useAlbums} from '@/features/photos/hooks/use-library'
 import {usePeopleActions} from '@/features/photos/hooks/use-people'
@@ -49,6 +51,8 @@ export function SelectionActions({inDeleted}: {inDeleted: boolean}) {
 	const download = useDownloadItems()
 	const {addToAlbum, removeFromAlbum} = useAlbumActions()
 	const {data: albums} = useAlbums({enabled: !inDeleted && !albumId})
+	const keptNotice = useKeptNotice()
+	const notRemoved = useNotRemovedNotice()
 	// The selected items themselves, from the list on screen (the same query,
 	// so nothing is fetched twice), for what favoriting them should do
 	const {items} = useListing()
@@ -79,14 +83,22 @@ export function SelectionActions({inDeleted}: {inDeleted: boolean}) {
 				done()
 			})
 			.catch(failed)
-	const removeFromThisAlbum = () => removeFromAlbum({id: albumId!, ids: list()}).then(done).catch(failed)
+	const removeFromThisAlbum = () =>
+		removeFromAlbum({id: albumId!, ids: list()})
+			.then(({stayed}) => {
+				done()
+				notRemoved(stayed)
+			})
+			.catch(failed)
 	// A delete or a restore carries on past what the server cannot move (a
 	// photo in a read-only cloud folder, say): done all the same, and told how
 	// many were left where they were
 	const leftBehind = (failed: string[]) =>
 		formatNumberI18n({n: failed.length, showDecimals: false, locale: i18n.language})
-	const notDeleted = ({failed}: {failed: string[]}) => {
+	const notDeleted = ({failed, kept = 0}: {failed: string[]; kept?: number}) => {
 		done()
+		// Delete is of one's own photos: what others share stays, and is said to
+		keptNotice(kept)
 		if (failed.length === 0) return
 		toast.error(t('photos-selection.not-deleted', {count: failed.length, formattedCount: leftBehind(failed)}), {
 			area: 'photos',
@@ -161,7 +173,7 @@ export function SelectionActions({inDeleted}: {inDeleted: boolean}) {
 						{albums && albums.length > 0 && <DropdownMenuSeparator />}
 						{albums?.map((album) => (
 							<DropdownMenuItem key={album.id} onSelect={() => add(album.id, album.name)}>
-								{album.name}
+								<AlbumMenuLabel album={album} />
 							</DropdownMenuItem>
 						))}
 					</DropdownMenuContent>

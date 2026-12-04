@@ -126,7 +126,10 @@ export function photoLibraryCte(targetHashCount = 0, stages: string[] = []) {
 			media_metadata.altitude, media_metadata.user_comment, media_metadata.search_text,
 			substr(entries.relative_path, 1, length(entries.relative_path) - length(entries.name))
 				AS live_fallback_parent,
-			${LIVE_FALLBACK_STEM_SQL} AS live_fallback_stem
+			${LIVE_FALLBACK_STEM_SQL} AS live_fallback_stem,
+			-- An account's own rows. What others share with it is added from
+			-- theirs (see PhotosReadModel.refreshShared).
+			NULL AS shared_owner_id
 		${indexedFromSql}
 		${targeted ? 'JOIN media_metadata ON media_metadata.content_id = entries.content_id' : ''}
 		WHERE media_metadata.state = 'ready' AND index_roots.owner_id = ${accountSql} AND index_roots.kind IN ('home', 'trash')

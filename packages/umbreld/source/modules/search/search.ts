@@ -5,6 +5,7 @@ import {embedQuery, embeddingsAvailable, romanise} from '../files/embeddings.ts'
 import {modelsDirectory, modelsInstalled} from '../files/models.ts'
 import {videoStill} from '../files/file-index-enrichment.ts'
 import type {File} from '../files/files.ts'
+import {lookupMimeType} from '../files/mime.ts'
 import {readableKind} from '../files/readable.ts'
 import type {PhotoFilter} from '../photos/types.ts'
 import {photoKind} from '../photos/types.ts'
@@ -12,15 +13,16 @@ import {photoKind} from '../photos/types.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import {NEAR, nameMatches, nameStrength} from './names.ts'
 import {asTyped, leftOf, readWords, typedWords, type Read} from './query.ts'
-import type {
-	SearchFound,
-	SearchInsights,
-	SearchResponse,
-	SearchResult,
-	SearchResultKind,
-	SearchScope,
-	SearchStatus,
-	SearchIndexing,
+import {
+	SHARED_PHOTO_PATH_PREFIX,
+	type SearchFound,
+	type SearchInsights,
+	type SearchResponse,
+	type SearchResult,
+	type SearchResultKind,
+	type SearchScope,
+	type SearchStatus,
+	type SearchIndexing,
 } from './types.ts'
 
 // A still of a video at a moment a search found in it is this many pixels
@@ -249,7 +251,9 @@ export default class Search {
 			found.slice(cursor, cursor + limit).map(async ({path, file, result}, index) => ({
 				...this.#result({
 					...result,
-					file: file ?? (await files.statusOf(path, accountId)),
+					// A photo someone else shares is no file of the one searching:
+					// Photos found it as theirs to see, and Files is not asked
+					file: file ?? (result.shared ? sharedPhotoFile(path, result.shared) : await files.statusOf(path, accountId)),
 				}),
 				// How far down the list a result is stands for how well it matched
 				score: Number((1 - (cursor + index) / found.length).toFixed(4)),
@@ -462,8 +466,9 @@ export default class Search {
 							startMs: hit.atMs,
 							...(hit.endMs === undefined ? {} : {endMs: hit.endMs}),
 							...(photo?.durationMs === undefined ? {} : {durationMs: photo.durationMs}),
-							// Named by when the file last changed, so a changed file's still is another URL
-							...(what === 'video'
+							// Named by when the file last changed, so a changed file's still is another URL.
+							// There is none of a video someone else shares, which has no path to ask by.
+							...(what === 'video' && !file.path.startsWith(SHARED_PHOTO_PATH_PREFIX)
 								? {
 										thumbnail: `/api/search/moment/${file.modified}.jpg?path=${encodeURIComponent(file.path)}&t=${hit.atMs}`,
 									}
@@ -497,6 +502,13 @@ export default class Search {
 			}
 		})) as Buffer
 	}
+}
+
+// A photo someone else shares as a search result names it: with what there
+// is to say of its file, nothing that can be done to it as one, and its
+// Photos id where its path would be
+function sharedPhotoFile(path: string, {name, size, modified}: NonNullable<SearchFound['shared']>): File {
+	return {name, path, type: lookupMimeType(name) || 'application/octet-stream', size, modified, operations: []}
 }
 
 function kind(name: string): SearchResultKind {

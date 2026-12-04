@@ -16,9 +16,16 @@ import {contextMenuClasses} from '@/components/ui/shared/menu'
 import {toast} from '@/components/ui/toast'
 import {SELECT_CIRCLE} from '@/features/photos/components/listing/item-tile'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
+import {AlbumMenuLabel} from '@/features/photos/components/sharing/album-menu-label'
+import {
+	useKeptNotice,
+	useNotRemovedNotice,
+	useSaveToLibrary,
+} from '@/features/photos/components/sharing/use-shared-items'
 import {useDownloadItems, useItemActions, type Item} from '@/features/photos/hooks/use-items'
 import {useAlbumActions, useAlbums} from '@/features/photos/hooks/use-library'
 import {usePeopleActions} from '@/features/photos/hooks/use-people'
+import {isOwnAlbum, useMe} from '@/features/photos/hooks/use-sharing'
 import type {SearchMoment} from '@/features/search/types'
 import {useConfirmation} from '@/providers/confirmation/use-confirmation'
 import {useLinkToDialog} from '@/utils/dialog'
@@ -74,7 +81,14 @@ export function TileLayer({
 	const selection = usePhotosSelection()
 	const {albumId, personId} = useParams()
 	const {setPersonCover, removeFromPerson} = usePeopleActions()
-	const {data: albums} = useAlbums({enabled: !inDeleted && !albumId})
+	const {data: albums} = useAlbums({enabled: !inDeleted})
+	// An album someone else shares is theirs to choose the cover of
+	const me = useMe()
+	const shownAlbum = albumId ? albums?.find((album) => album.id === albumId) : undefined
+	const ownsAlbum = !albumId || (shownAlbum !== undefined && isOwnAlbum(shownAlbum, me))
+	const {save: saveToLibrary} = useSaveToLibrary()
+	const kept = useKeptNotice()
+	const notRemoved = useNotRemovedNotice()
 	// The tile the context menu is about
 	const [target, setTarget] = useState<Item | null>(null)
 	// … and the items its actions apply to: the selection, when it is one of them
@@ -227,7 +241,7 @@ export function TileLayer({
 							{albumId ? (
 								<>
 									{/* The cover is one item's; the whole selection has no single face */}
-									{ids.length === 1 && (
+									{ids.length === 1 && ownsAlbum && (
 										<ContextMenuItem
 											onClick={() =>
 												act(
@@ -240,7 +254,9 @@ export function TileLayer({
 											{t('photos-item.set-cover')}
 										</ContextMenuItem>
 									)}
-									<ContextMenuItem onClick={() => act(removeFromAlbum({id: albumId, ids}))}>
+									<ContextMenuItem
+										onClick={() => act(removeFromAlbum({id: albumId, ids}).then(({stayed}) => notRemoved(stayed)))}
+									>
 										{t('photos-item.remove-from-album')}
 									</ContextMenuItem>
 								</>
@@ -252,7 +268,7 @@ export function TileLayer({
 										{albums && albums.length > 0 && <ContextMenuSeparator />}
 										{albums?.map((album) => (
 											<ContextMenuItem key={album.id} onClick={() => add(album)}>
-												{album.name}
+												<AlbumMenuLabel album={album} />
 											</ContextMenuItem>
 										))}
 									</ContextMenuSubContent>
@@ -260,12 +276,21 @@ export function TileLayer({
 							)}
 							<ContextMenuItem onClick={() => act(download(ids))}>{t('photos-item.download')}</ContextMenuItem>
 							<ContextMenuSeparator />
-							<ContextMenuItem
-								className={contextMenuClasses.item.rootDestructive}
-								onClick={() => act(deleteItems({ids}))}
-							>
-								{t('photos-item.delete')}
-							</ContextMenuItem>
+							{/* Someone else's photo is not this account's to delete: it has a
+							    copy of its own to take instead. (Of a selection, its own are
+							    deleted and how many others were kept is said.) */}
+							{ids.length === 1 && target.sharedBy ? (
+								<ContextMenuItem onClick={() => void saveToLibrary(target.id)}>
+									{t('photos-sharing.save-to-library')}
+								</ContextMenuItem>
+							) : (
+								<ContextMenuItem
+									className={contextMenuClasses.item.rootDestructive}
+									onClick={() => act(deleteItems({ids}).then((result) => kept(result.kept)))}
+								>
+									{t('photos-item.delete')}
+								</ContextMenuItem>
+							)}
 						</>
 					))}
 			</ContextMenuContent>

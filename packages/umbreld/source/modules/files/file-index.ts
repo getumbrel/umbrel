@@ -25,12 +25,15 @@ import type {
 	PhotoIndexingState,
 	PhotoItemDetail,
 	PhotoItem,
+	PhotoLibrarySharing,
 	PhotoPerson,
 	PhotoPersonSuggestion,
 	PhotoScopeMode,
+	PhotoSharingChange,
 	PhotoSource,
 	PhotoSummary,
 } from '../photos/types.ts'
+import type {ResolvedItem} from '../photos/repository.ts'
 import {
 	deserializeError,
 	type FileIndexNotificationMethod,
@@ -556,8 +559,8 @@ export default class FileIndex {
 		return this.#request<boolean>('initializePhotos', [accountId])
 	}
 
-	async photosSummary(accountId: string) {
-		return this.#request<PhotoSummary>('photosSummary', [accountId])
+	async photosSummary(accountId: string, mine = false) {
+		return this.#request<PhotoSummary>('photosSummary', [accountId, mine])
 	}
 
 	async photosIndexingState(accountId: string) {
@@ -594,7 +597,7 @@ export default class FileIndex {
 	}
 
 	async photosResolveItems(accountId: string, ids: string[]) {
-		return this.#request<Array<{id: string; path: string; modifiedMs: number}>>('photosResolveItems', [accountId, ids])
+		return this.#request<ResolvedItem[]>('photosResolveItems', [accountId, ids])
 	}
 
 	async photosResolveItemFiles(accountId: string, ids: string[] | undefined, rootKind: 'home' | 'trash') {
@@ -606,7 +609,7 @@ export default class FileIndex {
 	}
 
 	async photosResolveLiveCompanion(accountId: string, id: string) {
-		return this.#request<{id: string; path: string} | undefined>('photosResolveLiveCompanion', [accountId, id])
+		return this.#request<ResolvedItem | undefined>('photosResolveLiveCompanion', [accountId, id])
 	}
 
 	async photosListAlbums(accountId: string) {
@@ -647,6 +650,26 @@ export default class FileIndex {
 
 	async photosRemoveAlbumItems(accountId: string, id: string, ids: string[]) {
 		return this.#request<number>('photosRemoveAlbumItems', [accountId, id, ids])
+	}
+
+	async photosChangeSharing(accountId: string, change: PhotoSharingChange) {
+		return this.#request<boolean>('photosChangeSharing', [accountId, change])
+	}
+
+	async photosLibrarySharing(accountId: string) {
+		return this.#request<PhotoLibrarySharing>('photosLibrarySharing', [accountId])
+	}
+
+	async photosAccountSharing(accountId: string) {
+		return this.#request<{albums: number; libraries: number}>('photosAccountSharing', [accountId])
+	}
+
+	async photosAddAccount(accountId: string) {
+		return this.#request<number>('photosAddAccount', [accountId])
+	}
+
+	async photosPruneSharingAccounts(accountIds: string[]) {
+		return this.#request<boolean>('photosPruneSharingAccounts', [accountIds])
 	}
 
 	async photosListSources(accountId: string) {

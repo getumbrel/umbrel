@@ -15,6 +15,8 @@ export function sourceTypeLabel(type: SourceType, t: TFunction): string {
 			return t('photos-source.type-iphone')
 		case 'android':
 			return t('photos-source.type-android')
+		case 'account':
+			return t('photos-source.type-account')
 	}
 }
 

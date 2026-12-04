@@ -23,11 +23,12 @@ import {LevelStage} from '@/features/photos/components/timeline-cards/level-stag
 import {useLibraryLevels} from '@/features/photos/components/timeline-cards/use-library-levels'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {isCollectionSection, isFilterSection, sectionPath} from '@/features/photos/constants'
-import {listKey} from '@/features/photos/hooks/use-items'
+import {sansMine} from '@/features/photos/hooks/use-items'
 import {useAlbums, useLibraryStatus} from '@/features/photos/hooks/use-library'
 import {usePerson} from '@/features/photos/hooks/use-people'
 import {usePhotoSources} from '@/features/photos/hooks/use-photo-sources'
 import {useSearchNote} from '@/features/photos/hooks/use-search'
+import {useAccounts} from '@/features/photos/hooks/use-sharing'
 import {useUpload} from '@/features/photos/hooks/use-upload'
 import {SearchChips} from '@/features/search/search-chips'
 import {trpcReact} from '@/trpc/trpc'
@@ -60,6 +61,7 @@ function Timeline() {
 		moments,
 		answer,
 		pending,
+		held,
 		understood,
 	} = useListing({
 		enabled: libraryQueryable,
@@ -82,10 +84,26 @@ function Timeline() {
 	// answer is awaited the list shown is still the one before it, so the grid
 	// keeps describing that one (its key, its filter, its count) and is only
 	// replaced once, when the answer lands.
-	const described = {listKey: ranked ? 'ranked' : listKey(filter), filter, total}
+	// A timeline narrowed to its owner's photos, or widened again to what
+	// others share into it (see useOnlyMine), is one list as well: the grid
+	// stays, the photos both hold stay where they are, and the place in time
+	// that was on screen still is (see "Whose photos" in TimelineGrid). The
+	// list before is held up until the other arrives, and the grid describes
+	// that one until then.
+	const described = {listKey: ranked ? 'ranked' : sansMine(filter), filter, total}
 	const settled = useRef(described)
-	if (!pending) settled.current = described
-	const grid = pending ? settled.current : described
+	const reowning = held && settled.current.listKey === described.listKey
+	if (!pending && !reowning) settled.current = described
+	const grid = pending || reowning ? settled.current : described
+	// … unless what is on screen is a stretch of the timeline a jump put there
+	// (see use-seek.ts): that is the other list's own, with nothing to carry
+	// across, and the grid opens anew like any other list's
+	const {tail} = usePhotosView()
+	const opened = useRef({mine: filter.mine, times: 0})
+	if (opened.current.mine !== filter.mine) {
+		opened.current = {mine: filter.mine, times: opened.current.times + (tail ? 1 : 0)}
+	}
+	const gridKey = `${grid.listKey}:${opened.current.times}`
 	// The Library itself is three levels of one timeline: its years and its
 	// months as cards, and this grid as its days (see LevelStage). The list is
 	// held here whichever is up, so the count, the lightbox and a grid come
@@ -126,7 +144,7 @@ function Timeline() {
 						filter={grid.filter}
 						grid={({key, arriveAt, arriveBy, onReady}) => (
 							<TimelineGrid
-								key={`${grid.listKey}:${key}`}
+								key={`${gridKey}:${key}`}
 								{...gridProps}
 								frame={frame}
 								arriveAt={arriveAt}
@@ -136,7 +154,7 @@ function Timeline() {
 						)}
 					/>
 				) : (
-					<TimelineGrid key={grid.listKey} {...gridProps} frame={frame} />
+					<TimelineGrid key={gridKey} {...gridProps} frame={frame} />
 				)
 			}
 		</ListingSurface>
@@ -188,6 +206,7 @@ function Empty({understood, frame}: {understood: Listing['understood']; frame: F
 	const navigate = useNavigate()
 	const linkToDialog = useLinkToDialog()
 	const {sources} = usePhotoSources()
+	const {account} = useAccounts()
 	const isTouch = useIsTouchDevice()
 	// An album or source with nothing in it, as opposed to a search that finds
 	// nothing there — from the route, not the filter (a search token also
@@ -280,6 +299,8 @@ function Empty({understood, frame}: {understood: Listing['understood']; frame: F
 			description = t('photos-empty.source-iphone-description')
 		} else if (source.type === 'android') {
 			description = t('photos-empty.source-android-description')
+		} else if (source.type === 'account') {
+			description = t('photos-empty.source-account-description', {name: account(source.accountId ?? '').name})
 		} else {
 			description = t('photos-empty.source-umbrel-description')
 			actions = <UploadPill />

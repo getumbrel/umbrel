@@ -3,7 +3,7 @@ import z from 'zod'
 
 import {NativeSessionRequiredError, type Principal} from '../auth/auth.ts'
 import type {Context} from '../server/trpc/context.ts'
-import {privateProcedureWithMembers, router} from '../server/trpc/trpc.ts'
+import {privateProcedure, privateProcedureWithMembers, router} from '../server/trpc/trpc.ts'
 
 import type {PeopleChange} from './people.ts'
 
@@ -64,6 +64,7 @@ export const filterSchema = z.object({
 	subKind: z.enum(PHOTO_SUB_KINDS).optional(),
 	favorite: z.boolean().optional(),
 	deleted: z.boolean().optional(),
+	mine: z.boolean().optional(),
 	sourceIds: z.array(z.string()).optional(),
 	albumIds: z.array(z.string()).optional(),
 	personIds: z.array(z.string()).optional(),
@@ -87,6 +88,23 @@ const changePeople = async (context: Context, change: PeopleChange) => {
 	if (!(await context.umbreld.photos.changePeople(accountId(context), change))) {
 		throw new TRPCError({code: 'NOT_FOUND'})
 	}
+}
+
+// A change to who something is shared with, which is to nothing when it changes nothing
+const changeSharing = async (
+	context: Context,
+	change: Parameters<Context['umbreld']['photos']['changeSharing']>[1],
+) => {
+	let changed
+	try {
+		changed = await context.umbreld.photos.changeSharing(accountId(context), change)
+	} catch (error) {
+		if (error instanceof Error && error.message === '[photos-account-not-found]') {
+			throw new TRPCError({code: 'BAD_REQUEST', message: 'No such account to share with'})
+		}
+		throw error
+	}
+	if (!changed) throw new TRPCError({code: 'NOT_FOUND'})
 }
 
 export default router({
@@ -137,7 +155,31 @@ export default router({
 	backupSources: privateProcedureWithMembers.query(({ctx}) => ctx.umbreld.photos.backupSources(accountId(ctx))),
 
 	library: router({
-		summary: privateProcedureWithMembers.query(({ctx}) => ctx.umbreld.photos.summary(accountId(ctx))),
+		// With `mine`, of the account's own alone, without what others share with it
+		summary: privateProcedureWithMembers
+			.input(z.object({mine: z.boolean().default(false)}).default({}))
+			.query(({ctx, input}) => ctx.umbreld.photos.summary(accountId(ctx), input.mine)),
+		// Who the account shares its whole library with, and who shares theirs with it
+		sharing: privateProcedureWithMembers.query(({ctx}) => ctx.umbreld.photos.librarySharing(accountId(ctx))),
+		// Everything that is the account's own, less what is deleted, joins the
+		// library of the one it is shared with, and nothing that was shared
+		// with the account itself
+		share: privateProcedureWithMembers
+			.input(z.object({accountId: z.string()}))
+			.mutation(({ctx, input}) => changeSharing(ctx, {type: 'shareLibrary', ...input})),
+		unshare: privateProcedureWithMembers
+			.input(z.object({accountId: z.string()}))
+			.mutation(({ctx, input}) => changeSharing(ctx, {type: 'unshareLibrary', ...input})),
+		// Gives up the library `ownerId` shares with the account, until they share it again
+		leave: privateProcedureWithMembers
+			.input(z.object({ownerId: z.string()}))
+			.mutation(({ctx, input}) => changeSharing(ctx, {type: 'leaveLibrary', ...input})),
+		// For the dialog that deletes an account: what the others lose with it.
+		// Only how much of it there is, which is all its owner is told of what
+		// anyone else shares.
+		accountSharing: privateProcedure
+			.input(z.object({userId: z.string()}))
+			.query(({ctx, input}) => ctx.umbreld.photos.accountSharing(input.userId)),
 		status: privateProcedureWithMembers.query(({ctx}) => ctx.umbreld.photos.indexingState(accountId(ctx))),
 	}),
 
@@ -257,6 +299,31 @@ export default router({
 		removeItems: privateProcedureWithMembers
 			.input(ids.extend({id: z.string()}))
 			.mutation(({ctx, input}) => ctx.umbreld.photos.removeAlbumItems(accountId(ctx), input.id, input.ids)),
+		// Sharing an album, which only its owner does. Everyone it is shared
+		// with sees it among their albums and what is in it in their library,
+		// and can add to it.
+		share: privateProcedureWithMembers
+			.input(z.object({id: z.string(), accountId: z.string()}))
+			.mutation(({ctx, input}) =>
+				changeSharing(ctx, {type: 'shareAlbum', albumId: input.id, accountId: input.accountId}),
+			),
+		unshare: privateProcedureWithMembers
+			.input(z.object({id: z.string(), accountId: z.string()}))
+			.mutation(({ctx, input}) =>
+				changeSharing(ctx, {type: 'unshareAlbum', albumId: input.id, accountId: input.accountId}),
+			),
+		// With every account there is, and each one made from now on. Turned
+		// off, whoever it is shared with stays until they are taken out.
+		setEveryone: privateProcedureWithMembers
+			.input(z.object({id: z.string(), everyone: z.boolean()}))
+			.mutation(({ctx, input}) =>
+				changeSharing(ctx, {type: 'setAlbumEveryone', albumId: input.id, everyone: input.everyone}),
+			),
+		// Gives up an album someone else shares with the account, taking what
+		// the account added out of it, until its owner shares it again
+		leave: privateProcedureWithMembers
+			.input(z.object({id: z.string()}))
+			.mutation(({ctx, input}) => changeSharing(ctx, {type: 'leaveAlbum', albumId: input.id})),
 	}),
 
 	sources: router({

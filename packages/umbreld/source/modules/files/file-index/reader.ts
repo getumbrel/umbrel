@@ -23,6 +23,8 @@ export type PhotosReadMethod =
 	| 'listSources'
 	| 'listPeople'
 	| 'listPersonSuggestions'
+	| 'librarySharing'
+	| 'accountSharing'
 
 type RepositoryReadMethod = PhotosReadMethod | 'accountIdsForContent' | 'accountIdsForEntry'
 type ReadMethods = Pick<PhotosRepository, RepositoryReadMethod> &

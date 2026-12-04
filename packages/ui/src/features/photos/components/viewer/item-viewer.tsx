@@ -1,5 +1,5 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import {Album, Download, Heart, Info, Plus, RotateCcw, Trash2, X} from 'lucide-react'
+import {Album, Download, Heart, ImagePlus, Info, Plus, RotateCcw, Trash2, X} from 'lucide-react'
 import {useReducedMotion} from 'motion/react'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
@@ -22,6 +22,8 @@ import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
 import {createTileLift} from '@/features/photos/components/listing/tile-lift'
 import {useListing} from '@/features/photos/components/listing/use-listing'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
+import {AlbumMenuLabel} from '@/features/photos/components/sharing/album-menu-label'
+import {useNotRemovedNotice, useSaveToLibrary} from '@/features/photos/components/sharing/use-shared-items'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {FaceOutlines, type FaceFocus} from '@/features/photos/components/viewer/face-outlines'
 import {Filmstrip, FilmstripPlaceholder} from '@/features/photos/components/viewer/filmstrip'
@@ -185,6 +187,8 @@ export function ItemViewer() {
 	const nextId = index >= 0 && index < items.length - 1 ? items[index + 1]!.id : apiNeighbors?.nextId
 	const {setFavorite, deleteItems, restoreItems, deletePermanently} = useItemActions()
 	const {addToAlbum, removeFromAlbum} = useAlbumActions()
+	const {save: saveToLibrary, isSaving} = useSaveToLibrary()
+	const notRemoved = useNotRemovedNotice()
 	const selection = usePhotosSelection()
 	const navigate = useNavigate()
 	const linkToDialog = useLinkToDialog()
@@ -569,7 +573,11 @@ export function ItemViewer() {
 		if (target) goTo(target)
 		else void close()
 	}
-	const handleDelete = () => item && leaveList(deleteItems({ids: [item.id]}))
+	// Someone else's photo is not this account's to delete: it has a copy of
+	// its own to take instead
+	// (Known from the list's item while the detail is on its way)
+	const sharedItem = Boolean((item ?? shown)?.sharedBy)
+	const handleDelete = () => item && !sharedItem && leaveList(deleteItems({ids: [item.id]}))
 	const handleRestore = () => item && leaveList(restoreItems({ids: [item.id]}))
 	const handlePurge = async () => {
 		if (!item) return
@@ -587,8 +595,23 @@ export function ItemViewer() {
 		)
 		if (ok) await leaveList(deletePermanently({ids: [item.id]}))
 	}
-	const handleRemoveFromAlbum = () =>
-		item && routeAlbumId && leaveList(removeFromAlbum({id: routeAlbumId, ids: [item.id]}))
+	const handleRemoveFromAlbum = async () => {
+		if (!item || !routeAlbumId) return
+		const target = nextId ?? prevId
+		let stayed: number
+		try {
+			;({stayed} = await removeFromAlbum({id: routeAlbumId, ids: [item.id]}))
+		} catch {
+			mutationFailed()
+			return
+		}
+		// In an album someone else shares, a photo this account did not add
+		// is not its to take out: it stays, on screen too
+		notRemoved(stayed)
+		if (stayed > 0) return
+		if (target) goTo(target)
+		else void close()
+	}
 	// New album… as from the tile's menu: the picture flies home, its tile is
 	// selected, and the new-album dialog takes it from the selection
 	// … and the menu keeps the keyboard from its button on the way out, whose
@@ -704,7 +727,7 @@ export function ItemViewer() {
 									key={album.id}
 									onSelect={() => item && addToAlbum({id: album.id, ids: [item.id]}).catch(mutationFailed)}
 								>
-									{album.name}
+									<AlbumMenuLabel album={album} />
 								</DropdownMenuItem>
 							))}
 						</DropdownMenuContent>
@@ -724,7 +747,16 @@ export function ItemViewer() {
 					) : (
 						<LightboxButton icon={Download} label={t('photos-item.download')} disabled />
 					)}
-					<LightboxButton icon={Trash2} label={t('photos-item.delete')} disabled={!item} onClick={handleDelete} />
+					{sharedItem ? (
+						<LightboxButton
+							icon={ImagePlus}
+							label={t('photos-sharing.save-to-library')}
+							disabled={!item || isSaving}
+							onClick={() => item && void saveToLibrary(item.id)}
+						/>
+					) : (
+						<LightboxButton icon={Trash2} label={t('photos-item.delete')} disabled={!item} onClick={handleDelete} />
+					)}
 				</>
 			)}
 			<LightboxButton

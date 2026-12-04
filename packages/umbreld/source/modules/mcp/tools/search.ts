@@ -101,7 +101,8 @@ export default function registerSearchTools(server: McpServer, context: McpToolC
 				const fits = found.understood.chips.length > 0 && !found.understood.text
 				return {
 					files: found.results.map(({file, match, photo, moment, page}) => ({
-						...fileDto(file),
+						// A photo another account shares is in the library and nowhere in /Home
+						...(photo?.sharedBy === undefined ? fileDto(file) : {...fileDto(file), path: undefined}),
 						// What the Photos tools know it by, where it is in the library
 						...(photo ? {photoId: photo.id} : {}),
 						match: fits && photo && match === 'name' ? 'filters' : match,

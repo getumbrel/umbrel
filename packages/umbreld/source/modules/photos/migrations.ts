@@ -2,9 +2,14 @@ import {existsSync} from 'node:fs'
 
 import type BetterSqlite3 from 'better-sqlite3'
 
-import {photosReadModelDirtySchema, photosReadModelDurableTriggers} from './read-model-schema.ts'
+import {
+	photosReadModelDirtySchema,
+	photosReadModelDirtySharesSchema,
+	photosReadModelDurableTriggers,
+	photosSharingDurableTriggers,
+} from './read-model-schema.ts'
 
-export const PHOTOS_SCHEMA_VERSION = 13
+export const PHOTOS_SCHEMA_VERSION = 14
 export const PHOTOS_MIGRATION_MODULE = 'photos'
 
 export class UnsupportedPhotosSchemaError extends Error {}
@@ -324,6 +329,69 @@ export function migratePhotos(database: BetterSqlite3.Database, embeddingsDataba
 			database.exec(FACES_BY_CLARITY)
 			database
 				.prepare('INSERT INTO schema_migrations(module, version, applied_at) VALUES (?, 13, ?)')
+				.run(PHOTOS_MIGRATION_MODULE, Date.now())
+		}
+		if (version < 14) {
+			// Sharing between accounts. An album is shared with the accounts that
+			// have a row here, never its owner; a library with the accounts its
+			// owner has a row for. Every account with access has a row of its own,
+			// so leaving is deleting it, and an album shared with everyone is one
+			// that each new account is given a row for (see addAccount in
+			// repository.ts).
+			//
+			// An album keeps who added each photo, since a photo stays in it only
+			// while the one who added it can still see it, and two people can add
+			// the same one. What was in albums until now, their owners added.
+			const columns = (table: string) =>
+				new Set(
+					(database.prepare(`PRAGMA table_info('${table}')`).all() as Array<{name: string}>).map(({name}) => name),
+				)
+			database.exec(`
+				CREATE TABLE IF NOT EXISTS photos_album_members (
+					album_id TEXT NOT NULL REFERENCES photos_albums(id) ON DELETE CASCADE,
+					account_id TEXT NOT NULL,
+					added_at INTEGER NOT NULL,
+					PRIMARY KEY(album_id, account_id)
+				) WITHOUT ROWID;
+				CREATE INDEX IF NOT EXISTS photos_album_members_by_account ON photos_album_members(account_id, album_id);
+
+				CREATE TABLE IF NOT EXISTS photos_library_shares (
+					owner_id TEXT NOT NULL,
+					account_id TEXT NOT NULL CHECK (account_id <> owner_id),
+					created_at INTEGER NOT NULL,
+					PRIMARY KEY(owner_id, account_id)
+				) WITHOUT ROWID;
+				CREATE INDEX IF NOT EXISTS photos_library_shares_by_account ON photos_library_shares(account_id, owner_id);
+			`)
+			const albumColumns = columns('photos_albums')
+			if (albumColumns.size > 0 && !albumColumns.has('shared_with_everyone')) {
+				database.exec(`ALTER TABLE photos_albums ADD COLUMN shared_with_everyone INTEGER NOT NULL DEFAULT 0
+					CHECK (shared_with_everyone IN (0, 1))`)
+			}
+			const itemColumns = columns('photos_album_items')
+			if (itemColumns.size > 0 && !itemColumns.has('added_by')) {
+				database.exec(`
+					CREATE TABLE photos_album_items_added (
+						album_id TEXT NOT NULL REFERENCES photos_albums(id) ON DELETE CASCADE,
+						content_hash BLOB NOT NULL CHECK (length(content_hash) = 32),
+						added_by TEXT NOT NULL,
+						added_at INTEGER NOT NULL,
+						PRIMARY KEY(album_id, content_hash, added_by)
+					) WITHOUT ROWID;
+					INSERT INTO photos_album_items_added(album_id, content_hash, added_by, added_at)
+					SELECT item.album_id, item.content_hash, album.account_id, item.added_at
+					FROM photos_album_items AS item JOIN photos_albums AS album ON album.id = item.album_id;
+					DROP TABLE photos_album_items;
+					ALTER TABLE photos_album_items_added RENAME TO photos_album_items;
+					-- Everything someone added that others may see through it (see
+					-- PhotosReadModel.refreshShared)
+					CREATE INDEX photos_album_items_by_content ON photos_album_items(content_hash, added_by, album_id);
+				`)
+			}
+			database.exec(photosReadModelDirtySharesSchema)
+			if (columns('photos_album_items').has('added_by')) database.exec(photosSharingDurableTriggers())
+			database
+				.prepare('INSERT INTO schema_migrations(module, version, applied_at) VALUES (?, 14, ?)')
 				.run(PHOTOS_MIGRATION_MODULE, Date.now())
 		}
 		return version

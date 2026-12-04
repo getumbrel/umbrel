@@ -46,6 +46,7 @@ export function planSearch({
 	tokens,
 	smart,
 	map,
+	onlyMine = false,
 }: {
 	route: RouteParameters
 	// The search's free text, trimmed
@@ -55,8 +56,10 @@ export function planSearch({
 	smart: boolean
 	// On the map: the stretch of it on screen, once the map has one
 	map?: {bounds?: MapBounds}
+	// Without what others share with the library (see useOnlyMine)
+	onlyMine?: boolean
 }): SearchPlan {
-	const view = composeRouteFilter(route, tokensFilter(tokens), map?.bounds)
+	const view = composeRouteFilter(route, tokensFilter(tokens), map?.bounds, onlyMine)
 	const byName = {...view, query: text || undefined}
 	const placeIds = tokens.flatMap((token) => (token.type === 'place' ? [token.id] : []))
 	if (!smart || map || view.deleted || (text === '' && placeIds.length === 0)) return {mode: 'timeline', filter: byName}

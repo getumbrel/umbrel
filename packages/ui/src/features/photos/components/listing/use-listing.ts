@@ -8,6 +8,7 @@ import {sectionPath} from '@/features/photos/constants'
 import {useItems, type Item, type ItemFilter} from '@/features/photos/hooks/use-items'
 import {useLibraryStatus} from '@/features/photos/hooks/use-library'
 import {useSmartSearch} from '@/features/photos/hooks/use-search'
+import {useOnlyMine} from '@/features/photos/hooks/use-sharing'
 import {refinesQuery} from '@/features/search/refine'
 import {hasHighlight} from '@/features/search/snippet'
 import type {SearchMoment, SearchSnippetText} from '@/features/search/types'
@@ -32,6 +33,7 @@ export function useSearchPlan(): SearchPlan {
 	// has taken its area away
 	const onMap = useLocation().pathname === sectionPath('map')
 	const mapBounds = onMap ? mapArea?.bounds : undefined
+	const [onlyMine] = useOnlyMine()
 	return useMemo(
 		() =>
 			planSearch({
@@ -40,8 +42,9 @@ export function useSearchPlan(): SearchPlan {
 				tokens: search.tokens,
 				smart,
 				map: onMap ? {bounds: mapBounds} : undefined,
+				onlyMine,
 			}),
-		[section, sourceId, albumId, personId, search.appliedText, search.tokens, smart, onMap, mapBounds],
+		[section, sourceId, albumId, personId, search.appliedText, search.tokens, smart, onMap, mapBounds, onlyMine],
 	)
 }
 
@@ -77,6 +80,9 @@ export type Listing = {
 	// before it — nothing should be concluded from it (an empty screen, an
 	// item's neighbours, what the words were understood as)
 	pending: boolean
+	// The timeline shown is still the last filter's, held up while this one's
+	// first page is on its way (see useItems)
+	held: boolean
 	// Ranked results that matched at a moment of a video, by item id
 	moments: ReadonlyMap<string, SearchMoment>
 	// … and the ones found by words in them (read off a photo, said in a
@@ -214,6 +220,7 @@ export function useListing({enabled = true, owner = false}: {enabled?: boolean; 
 			loadMore: held ? noop : loadMoreRanked,
 			loadAll: loadAllRanked,
 			pending: held,
+			held: false,
 			moments: rankedItems.moments,
 			snippets: rankedItems.snippets,
 			answer: answered.current,
@@ -236,6 +243,7 @@ export function useListing({enabled = true, owner = false}: {enabled?: boolean; 
 		before: ranked ? undefined : list.before,
 		loadMore: ranked ? noop : list.loadMore,
 		pending: ranked,
+		held: !ranked && list.held,
 		moments: NO_MOMENTS,
 		snippets: NO_SNIPPETS,
 	}

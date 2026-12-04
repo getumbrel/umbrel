@@ -1,6 +1,7 @@
 import {parentPort, threadId, workerData} from 'node:worker_threads'
 
 import type {PeopleChange} from '../photos/people.ts'
+import type {PhotoSharingChange} from '../photos/types.ts'
 import type {SearchRead} from '../search/types.ts'
 import type {PhotoBackupCloudIdentity, PhotoFilter, PhotoScopeMode} from '../photos/types.ts'
 import FileIndexEngine, {type FileIndexRoot, type WatcherChange} from './file-index-engine.ts'
@@ -295,7 +296,7 @@ async function request(method: FileIndexRequestMethod, args: unknown[]) {
 		case 'initializePhotos':
 			return index.initializePhotos(optionalStringArg(args, 0))
 		case 'photosSummary':
-			return index.photosSummary(stringArg(args))
+			return index.photosSummary(stringArg(args), booleanArg(args, 1))
 		case 'photosIndexingState':
 			return index.photosIndexingState(stringArg(args))
 		case 'photosListItems':
@@ -344,6 +345,16 @@ async function request(method: FileIndexRequestMethod, args: unknown[]) {
 			return index.photosAddAlbumItems(stringArg(args), stringArg(args, 1), stringsArg(args, 2))
 		case 'photosRemoveAlbumItems':
 			return index.photosRemoveAlbumItems(stringArg(args), stringArg(args, 1), stringsArg(args, 2))
+		case 'photosChangeSharing':
+			return index.photosChangeSharing(stringArg(args), objectArg<PhotoSharingChange>(args, 1))
+		case 'photosLibrarySharing':
+			return index.photosLibrarySharing(stringArg(args))
+		case 'photosAccountSharing':
+			return index.photosAccountSharing(stringArg(args))
+		case 'photosAddAccount':
+			return index.photosAddAccount(stringArg(args))
+		case 'photosPruneSharingAccounts':
+			return index.photosPruneSharingAccounts(stringsArg(args, 0))
 		case 'photosListSources':
 			return index.photosListSources(stringArg(args))
 		case 'photosUpdateSource':

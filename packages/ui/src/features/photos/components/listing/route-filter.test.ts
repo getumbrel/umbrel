@@ -3,7 +3,7 @@ import {describe, expect, test} from 'vitest'
 import type {SearchFilter} from '@/features/photos/components/view-context'
 import type {ItemFilter} from '@/features/photos/hooks/use-items'
 
-import {composeRouteFilter, type RouteParameters} from './route-filter'
+import {composeRouteFilter, isWholeLibrary, type RouteParameters} from './route-filter'
 
 describe('Photos route filters', () => {
 	test.each<[RouteParameters, ItemFilter]>([
@@ -55,5 +55,42 @@ describe('Photos route filters', () => {
 		[{personId: 'person-a'}, {personIds: ['person-b']}, {personIds: ['person-a']}],
 	])('a conflicting search token cannot broaden %j', (route, searchFilter, filter) => {
 		expect(composeRouteFilter(route, searchFilter)).toStrictEqual(filter)
+	})
+
+	// Only mine: the library without what others share with it. An album is
+	// what was put in it whoever by, a source is one account's photos already
+	// and a person is everyone's photos of them, so none of those is narrowed.
+	test.each<[RouteParameters, ItemFilter]>([
+		[{}, {mine: true}],
+		[{section: 'videos'}, {mine: true, kind: 'video'}],
+		[{section: 'favorites'}, {mine: true, favorite: true}],
+		[{personId: 'person-a'}, {personIds: ['person-a']}],
+		[{albumId: 'album-a'}, {albumIds: ['album-a']}],
+		[{sourceId: 'account:sarah'}, {sourceIds: ['account:sarah']}],
+	])('only mine narrows the library as a whole, not an album, a source or a person: %j', (route, filter) => {
+		expect(composeRouteFilter(route, {}, undefined, true)).toStrictEqual(filter)
+	})
+
+	// A search of the library that names an album or a source is of that
+	// album or source: someone's source would otherwise never find anything
+	test.each<[SearchFilter, ItemFilter]>([
+		[{sourceIds: ['account:sarah']}, {sourceIds: ['account:sarah']}],
+		[{albumIds: ['album-a']}, {albumIds: ['album-a']}],
+		[
+			{sourceIds: [], albumIds: []},
+			{mine: true, sourceIds: [], albumIds: []},
+		],
+		[{kind: 'video'}, {mine: true, kind: 'video'}],
+		[{personIds: ['person-a']}, {mine: true, personIds: ['person-a']}],
+	])('only mine leaves a search that names an album or a source alone: %j', (searchFilter, filter) => {
+		expect(composeRouteFilter({}, searchFilter, undefined, true)).toStrictEqual(filter)
+	})
+
+	test('a library nobody has narrowed asks exactly what it always asked', () => {
+		expect(composeRouteFilter({}, {}, undefined, false)).toStrictEqual({})
+		// … and narrowed to one's own it is still the whole library: its
+		// calendar comes from the summary, which is asked for the same way
+		expect(isWholeLibrary(composeRouteFilter({}, {}, undefined, true))).toBe(true)
+		expect(isWholeLibrary(composeRouteFilter({section: 'videos'}, {}, undefined, true))).toBe(false)
 	})
 })

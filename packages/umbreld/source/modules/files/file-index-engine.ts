@@ -27,6 +27,7 @@ import {
 	supportsPhotos,
 	type PhotoBackupCloudIdentity,
 	type PhotoFilter,
+	type PhotoSharingChange,
 	type PhotoIndexingProgress,
 	type PhotoScopeMode,
 } from '../photos/types.ts'
@@ -866,6 +867,8 @@ export default class FileIndexEngine {
 				run(database, 'DELETE FROM reconciliation_seen WHERE root_id NOT IN (SELECT id FROM index_roots)')
 				if (this.#photosAvailable && removedRoot?.kind === 'home') {
 					this.#photos.removeAccount(database, removedRoot.ownerId)
+					// Whoever it shared anything with no longer has it
+					this.#syncPhotos(database)
 				}
 			})
 			remove.immediate()
@@ -2043,7 +2046,9 @@ export default class FileIndexEngine {
 			const register = database.transaction(() =>
 				this.#photos.registerUpload(this.#photosDatabase(database), accountId, entry.id, albumId),
 			)
-			return register.immediate()
+			const result = register.immediate()
+			this.#notifyAlbumChanged(database, albumId)
+			return result
 		})
 	}
 
@@ -2238,7 +2243,9 @@ export default class FileIndexEngine {
 			const prepare = database.transaction(() =>
 				this.#photos.prepareUpload(this.#photosDatabase(database), accountId, hash, albumId),
 			)
-			return prepare.immediate()
+			const result = prepare.immediate()
+			this.#notifyAlbumChanged(database, albumId)
+			return result
 		})
 	}
 
@@ -2306,8 +2313,8 @@ export default class FileIndexEngine {
 		}
 	}
 
-	async photosSummary(accountId: string) {
-		return this.#readPhotos('summary', [accountId])
+	async photosSummary(accountId: string, mine = false) {
+		return this.#readPhotos('summary', [accountId, mine])
 	}
 
 	async photosIndexingState(accountId: string) {
@@ -2445,28 +2452,87 @@ export default class FileIndexEngine {
 		this.#facesAssignment.unref()
 	}
 
+	// What was uploaded into an album others are in is in their libraries too
+	#notifyAlbumChanged(database: Database, albumId?: string) {
+		if (!albumId) return
+		const photos = this.#photosDatabase(database)
+		const accountIds = this.#photos.albumAccounts(photos, albumId)
+		if (accountIds.length > 0) this.#notifyPhotosChanged([...accountIds, ...this.#photos.syncChangedContents(photos)])
+	}
+
+	// A change to an album that others are in is theirs to hear of as well:
+	// whoever was in it before, whoever is after, and whoever's library what
+	// it holds was thereby added to or taken from
+	async #mutateAlbum<T>(albumId: string, operation: (database: Database) => T) {
+		return this.#mutate((database) => {
+			const photos = this.#photosDatabase(database)
+			const before = this.#photos.albumAccounts(photos, albumId)
+			const result = operation(photos)
+			this.#notifyPhotosChanged([
+				...before,
+				...this.#photos.albumAccounts(photos, albumId),
+				...this.#photos.syncChangedContents(photos),
+			])
+			return result
+		})
+	}
+
 	async photosCreateAlbum(accountId: string, name: string, ids?: string[]) {
 		return this.#mutate((database) => this.#photos.createAlbum(this.#photosDatabase(database), accountId, name, ids))
 	}
 
 	async photosRenameAlbum(accountId: string, id: string, name: string) {
-		return this.#mutate((database) => this.#photos.renameAlbum(this.#photosDatabase(database), accountId, id, name))
+		return this.#mutateAlbum(id, (database) => this.#photos.renameAlbum(database, accountId, id, name))
 	}
 
 	async photosSetAlbumCover(accountId: string, id: string, itemId?: string) {
-		return this.#mutate((database) => this.#photos.setAlbumCover(this.#photosDatabase(database), accountId, id, itemId))
+		return this.#mutateAlbum(id, (database) => this.#photos.setAlbumCover(database, accountId, id, itemId))
 	}
 
 	async photosDeleteAlbum(accountId: string, id: string) {
-		return this.#mutate((database) => this.#photos.deleteAlbum(this.#photosDatabase(database), accountId, id))
+		return this.#mutateAlbum(id, (database) => this.#photos.deleteAlbum(database, accountId, id))
 	}
 
 	async photosAddAlbumItems(accountId: string, id: string, ids: string[]) {
-		return this.#mutate((database) => this.#photos.addAlbumItems(this.#photosDatabase(database), accountId, id, ids))
+		return this.#mutateAlbum(id, (database) => this.#photos.addAlbumItems(database, accountId, id, ids))
 	}
 
 	async photosRemoveAlbumItems(accountId: string, id: string, ids: string[]) {
-		return this.#mutate((database) => this.#photos.removeAlbumItems(this.#photosDatabase(database), accountId, id, ids))
+		return this.#mutateAlbum(id, (database) => this.#photos.removeAlbumItems(database, accountId, id, ids))
+	}
+
+	// Who shares what with whom (see PhotosRepository.changeSharing). Resolves
+	// to whether there was anything to change.
+	async photosChangeSharing(accountId: string, change: PhotoSharingChange) {
+		return this.#mutate((database) => {
+			const accountIds = this.#photos.changeSharing(this.#photosDatabase(database), accountId, change)
+			if (accountIds) this.#notifyPhotosChanged(accountIds)
+			return accountIds !== undefined
+		})
+	}
+
+	async photosLibrarySharing(accountId: string) {
+		return this.#readPhotos('librarySharing', [accountId])
+	}
+
+	async photosAccountSharing(accountId: string) {
+		return this.#readPhotos('accountSharing', [accountId])
+	}
+
+	async photosAddAccount(accountId: string) {
+		this.#requirePhotos()
+		return this.#mutate((database) => this.#photos.addAccount(this.#photosDatabase(database), accountId))
+	}
+
+	// Resolves to whether anyone was taken out
+	async photosPruneSharingAccounts(accountIds: string[]) {
+		this.#requirePhotos()
+		return this.#mutate((database) => {
+			const photos = this.#photosDatabase(database)
+			const changes = this.#photos.pruneSharingAccounts(photos, accountIds)
+			if (changes > 0) this.#notifyPhotosChanged(this.#photos.syncChangedContents(photos))
+			return changes > 0
+		})
 	}
 
 	async photosListSources(accountId: string) {

@@ -1,3 +1,4 @@
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react'
 import {useMemo, useRef} from 'react'
 import {useTranslation} from 'react-i18next'
 import {useNavigate, useParams} from 'react-router-dom'
@@ -11,17 +12,20 @@ import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
 import {PersonName} from '@/features/photos/components/people/person-name'
 import {understoodChips} from '@/features/photos/components/search/plan'
 import {TokenIcon} from '@/features/photos/components/search/token-badge'
+import {swapMotion, useViewPeople, ViewPeople} from '@/features/photos/components/sharing/view-people'
 import {usePhotosView} from '@/features/photos/components/view-context'
 import {isFilterSection, personPath, type FilterSection} from '@/features/photos/constants'
 import {useAlbums, useLibrarySummary, type LibrarySummary} from '@/features/photos/hooks/use-library'
 import {usePerson} from '@/features/photos/hooks/use-people'
 import {usePhotoSource} from '@/features/photos/hooks/use-photo-sources'
 import {useSearchNote} from '@/features/photos/hooks/use-search'
+import {useOnlyMine} from '@/features/photos/hooks/use-sharing'
 import {SearchChips} from '@/features/search/search-chips'
 import {SearchNote} from '@/features/search/search-note'
 import type {SearchChip} from '@/features/search/types'
 import {cn} from '@/lib/utils'
 import {formatNumberI18n} from '@/utils/number'
+import {useBreakpoint} from '@/utils/tw'
 
 // What the timeline is showing and how much of it there is — "Library / 429
 // items", "Favorites / 12 items", "Iceland / 32 items" — under the section
@@ -57,7 +61,7 @@ export function ViewLine({nameless = false}: {nameless?: boolean}) {
 	if (!listing.pending) said.current = {total: listing.total, understood: listing.understood}
 	const refining = listing.pending && listing.mode === 'ranked'
 	const {total: listed, understood} = refining ? said.current : listing
-	const {name, count, size, person, mapCount} = useViewSummary()
+	const {name, count, size, person, mapCount, whole} = useViewSummary()
 	const total = isMap ? mapCount : listed
 	const read = useMemo(() => understoodChips(understood?.chips ?? []), [understood])
 	const chips = useMemo(() => read.map(({chip}) => chip), [read])
@@ -71,6 +75,22 @@ export function ViewLine({nameless = false}: {nameless?: boolean}) {
 		])
 	// A search that found nothing says this where it says so (see Listing)
 	const found = useSearchNote(search.appliedText !== '')
+	// Over the library of a home that shares, the line starts with whose
+	// photos these are (see ViewPeople), and it is no longer than it is with
+	// one account: the bar beside it was fitted to that length, and a longer
+	// line pushed its last pill out of sight. So the size is not said there
+	// (it is the account's own in any case, not that of everything shown).
+	// The Library's own page is not named there either: the faces are its
+	// library, and the word beside them only said so twice. On its other
+	// pages, while only one's own are shown, the words that say so stand
+	// where the page's name does, from where a sidebar is there to name it.
+	const overLibrary = useViewPeople()?.kind === 'library'
+	const [onlyMine] = useOnlyMine()
+	const besideSidebar = ['lg', 'xl', '2xl'].includes(useBreakpoint())
+	const named = !nameless && !(overLibrary && (whole || (onlyMine && besideSidebar)))
+	// What the faces say in words, when they do
+	const filtered = overLibrary && onlyMine
+	const swap = swapMotion(8, useReducedMotion() ?? false)
 	const note = total !== undefined && total > 0 ? found : undefined
 	if (name === undefined) return null
 	const formattedCount =
@@ -97,6 +117,8 @@ export function ViewLine({nameless = false}: {nameless?: boolean}) {
 			    after the count (this box is not one there); below, on a line of
 			    its own under it */}
 			<div className='flex min-w-0 items-center gap-2 lg:contents'>
+				{/* Whose photos these are, where sharing has more than one answer */}
+				<ViewPeople />
 				{person ? (
 					<span className='flex min-w-0 items-center gap-0.5'>
 						<PersonAvatar person={person} size={16} />
@@ -108,13 +130,33 @@ export function ViewLine({nameless = false}: {nameless?: boolean}) {
 						/>
 					</span>
 				) : (
-					!nameless && <span className='truncate'>{name}</span>
+					// (It gives its place to those words the way they give theirs to it:
+					// see swapMotion. Only cut to an ellipsis once it is still. Where
+					// both stand, a slash parts them, as one parts each from the count.)
+					<AnimatePresence initial={false}>
+						{named && filtered && (
+							<motion.span key='parted' className='shrink-0 overflow-x-clip whitespace-nowrap' {...swap}>
+								<Slash />
+							</motion.span>
+						)}
+						{named && (
+							<motion.span
+								key='name'
+								className='truncate'
+								initial={{...swap.initial, textOverflow: 'clip'}}
+								animate={{...swap.animate, transitionEnd: {textOverflow: 'ellipsis'}}}
+								exit={{...swap.exit, textOverflow: 'clip'}}
+							>
+								{name}
+							</motion.span>
+						)}
+					</AnimatePresence>
 				)}
 				{search.active ? (
 					<>
 						{total !== undefined && (
 							<>
-								{!nameless && <Slash />}
+								<Parted shown={named || filtered} swap={swap} />
 								<span
 									className={cn('shrink-0 transition-opacity duration-200', refining && 'opacity-50')}
 									aria-busy={refining}
@@ -133,7 +175,7 @@ export function ViewLine({nameless = false}: {nameless?: boolean}) {
 				) : (
 					count !== undefined && (
 						<>
-							{!nameless && <Slash />}
+							<Parted shown={named || filtered} swap={swap} />
 							<span className='shrink-0'>
 								<CountText text={t('photos-actions.item-count', {count, formattedCount})} number={formattedCount} />
 							</span>
@@ -143,7 +185,7 @@ export function ViewLine({nameless = false}: {nameless?: boolean}) {
 							    one-line box clips, instead of ending in a lone ellipsis. The
 							    empty first item holds the first line at full height, or the
 							    second would start at the top */}
-							{size && (
+							{size && !overLibrary && (
 								<span className='flex h-[1lh] min-w-0 shrink-[999] flex-wrap overflow-hidden'>
 									<span aria-hidden className='h-full' />
 									<span className='whitespace-nowrap'>
@@ -216,6 +258,8 @@ export function useViewSummary() {
 	// The library's total bytes, shown beside the whole-library count only —
 	// the summary doesn't split sizes any finer
 	let size: string | undefined
+	// The Library's own page, as against a section or a search of it
+	let whole = false
 	if (isMap) {
 		// "In view / 248 items" (the bar's title names the place), or the one
 		// spot the list is narrowed to: "This spot / 70 items"
@@ -231,16 +275,19 @@ export function useViewSummary() {
 		count = album?.count
 	} else if (sourceId) {
 		name = source?.name
-		count = summary?.bySource[sourceId]
+		// What an account shares is counted on its source: the summary of a
+		// library narrowed to one's own has none of it
+		count = source?.type === 'account' ? source.stats.photos + source.stats.videos : summary?.bySource[sourceId]
 	} else if (isFilterSection(section) && section !== 'all') {
 		name = sectionLabel(section, t)
 		count = summary && sectionCount(section, summary)
 	} else {
 		name = t('photos-actions.view-library')
+		whole = true
 		count = summary?.counts.items
 		if (summary && summary.sizeBytes > 0) size = formatFilesystemSize(summary.sizeBytes)
 	}
-	return {name, count, size, person, mapCount: mapArea?.count}
+	return {name, count, size, person, mapCount: mapArea?.count, whole}
 }
 
 function Slash() {
@@ -248,6 +295,20 @@ function Slash() {
 		<span aria-hidden className='shrink-0 text-white/25'>
 			/
 		</span>
+	)
+}
+
+// The slash before the count, there while words stand before it: it comes
+// and goes with them (see swapMotion)
+function Parted({shown, swap}: {shown: boolean; swap: ReturnType<typeof swapMotion>}) {
+	return (
+		<AnimatePresence initial={false}>
+			{shown && (
+				<motion.span key='parted' className='shrink-0 overflow-x-clip whitespace-nowrap' {...swap}>
+					<Slash />
+				</motion.span>
+			)}
+		</AnimatePresence>
 	)
 }
 

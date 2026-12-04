@@ -140,6 +140,12 @@ const MergeDialog = lazyWithPreload(() =>
 const RenameAlbumDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/albums/rename-album-dialog').then((m) => ({default: m.RenameAlbumDialog})),
 )
+const ShareAlbumDialog = lazyWithPreload(() =>
+	import('@/features/photos/components/sharing/share-dialog').then((m) => ({default: m.ShareAlbumDialog})),
+)
+const ShareLibraryDialog = lazyWithPreload(() =>
+	import('@/features/photos/components/sharing/share-dialog').then((m) => ({default: m.ShareLibraryDialog})),
+)
 
 // Photos shell: mirrors the Files layout (title row, sidebar column, actions bar
 // above the listing outlet) so the two system apps feel like siblings.
@@ -219,6 +225,13 @@ export default function PhotosLayout() {
 						</Suspense>
 						<Suspense>
 							<RenameAlbumDialog />
+						</Suspense>
+						{/* Who an album, or the whole library, is shared with */}
+						<Suspense>
+							<ShareAlbumDialog />
+						</Suspense>
+						<Suspense>
+							<ShareLibraryDialog />
 						</Suspense>
 						{/* Asks before people are merged (see confirmMerge) */}
 						<Suspense>

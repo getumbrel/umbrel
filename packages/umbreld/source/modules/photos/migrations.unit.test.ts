@@ -55,6 +55,7 @@ test('creates and idempotently migrates the durable Photos schema', () => {
 		{module: PHOTOS_MIGRATION_MODULE, version: 11},
 		{module: PHOTOS_MIGRATION_MODULE, version: 12},
 		{module: PHOTOS_MIGRATION_MODULE, version: 13},
+		{module: PHOTOS_MIGRATION_MODULE, version: 14},
 	])
 	expect(
 		database
@@ -62,6 +63,9 @@ test('creates and idempotently migrates the durable Photos schema', () => {
 			.all(),
 	).toStrictEqual([
 		{name: 'photos_album_items'},
+		{name: 'photos_album_items_by_content'},
+		{name: 'photos_album_members'},
+		{name: 'photos_album_members_by_account'},
 		{name: 'photos_albums'},
 		{name: 'photos_albums_by_account'},
 		{name: 'photos_content_state'},
@@ -70,12 +74,15 @@ test('creates and idempotently migrates the durable Photos schema', () => {
 		{name: 'photos_faces'},
 		{name: 'photos_faces_by_clarity'},
 		{name: 'photos_faces_by_person'},
+		{name: 'photos_library_shares'},
+		{name: 'photos_library_shares_by_account'},
 		{name: 'photos_people'},
 		{name: 'photos_people_by_account'},
 		{name: 'photos_people_dismissed'},
 		{name: 'photos_projection_state'},
 		{name: 'photos_read_model_dirty_accounts'},
 		{name: 'photos_read_model_dirty_contents'},
+		{name: 'photos_read_model_dirty_shares'},
 		{name: 'photos_source_resources'},
 		{name: 'photos_source_resources_by_cloud_identifier'},
 		{name: 'photos_source_resources_by_content'},
@@ -116,7 +123,11 @@ test('stores durable Photos state and album membership by 32-byte content hash',
 			"INSERT INTO photos_albums(id, account_id, name, cover_content_hash, created_at) VALUES ('album', 'alice', 'Kept', ?, 4)",
 		)
 		.run(hash)
-	database.prepare("INSERT INTO photos_album_items(album_id, content_hash, added_at) VALUES ('album', ?, 5)").run(hash)
+	database
+		.prepare(
+			"INSERT INTO photos_album_items(album_id, content_hash, added_by, added_at) VALUES ('album', ?, 'alice', 5)",
+		)
+		.run(hash)
 	expect(migratePhotos(database)).toBe(PHOTOS_SCHEMA_VERSION)
 	expect(
 		database.prepare('SELECT is_favorite, imported_at FROM photos_content_state WHERE content_hash = ?').get(hash),
@@ -276,6 +287,7 @@ test('migrates v3 by discarding derived Live Photo pairs without touching backup
 		{version: 11},
 		{version: 12},
 		{version: 13},
+		{version: 14},
 	])
 	expect(
 		database
@@ -384,6 +396,7 @@ test('migrates staging v4 by adding managed backup presentation metadata', () =>
 		{version: 11},
 		{version: 12},
 		{version: 13},
+		{version: 14},
 	])
 	database.close()
 })
@@ -488,6 +501,7 @@ test('keeps Photos migration versions independent from other umbrel.db modules',
 		{module: PHOTOS_MIGRATION_MODULE, version: 11},
 		{module: PHOTOS_MIGRATION_MODULE, version: 12},
 		{module: PHOTOS_MIGRATION_MODULE, version: 13},
+		{module: PHOTOS_MIGRATION_MODULE, version: 14},
 	])
 	database.close()
 })

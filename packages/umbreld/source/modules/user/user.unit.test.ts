@@ -81,6 +81,23 @@ describe('member lifecycle', () => {
 		)
 	})
 
+	test('puts a new account in the albums shared with everyone before it exists, and makes it without them when Photos cannot', async () => {
+		vi.spyOn(umbreld.files.fileIndex, 'available', 'get').mockReturnValue(true)
+		const addAccount = vi.spyOn(umbreld.files.fileIndex, 'photosAddAccount').mockImplementation(async () => {
+			// There is no such account yet: nothing can have been shared with it before this
+			expect(await umbreld.user.listMembers()).toEqual([])
+			return 1
+		})
+		await expect(umbreld.user.createUser('Alice', 'passwordpassword')).resolves.toMatchObject({userId: 'Alice'})
+		expect(addAccount).toHaveBeenCalledWith('Alice')
+
+		// Photos out of order (its schema newer than the code, say) is no reason not to make an account
+		addAccount.mockRejectedValue(new Error('Photos library is unavailable'))
+		await expect(umbreld.user.createUser('Bob', 'passwordpassword')).resolves.toMatchObject({userId: 'Bob'})
+		expect(addAccount).toHaveBeenLastCalledWith('Bob')
+		expect((await umbreld.user.listMembers()).map(({id}) => id)).toEqual(['Alice', 'Bob'])
+	})
+
 	test('resumes pending member cleanup after restart', async () => {
 		const member = await umbreld.user.createUser('Grace', 'passwordpassword')
 		vi.mocked(umbreld.auth.revokeAllForAccount).mockRejectedValueOnce(new Error('simulated process interruption'))

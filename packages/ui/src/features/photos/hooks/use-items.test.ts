@@ -52,7 +52,7 @@ describe('isUniformList', () => {
 
 describe('summaryAfterMove', () => {
 	const summary = {
-		counts: {items: 10, favorites: 3, photos: 8, videos: 2, deleted: 1},
+		counts: {items: 10, favorites: 3, photos: 8, videos: 2, deleted: 1, shared: 0},
 		sizeBytes: 1000,
 		bySubKind: {live: 0, panorama: 1, screenshot: 2, spherical: 0},
 		bySource: {'umbrel:0': 10},
@@ -79,7 +79,7 @@ describe('summaryAfterMove', () => {
 
 	it('takes what goes to the Trash out of every count the items are known to be in', () => {
 		const after = summaryAfterMove(summary, moved, 3, 'trash')
-		expect(after.counts).toEqual({items: 7, favorites: 2, photos: 6, videos: 1, deleted: 4})
+		expect(after.counts).toEqual({items: 7, favorites: 2, photos: 6, videos: 1, deleted: 4, shared: 0})
 		expect(after.bySubKind).toEqual({live: 0, panorama: 1, screenshot: 1, spherical: 0})
 		// March 2024 held one and now holds none: it is gone from the calendar
 		expect(after.months).toEqual([
@@ -98,7 +98,7 @@ describe('summaryAfterMove', () => {
 
 	it('counts items the lists do not hold in the totals alone, and never below nothing', () => {
 		const after = summaryAfterMove(summary, [], 12, 'trash')
-		expect(after.counts).toEqual({items: 0, favorites: 3, photos: 8, videos: 2, deleted: 13})
+		expect(after.counts).toEqual({items: 0, favorites: 3, photos: 8, videos: 2, deleted: 13, shared: 0})
 		expect(after.months).toEqual(summary.months)
 	})
 })

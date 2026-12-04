@@ -67,7 +67,9 @@ vi.mock('@/trpc/trpc', () => {
 			library: {
 				summary: {
 					invalidate: vi.fn(),
-					setData: (_input: undefined, update: (summary: unknown) => unknown) => {
+					// (One summary for each way the library is looked at: this is the whole of it)
+					setData: (input: {mine?: boolean} | undefined, update: (summary: unknown) => unknown) => {
+						if (input !== undefined) return
 						mocks.summary.value = update(mocks.summary.value)
 						for (const listener of [...mocks.summary.listeners]) listener()
 					},

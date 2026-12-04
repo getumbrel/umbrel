@@ -209,7 +209,7 @@ test('optimized Photos reads preserve counts, source membership, filters and nei
 			items: [{id: id(7)}],
 		})
 		expect(repository.summary(database, 'owner')).toEqual({
-			counts: {items: 5, favorites: 2, photos: 4, videos: 1, deleted: 1},
+			counts: {items: 5, favorites: 2, photos: 4, videos: 1, deleted: 1, shared: 0},
 			sizeBytes: 500,
 			bySubKind: {live: 1, panorama: 1, screenshot: 1, spherical: 0},
 			bySource: {[builtin.id]: 4, 'phone-a': 1, 'phone-b': 1},

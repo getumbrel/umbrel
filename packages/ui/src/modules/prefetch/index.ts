@@ -6,6 +6,7 @@ import {Files} from '@/features/files/routes'
 import {getLastFilesPath} from '@/features/files/utils/last-files-path'
 import {planSearch} from '@/features/photos/components/search/plan'
 import {initialPageSize} from '@/features/photos/components/view-context'
+import {isOnlyMine} from '@/features/photos/hooks/only-mine'
 import {Photos} from '@/features/photos/routes'
 import {SettingsContent, SettingsContentMobile} from '@/routes/settings'
 import {queryClient} from '@/trpc/query-client'
@@ -88,7 +89,8 @@ function prefetchData(id: PrefetchSectionId, utils: TrpcUtils, pathname?: string
 		case 'photos':
 			return settle([
 				utils.photos.library.status.prefetch(undefined, warm),
-				utils.photos.library.summary.prefetch(undefined, warm),
+				// (as the library is looked at: see useLibrarySummary)
+				utils.photos.library.summary.prefetch(isOnlyMine() ? {mine: true} : undefined, warm),
 				utils.photos.albums.list.prefetch(undefined, warm),
 				utils.photos.sources.list.prefetch(undefined, warm),
 				utils.search.status.prefetch(undefined, warm),
@@ -178,7 +180,7 @@ async function prefetchFilesListing(utils: TrpcUtils, pathname?: string) {
 // listing's to work out.
 async function prefetchPhotosTimeline(utils: TrpcUtils, pathname?: string) {
 	if (pathname !== undefined && pathname !== '/photos' && pathname !== '/photos/') return
-	const plan = planSearch({route: {}, text: '', tokens: [], smart: false})
+	const plan = planSearch({route: {}, text: '', tokens: [], smart: false, onlyMine: isOnlyMine()})
 	if (plan.mode !== 'timeline') return
 	await utils.photos.items.list.prefetchInfinite(
 		{filter: plan.filter, limit: initialPageSize(!isDesktopWidth())},

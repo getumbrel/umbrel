@@ -124,6 +124,55 @@ reuses existing content/metadata where available and otherwise prepares it again
 This keeps delete/restore results immediately addressable without relying on a
 later background enrichment pass.
 
+## Sharing between accounts
+
+What another account shares is stored as rows of the receiver's own library:
+`photos_library_items` and `photos_library_locations` carry a nullable
+`shared_owner_id`, NULL for the account's own rows. A shared row is a copy of
+its owner's row with `source_type = 'account'`, `source_id = 'account:<who
+shares it>'` and no paths, so every read above serves shared items with the
+queries it already had. `shared_owner_id` ends each listing index, so "only
+mine" (`Filter.mine`) is answered from the index. A device where nobody shares
+anything stores no such rows.
+
+Who shares what is durable state in `umbrel.db`: `photos_album_members` (one
+row per account an album is shared with), `photos_library_shares`, and
+`photos_albums.shared_with_everyone`. Triggers on those tables and on
+`photos_album_items` journal the affected content hashes into
+`photos_read_model_dirty_shares`; an empty hash means "everything". A refresh of
+an account's own rows journals the same hashes, since what others see is derived
+from them.
+
+`PhotosReadModel.refreshShared` drains that journal after the own-row refresh.
+It computes visibility per content from its owner outward with a recursive
+query: library shares pass on the owner's own rows, album items are visible to
+everyone in the album while whoever added them can see them, and so on along
+the chain. Starting from the owner means a loop of shares cannot keep a revoked
+item alive. It then stages the shared rows of the affected hashes, or of every
+account when the journal says everything, and writes only the rows that differ
+from what is stored: sharing a library costs its rows once, and a rebuild that
+changes nothing rewrites none of them. Rows an account loses are recorded so the
+faces it had placed from them are deleted.
+
+An account's own row always wins: a shared row is not written where the
+account has the same content in its Home, and the own-row refresh removes a
+shared row when the account gains a copy.
+
+Bytes are never served from a stored row alone. `resolveItem` answers with
+`owner: {accountId, revision}` for a shared item, and `openPhotoItem` opens the
+file as that account and rejects it unless it still matches the revision.
+
+Account creation adds the account to albums shared with everyone
+(`Photos.addAccount`), and startup removes sharing rows that name accounts that
+no longer exist. An account made while Photos is unavailable is made without
+them.
+
+Sharing is durable schema **14** (the two tables, `shared_with_everyone`,
+`photos_album_items.added_by` backfilled with each album's owner, and the
+journal triggers) and file-index schema **29** (`shared_owner_id` on the two
+library tables and at the end of the listing indexes, which are rebuilt in
+place; stored library rows are kept).
+
 ## Upgrade and rollback (2.0 rollout)
 
 The final file-index schema is **22** and the durable Photos schema is **11**.

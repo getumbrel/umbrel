@@ -29,8 +29,9 @@ vi.mock('@/trpc/trpc', () => ({
 				library: {
 					summary: {
 						invalidate: mocks.invalidateSummary,
-						setData: (_input: undefined, update: (summary: unknown) => unknown) => {
-							mocks.summary = update(mocks.summary)
+						// (One summary for each way the library is looked at: this is the whole of it)
+						setData: (input: {mine?: boolean} | undefined, update: (summary: unknown) => unknown) => {
+							if (input === undefined) mocks.summary = update(mocks.summary)
 						},
 					},
 				},
@@ -136,11 +137,11 @@ it('carries on past what the server cannot delete, shows it again and hands it b
 		staleTime: Infinity,
 	}).subscribe(() => {})
 	try {
-		let result!: {failed: string[]}
+		let result!: {failed: string[]; kept: number}
 		await act(async () => {
 			result = await actions.deleteItems({ids: library})
 		})
-		expect(result).toEqual({failed: [stuck]})
+		expect(result).toEqual({failed: [stuck], kept: 0})
 		expect(deleted.size).toBe(5999)
 		await vi.waitFor(() => expect(listed()).toBe(1))
 		expect(moveActivity.isRunning()).toBe(false)
@@ -196,4 +197,36 @@ it('takes a deleted item out of a search that found it, whichever shape its answ
 	expect(pages.map((answer) => answer.total)).toEqual([2, 2])
 	expect(idsOf(client.getQueryData<Answer>(whole)!)).toEqual(['item-1', 'item-3'])
 	expect(listed()).toBe(5999)
+})
+
+it("deletes only what is the account's own, and leaves what others share where it is", async () => {
+	mocks.remove.mockImplementation(async ({ids}) => ids.length)
+	// Two of the library are someone else's photos, shared with this account
+	const shared = ['item-10', 'item-20']
+	client.setQueryData<InfiniteData<ItemsPage>>(key, (data) => ({
+		...data!,
+		pages: data!.pages.map((entry) => ({
+			...entry,
+			items: entry.items.map((item) => (shared.includes(item.id) ? {...item, sharedBy: 'sarah'} : item)),
+		})),
+	}))
+	let result!: {failed: string[]; kept: number}
+	await act(async () => {
+		result = await actions.deleteItems({ids: ['item-9', 'item-10', 'item-11', 'item-20']})
+	})
+	// The server is only asked for the account's own, and how many were kept is handed back
+	expect(mocks.remove.mock.calls.map(([input]) => input.ids)).toEqual([['item-9', 'item-11']])
+	expect(result).toEqual({failed: [], kept: 2})
+	expect(listed()).toBe(5998)
+	expect((mocks.summary as Summary).counts).toMatchObject({items: 5998, deleted: 2})
+
+	// Nothing of one's own among them: nothing is asked of the server at all
+	mocks.remove.mockClear()
+	await act(async () => {
+		result = await actions.deleteItems({ids: shared})
+	})
+	expect(mocks.remove).not.toHaveBeenCalled()
+	expect(result).toEqual({failed: [], kept: 2})
+	expect(listed()).toBe(5998)
+	expect(moveActivity.isRunning()).toBe(false)
 })

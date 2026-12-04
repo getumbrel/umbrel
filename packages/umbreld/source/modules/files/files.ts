@@ -2546,11 +2546,12 @@ export default class Files {
 	// Authorize and open one file for streaming. Callers stream only from the
 	// descriptor, which stays the file that was authorized whatever happens to
 	// its path. A link is refused unless `followLinks`, and then it is followed
-	// to a file the user may reach.
+	// to a file the user may reach. With `expectedRevision`, the file opened
+	// has to be the one the caller knows by it, and is refused if it is another.
 	async openFileForRead(
 		virtualPath: string,
 		userId: string,
-		{followLinks = false}: {followLinks?: boolean} = {},
+		{followLinks = false, expectedRevision}: {followLinks?: boolean; expectedRevision?: PublishedFileRevision} = {},
 	): Promise<AuthorizedReadFile> {
 		virtualPath = normalizePath(virtualPath)
 		await using entry = await this.holdEntry(virtualPath, userId, {followEntry: followLinks})
@@ -2561,6 +2562,7 @@ export default class Files {
 		try {
 			const stats = await handle.stat({bigint: true})
 			if (!stats.isFile()) throw new Error('[not-a-file]')
+			if (expectedRevision && !matchesPublishedRevision(stats, expectedRevision)) throw new Error('[revision-mismatch]')
 			const {systemPath} = entry
 			return {handle, stats, virtualPath, systemPath, name: nodePath.basename(systemPath)}
 		} catch (error) {

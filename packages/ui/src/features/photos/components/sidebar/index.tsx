@@ -28,6 +28,7 @@ import {AlbumCard} from '@/features/photos/components/albums/album-card'
 import {LivePhotoIcon} from '@/features/photos/components/live-photo-icon'
 import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
+import {useLeaveLibrary} from '@/features/photos/components/sharing/use-leave'
 import {EnrichmentIndicator} from '@/features/photos/components/sidebar/enrichment-indicator'
 import {SidebarItem} from '@/features/photos/components/sidebar/sidebar-item'
 import {SourceItem} from '@/features/photos/components/sidebar/source-item'
@@ -37,7 +38,12 @@ import {useRemoveSource} from '@/features/photos/components/sources/use-remove-s
 import {BASE_ROUTE_PATH, sectionPath, sourcePath, type PhotosSection} from '@/features/photos/constants'
 import {useAlbums, useLibrarySummary} from '@/features/photos/hooks/use-library'
 import {usePeople} from '@/features/photos/hooks/use-people'
-import {usePhoneSourceConnected, usePhotoSources, type PhotoSource} from '@/features/photos/hooks/use-photo-sources'
+import {
+	sourceKind,
+	usePhoneSourceConnected,
+	usePhotoSources,
+	type PhotoSource,
+} from '@/features/photos/hooks/use-photo-sources'
 import {cn} from '@/lib/utils'
 import {useLinkToDialog} from '@/utils/dialog'
 
@@ -52,6 +58,7 @@ export function Sidebar({className, end}: {className?: string; end?: React.React
 	const {sources} = usePhotoSources()
 	const linkToDialog = useLinkToDialog()
 	const {remove} = useRemoveSource()
+	const leaveLibrary = useLeaveLibrary()
 	const openDetails = (source: PhotoSource) => navigate(linkToDialog('photos-source', {id: source.id}))
 
 	const libraryItems: Item[] = [
@@ -113,7 +120,7 @@ export function Sidebar({className, end}: {className?: string; end?: React.React
 								<div>
 									<SourceItem
 										label={source.name}
-										icon={<SourceIcon type={source.type} />}
+										icon={<SourceIcon type={source.type} accountId={source.accountId} />}
 										isActive={pathname === sourcePath(source.id)}
 										onClick={() => navigate(sourcePath(source.id))}
 										onOptions={() => openDetails(source)}
@@ -122,9 +129,18 @@ export function Sidebar({className, end}: {className?: string; end?: React.React
 							</ContextMenuTrigger>
 							<ContextMenuContent>
 								<ContextMenuItem onClick={() => openDetails(source)}>{t('photos-source.manage')}</ContextMenuItem>
-								{source.type !== 'umbrel' && (
+								{sourceKind(source.type) === 'push' && (
 									<ContextMenuItem className={contextMenuClasses.item.rootDestructive} onClick={() => remove(source)}>
 										{t('photos-source.remove')}
+									</ContextMenuItem>
+								)}
+								{/* A library someone shares is left, not removed: it is theirs */}
+								{source.accountId && source.sharesLibrary && (
+									<ContextMenuItem
+										className={contextMenuClasses.item.rootDestructive}
+										onClick={() => leaveLibrary(source.accountId!, source.id)}
+									>
+										{t('photos-sharing.leave-library')}
 									</ContextMenuItem>
 								)}
 							</ContextMenuContent>
@@ -267,7 +283,9 @@ function AlbumsSection({isActive, onClick}: {isActive: boolean; onClick: () => v
 	const navigate = useNavigate()
 	const {pathname} = useLocation()
 	const {data: albums} = useAlbums()
-	const recent = [...(albums ?? [])].sort((a, b) => b.createdAt - a.createdAt).slice(0, SIDEBAR_ALBUMS)
+	// (An album someone shares was last touched, for this account, when it arrived)
+	const touched = (album: {createdAt: number; joinedAt?: number}) => album.joinedAt ?? album.createdAt
+	const recent = [...(albums ?? [])].sort((a, b) => touched(b) - touched(a)).slice(0, SIDEBAR_ALBUMS)
 	return (
 		<section className='flex flex-col gap-2 pr-4' aria-label={t('photos-sidebar.albums')}>
 			<button

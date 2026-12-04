@@ -11,6 +11,7 @@ import {Readable, type Writable} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
 
 import type Umbreld from '../../index.ts'
+import type {PublishedFileRevision} from './file-index-enrichment.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import type {HeldDirectory} from '../utilities/held-directory.ts'
 import {GiB, sandboxed} from '../utilities/sandbox.ts'
@@ -195,15 +196,29 @@ export default class Archive {
 	// stream entry when it is queued, before its file is opened, so the caller
 	// supplies each file's modification time; without one the entry would be
 	// dated by the download.
-	async createAuthorizedFlatFileZipStream(files: Array<{virtualPath: string; modifiedMs?: number}>, userId: string) {
+	//
+	// A file may be another account's that shares it (`sharedBy`): it is opened
+	// as theirs, and only if it is still the revision they shared.
+	async createAuthorizedFlatFileZipStream(
+		files: Array<{
+			virtualPath: string
+			modifiedMs?: number
+			sharedBy?: {userId: string; expectedRevision: PublishedFileRevision}
+		}>,
+		userId: string,
+	) {
 		const archive = archiver('zip')
 		const usedNames = new Set<string>()
 		const sources: Readable[] = []
-		for (const {virtualPath, modifiedMs} of files) {
+		for (const {virtualPath, modifiedMs, sharedBy} of files) {
 			const name = uniqueArchiveName(nodePath.posix.basename(virtualPath), usedNames)
 			const source = Readable.from(
 				(async function* (umbreld: Umbreld) {
-					const file = await umbreld.files.openFileForRead(virtualPath, userId)
+					const file = await umbreld.files.openFileForRead(
+						virtualPath,
+						sharedBy?.userId ?? userId,
+						sharedBy ? {expectedRevision: sharedBy.expectedRevision} : {},
+					)
 					try {
 						for await (const chunk of file.handle.createReadStream({autoClose: false})) yield chunk
 					} finally {

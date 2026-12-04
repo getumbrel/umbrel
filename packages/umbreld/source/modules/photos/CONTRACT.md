@@ -93,8 +93,9 @@ type Kind = 'photo' | 'video'
 // Absent = plain photo/video.
 type SubKind = 'live' | 'panorama' | 'screenshot' | 'spherical'
 // A phone is 'iphone' or 'android' by the platform its app reported. Drives and
-// network shares land after v1
-type SourceType = 'umbrel' | 'iphone' | 'android'
+// network shares land after v1. An 'account' is another account on the device
+// that shares photos with this one (see Sharing between accounts).
+type SourceType = 'umbrel' | 'iphone' | 'android' | 'account'
 type ScopeMode = 'everything' | 'everything-except' | 'only'
 ```
 
@@ -118,14 +119,18 @@ type Item = {
 	durationMs?: number // videos only
 	isFavorite: boolean
 	tint?: number // average colour packed 0xRRGGBB, computed once at import
+	sharedBy?: string // the account that shares it with this one; absent for the account's own
 }
 
 // The viewer's info panel
 type ItemDetail = Item & {
 	fileName: string
 	sizeBytes: number
-	source: {id: string; name: string; type: SourceType}
-	path: string // virtual path in the selected Home or Trash projection ("Show in Files")
+	// `accountId` is who shares it, for an item that is not the account's own
+	source: {id: string; name: string; type: SourceType; accountId?: string}
+	// Virtual path in the selected Home or Trash projection ("Show in Files").
+	// Absent for an item someone else shares: nothing says where its owner keeps it.
+	path?: string
 	createdAt: number // embedded creation/capture time, else the same fallback as takenAt
 	importedAt: number // epoch ms the import wrote the row
 	// Partial camera metadata plus EXIF UserComment. Camera values are
@@ -163,6 +168,7 @@ type Filter = {
 	// never match. Longitudes outside -180..180 or latitudes outside -90..90
 	// are rejected: BAD_REQUEST over tRPC, 400 from the map points endpoint.
 	bounds?: {west: number; south: number; east: number; north: number}
+	mine?: boolean // true = the account's own items only, without what others share with it
 }
 
 type Album = {
@@ -173,6 +179,10 @@ type Album = {
 	takenFrom?: number // oldest member's takenAt; absent when empty
 	takenTo?: number // newest member's takenAt
 	createdAt: number // epoch ms the album was created
+	ownerId: string // whose album it is
+	sharedWith: string[] // the accounts it is shared with, its owner not among them
+	sharedWithEveryone: boolean // also shared with accounts added later
+	joinedAt?: number // epoch ms it was shared with this account; absent for the account's own
 }
 
 // States, progress, paths and auto-import settings return with the post-v1
@@ -185,6 +195,12 @@ type Source = {
 	createdAt: number // epoch ms the source was added
 	stats: {photos: number; videos: number; sizeBytes: number}
 	scope?: {mode: ScopeMode; paths: string[]} // the umbrel source: which folders count
+	// An 'account' source: who it is, and whether they share their whole library
+	// or only what is in albums. Its name is empty (the UI names it after the
+	// account) and its sizeBytes is 0: what they share takes none of this
+	// account's space.
+	accountId?: string
+	sharesLibrary?: boolean
 }
 ```
 
@@ -285,14 +301,26 @@ served at `GET /api/photos/live/:id`. All playback UX is the frontend's.
 
 ### library
 
-- `summary()` → `{counts: {items, favorites, photos, videos, deleted}, sizeBytes: number, bySubKind: Record<SubKind, number>, bySource: Record<string, number>, months: {year: number, month: number, count: number}[]}`
+- `summary({mine?: boolean})` → `{counts: {items, favorites, photos, videos, deleted, shared}, sizeBytes: number, bySubKind: Record<SubKind, number>, bySource: Record<string, number>, months: {year: number, month: number, count: number}[]}`
   — the one call the sidebar, header and search share. All counts except
   `deleted` are over live (non-deleted) items; `items` is the whole library.
-  `sizeBytes` = the live originals' total bytes ("48,210 items · 312 GB").
+  With `mine` everything is counted over the account's own items only, except
+  `shared`, which is always how many items others share with the account.
+  `sizeBytes` = the account's own live originals' total bytes ("48,210 items · 312 GB").
   `bySubKind` carries all four keys, 0 when the library has none.
   `months` is the library calendar: only months that hold items, newest first,
   `month` 1–12 — (year, month) rather than epochs so a server/browser timezone
   difference can't shift a label.
+
+- `sharing()` → `{sharedWith: string[], sharedBy: string[]}` — the accounts
+  this one shares its whole library with, and the ones that share theirs with it.
+- `share({accountId})` / `unshare({accountId})` — share the account's whole
+  library with another account, or stop. BAD_REQUEST when there is no such
+  other account, NOT_FOUND when nothing changed.
+- `leave({ownerId})` — stop receiving a library someone else shares.
+- `accountSharing({userId})` → `{albums: number, libraries: number}` — owner
+  only: how many albums an account shares and how many accounts it shares its
+  library with, for the delete dialog in Settings. Only the numbers.
 
 ### items
 
@@ -334,7 +362,19 @@ served at `GET /api/photos/live/:id`. All playback UX is the frontend's.
 - `setCover({id, itemId?})` — `itemId` must be a member; omitted = back to the
   derived newest-member cover.
 - `delete({id})` — items stay in the library.
-- `addItems({id, ids})` / `removeItems({id, ids})` — bulk membership.
+- `addItems({id, ids})` / `removeItems({id, ids})` — bulk membership. Both
+  resolve to how many items changed. In an album someone else shares, only the
+  items the account added itself are removed.
+- `share({id, accountId})` / `unshare({id, accountId})` — the album's owner
+  only. Errors as for `library.share`.
+- `setEveryone({id, everyone})` — the album's owner only. On, every account is
+  added and accounts created later are added too. Off, nobody is removed: it
+  only stops adding new accounts.
+- `leave({id})` — leave an album someone else shares. What the account added
+  to it leaves with it.
+
+`rename`, `setCover` and `delete` are the album's owner's alone (NOT_FOUND for
+anyone else).
 
 Favorites, album membership and covers are keyed by account plus content hash.
 They therefore survive Home/Trash moves and a disposable file-index rebuild,
@@ -364,6 +404,31 @@ new hash and deliberately does not inherit old state.
 Errors: plain tRPC errors (NOT_FOUND etc.) — the UI shows generic toasts, no
 special error-code vocabulary.
 
+### Sharing between accounts
+
+A share is a permission, never a copy. An album is shared with chosen accounts
+or with everyone; a whole library is shared with one account at a time. There
+is no accept step: what is shared is in the receiver's `items.list`, `summary`,
+map points, People and Photos search at once, each item marked `sharedBy`, and
+each sharing account is a `Source` of type `account`.
+
+- **Access is one row per account.** Sharing adds a row, leaving deletes one's
+  own, and someone who left has access again only when shared with again.
+- **Whoever receives** can read the originals, favourite (their own
+  favourite), add to albums and save a copy (`POST /api/photos/save/:id`).
+  `delete`, `restore` and `deletePermanently` leave items they do not own alone
+  and do not count them.
+- **Albums**: everyone in a shared album can add their own items. An item
+  stays with whoever added it and leaves the album when they do.
+- **Onward sharing**: an item someone shares can be put in an album and that
+  album shared. It is visible there while an unbroken chain of shares leads
+  back to its owner, and an album item shows only while whoever added it can
+  still see it. A library share passes on the account's own items only.
+- **The account's own copy wins**: where the same bytes are in both libraries
+  the account sees its own item, with its path, and can delete it.
+- **Nothing of the owner's location is exposed**: a shared item has no `path`.
+- **Deleting an account** removes what it shared and every share it was in.
+
 ## HTTP endpoints
 
 Authorized like Files' HTTP endpoints (dashboard token). The client derives all
@@ -389,6 +454,17 @@ of these URLs from item ids — API responses carry no URL fields.
 
 - `GET /api/photos/original/:id` — the original bytes; range requests for video.
   `?download` switches to attachment disposition.
+- An item someone else shares is read through the same endpoints. Whether the
+  account can see it is resolved again on every request, the file is opened as
+  its owner, and the read is refused (404) unless the opened file is still the
+  revision that was indexed. Its thumbnails are only ever the content-addressed
+  renditions.
+- `POST /api/photos/save/:id` — "Save to my library": stores a copy, in the
+  account's own library, of an item someone else shares with it. The bytes are
+  read from the owner's file on the device and must hash to `:id`. A Live
+  Photo's clip is saved with it. Answers like an upload,
+  `{status: 'imported' | 'duplicate'}`; 404 for an item that is the account's
+  own or that it cannot see.
 - `GET /api/photos/live/:id` — a live pair's motion clip; only for items with
   `subKind: 'live'`, NOT_FOUND otherwise. Range requests like the original.
 - `photos.items.createDownload({ids})` returns a short-lived, account-bound,

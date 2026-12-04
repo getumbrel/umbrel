@@ -1,5 +1,5 @@
 import {once} from 'node:events'
-import {mkdtemp, open, rm, stat, writeFile} from 'node:fs/promises'
+import {mkdtemp, open, readFile, rm, stat, writeFile} from 'node:fs/promises'
 import type {AddressInfo} from 'node:net'
 import {tmpdir} from 'node:os'
 import nodePath from 'node:path'
@@ -13,6 +13,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, test, vi} from 'vites
 import type Umbreld from '../../index.ts'
 import {heldFiles} from '../test-utilities/held-files.ts'
 import UploadDiskPreflight from '../server/upload-disk-preflight.ts'
+import {Blake3Hasher} from '../files/blake3.ts'
 import photosApi from './api.ts'
 
 describe('Photos HTTP account boundaries', () => {
@@ -26,6 +27,12 @@ describe('Photos HTTP account boundaries', () => {
 	const registerUpload = vi.fn()
 	const mapPoints = vi.fn()
 	const mapTile = vi.fn()
+	// What each file was opened as, and held to
+	const opened = vi.fn()
+	// The owner's photo as the member has it while the owner shares it: read
+	// as the owner's, and only at the revision the index knows
+	const sharedRevision = {inode: '1', size: 14, modifiedNs: '2', ctimeNs: '3'}
+	let sharedId: string
 
 	beforeAll(async () => {
 		directory = await mkdtemp(nodePath.join(tmpdir(), 'photos-api-'))
@@ -37,8 +44,16 @@ describe('Photos HTTP account boundaries', () => {
 			writeFile(nodePath.join(directory, 'member.webp'), 'member-thumbnail'),
 		])
 		const principal = (accountId: string) => ({sessionId: accountId, accountId, actor: 'system' as const})
+		// (An item's id is the hash of its bytes, which a saved copy is checked against)
+		sharedId = new Blake3Hasher().update(Buffer.from('owner-original')).digestBuffer().toString('hex')
+		const shared = (id: string) => ({
+			id,
+			path: '/Home/owner.jpg',
+			owner: {accountId: 'owner', revision: sharedRevision},
+		})
 		const item = (accountId: string, id: string) => {
 			if (accountId === 'owner' && id === 'owner-item') return {id, path: '/Home/owner.jpg'}
+			if (accountId === 'member' && (id === sharedId || id === 'shared-changed')) return shared(id)
 			if (accountId === 'member' && id === 'member-item') return {id, path: '/Users/member/member.jpg'}
 			if (accountId === 'member' && id === 'member-video') return {id, path: '/Users/member/member.insv'}
 		}
@@ -82,7 +97,8 @@ describe('Photos HTTP account boundaries', () => {
 					}
 					throw new Error('unauthorized path')
 				},
-				openFileForRead: async (path: string, accountId: string) => {
+				openFileForRead: async (path: string, accountId: string, options: {expectedRevision?: unknown} = {}) => {
+					opened(path, accountId, options)
 					const systemPath = await (umbreld as unknown as Umbreld).files.virtualToSystemPath(path, accountId)
 					const handle = await open(systemPath, 'r')
 					return {
@@ -132,6 +148,7 @@ describe('Photos HTTP account boundaries', () => {
 		registerUpload.mockReset().mockResolvedValue('imported')
 		mapPoints.mockReset().mockResolvedValue(new Uint8Array([1, 0, 0, 0]))
 		mapTile.mockReset()
+		opened.mockReset()
 		existingContentThumbnail.mockReset().mockResolvedValue(undefined)
 		getThumbnailOnDemand
 			.mockReset()
@@ -421,5 +438,98 @@ describe('Photos HTTP account boundaries', () => {
 		await expect(stat(nodePath.join(directory, 'member-home', 'Photos', 'rollback.jpg'))).resolves.toMatchObject({
 			size: 14,
 		})
+	})
+
+	// What another account shares (`owner` on the item Photos resolves) is
+	// read where its owner keeps it, as its owner, at the revision the index knows
+	test('reads an item someone shares as its owner, held to the revision that was indexed', async () => {
+		const headers = {Authorization: 'Bearer member'}
+		const original = await got(`${origin}/api/photos/original/${sharedId}`, {headers})
+		expect(original.body).toBe('owner-original')
+		expect(opened).toHaveBeenCalledWith('/Home/owner.jpg', 'owner', {expectedRevision: sharedRevision})
+		// Never as the one asking, who has no way to that path of their own
+		expect(opened).not.toHaveBeenCalledWith('/Home/owner.jpg', 'member', expect.anything())
+
+		// Its own is read as its own, and held to nothing
+		opened.mockClear()
+		await got(`${origin}/api/photos/original/member-item`, {headers})
+		expect(opened).toHaveBeenCalledWith('/Users/member/member.jpg', 'member', {})
+	})
+
+	test('gives only the content-addressed rendition of what someone shares', async () => {
+		const headers = {Authorization: 'Bearer member'}
+		resolveThumbnailRequest.mockClear()
+		// Made as its owner, from the owner's file …
+		existingContentThumbnail
+			.mockResolvedValueOnce(undefined)
+			.mockResolvedValueOnce(nodePath.join(directory, 'member.webp'))
+		const made = await got(`${origin}/api/photos/thumb/${sharedId}?s=192`, {headers})
+		expect(made.body).toBe('member-thumbnail')
+		expect(getThumbnailOnDemand).toHaveBeenCalledWith('/Home/owner.jpg', 'owner', expect.anything())
+		// … and never the rendition of whatever is at its path, which may not be what was shared
+		expect(resolveThumbnailRequest).not.toHaveBeenCalled()
+		existingContentThumbnail.mockResolvedValue(undefined)
+		const missing = await got(`${origin}/api/photos/thumb/${sharedId}?s=192`, {headers, throwHttpErrors: false})
+		expect(missing.statusCode).toBe(404)
+		expect(resolveThumbnailRequest).not.toHaveBeenCalled()
+	})
+
+	test('saves a copy of what someone shares into the library of the one asking', async () => {
+		prepareUpload.mockResolvedValueOnce('new')
+		const response = await got(`${origin}/api/photos/save/${sharedId}`, {
+			method: 'POST',
+			headers: {Authorization: 'Bearer member'},
+		})
+		expect(JSON.parse(response.body)).toStrictEqual({status: 'imported'})
+		// Read as its owner at the indexed revision, stored as the member's own
+		expect(opened).toHaveBeenCalledWith('/Home/owner.jpg', 'owner', {expectedRevision: sharedRevision})
+		const saved = nodePath.join(directory, 'member-home', 'Photos', 'owner.jpg')
+		await expect(readFile(saved, 'utf8')).resolves.toBe('owner-original')
+		expect(prepareUpload).toHaveBeenCalledWith('member', Buffer.from(sharedId, 'hex'))
+		expect(registerUpload).toHaveBeenCalledWith('member', saved, Buffer.from(sharedId, 'hex'), expect.anything())
+		await rm(saved)
+
+		// Already in its library: nothing is written
+		const again = await got(`${origin}/api/photos/save/${sharedId}`, {
+			method: 'POST',
+			headers: {Authorization: 'Bearer member'},
+		})
+		expect(JSON.parse(again.body)).toStrictEqual({status: 'duplicate'})
+		await expect(stat(saved)).rejects.toThrow()
+	})
+
+	test('does not save bytes that are not the item that was asked for', async () => {
+		// The file at the owner's path no longer hashes to the id that is shared
+		prepareUpload.mockResolvedValue('new')
+		const response = await got(`${origin}/api/photos/save/shared-changed`, {
+			method: 'POST',
+			headers: {Authorization: 'Bearer member'},
+			throwHttpErrors: false,
+		})
+		expect(response.statusCode).toBeGreaterThanOrEqual(400)
+		expect(prepareUpload).not.toHaveBeenCalled()
+		expect(registerUpload).not.toHaveBeenCalled()
+		await expect(stat(nodePath.join(directory, 'member-home', 'Photos', 'owner.jpg'))).rejects.toThrow()
+	})
+
+	test.each([
+		['its own item', 'member', 'member-item'],
+		['an item it cannot see', 'member', 'owner-item'],
+		['an item of its own that it shares', 'owner', 'owner-item'],
+	])('has nothing to save for %s', async (_what, account, id) => {
+		const response = await got(`${origin}/api/photos/save/${id}`, {
+			method: 'POST',
+			headers: {Authorization: `Bearer ${account}`},
+			throwHttpErrors: false,
+		})
+		expect(response.statusCode).toBe(404)
+		expect(opened).not.toHaveBeenCalled()
+		expect(prepareUpload).not.toHaveBeenCalled()
+	})
+
+	test('saving needs credentials', async () => {
+		const response = await got(`${origin}/api/photos/save/${sharedId}`, {method: 'POST', throwHttpErrors: false})
+		expect(response.statusCode).toBe(401)
+		expect(opened).not.toHaveBeenCalled()
 	})
 })

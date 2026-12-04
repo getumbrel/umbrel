@@ -1,9 +1,9 @@
-import {Loader2, PlusCircle} from 'lucide-react'
+import {Loader2} from 'lucide-react'
 import {AnimatePresence, motion} from 'motion/react'
 import {lazy, Suspense, useLayoutEffect, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {TbCheck, TbCopy, TbInfoCircle, TbTrash} from 'react-icons/tb'
-import {useSearchParams} from 'react-router-dom'
+import {useNavigate, useSearchParams} from 'react-router-dom'
 import {useCopyToClipboard} from 'react-use'
 
 import {AppIcon} from '@/components/app-icon'
@@ -38,8 +38,11 @@ import {toast} from '@/components/ui/toast'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
 import {FolderTrail, useFolderTrail} from '@/features/files/components/shared/folder-trail'
 import {useMemberShares} from '@/features/files/hooks/use-member-shares'
+import {BASE_ROUTE_PATH as PHOTOS_PATH} from '@/features/photos/constants'
+import {useAlbums} from '@/features/photos/hooks/use-library'
+import {useLibraryShares, useSharingActions} from '@/features/photos/hooks/use-sharing'
 import {useAppMemberShares} from '@/hooks/use-app-member-shares'
-import {useIsPhone} from '@/hooks/use-is-mobile'
+import {useIsMobile, useIsPhone} from '@/hooks/use-is-mobile'
 import {cn} from '@/lib/utils'
 import {AccountAvatar} from '@/modules/auth/account-avatar'
 import {AccountAvatarEditor} from '@/modules/auth/account-avatar-editor'
@@ -54,11 +57,13 @@ import {
 	removeUserFromSharedWith,
 } from '@/modules/user-sharing/new-user-access'
 import type {SharedWith} from '@/modules/user-sharing/new-user-access'
+import {systemAppsKeyed} from '@/providers/apps'
 import {OwnerAccountPanel, type OwnerPanel} from '@/routes/settings/_components/owner-account-panel'
 import {BackButton, SectionLabel, useSettingsDialogProps} from '@/routes/settings/_components/shared'
 import {ManagedSessionsPanel} from '@/routes/settings/sessions'
 import {RouterOutput, trpcReact} from '@/trpc/trpc'
 import {sleep} from '@/utils/misc'
+import {formatNumberI18n} from '@/utils/number'
 
 const MiniBrowser = lazy(() =>
 	import('@/features/files/components/mini-browser').then((module) => ({default: module.MiniBrowser})),
@@ -161,12 +166,14 @@ function useUserShares(memberIds: string[], enabled: boolean) {
 }
 
 export default function UsersDialog() {
-	const {t} = useTranslation()
+	const {t, i18n} = useTranslation()
 	const dialogProps = useSettingsDialogProps()
 	const utils = trpcReact.useUtils()
 	const folderTrail = useFolderTrail()
 	const isPhone = useIsPhone()
+	const isMobile = useIsMobile()
 	const [searchParams, setSearchParams] = useSearchParams()
+	const navigate = useNavigate()
 	const [localView, setLocalView] = useState<LocalView>({view: 'list'})
 	const ownerPanel = searchParams.get('ownerPanel')
 	const view: View = isOwnerPanel(ownerPanel) ? {view: 'owner', panel: ownerPanel} : localView
@@ -182,6 +189,7 @@ export default function UsersDialog() {
 	const [allowExternalStorage, setAllowExternalStorage] = useState(false)
 	const [allowNetworkStorage, setAllowNetworkStorage] = useState(false)
 	const [allowSambaAccess, setAllowSambaAccess] = useState(false)
+	const [sharePhotosLibrary, setSharePhotosLibrary] = useState(false)
 	const [isCreating, setIsCreating] = useState(false)
 	const [isResettingPassword, setIsResettingPassword] = useState(false)
 	const [isManagingSessions, setIsManagingSessions] = useState(false)
@@ -217,6 +225,23 @@ export default function UsersDialog() {
 	const members = accounts.filter((account) => account.userId !== OWNER_USER_ID)
 	const memberIds = members.map((member) => member.userId)
 	const editingMember = view.view === 'edit' ? members.find((member) => member.userId === view.userId) : undefined
+	// What of Photos goes with the account: the albums it shares with others,
+	// and its library where it shares that. Only how many, which is all the
+	// owner is told of what anyone else shares.
+	const {data: photosSharing} = trpcReact.photos.library.accountSharing.useQuery(
+		{userId: editingMember?.userId ?? ''},
+		{enabled: isDeleteConfirmOpen && Boolean(editingMember)},
+	)
+	const photosSharingNote = (() => {
+		if (!editingMember || !photosSharing) return undefined
+		const {albums, libraries} = photosSharing
+		const name = editingMember.name
+		const formattedCount = formatNumberI18n({n: albums, showDecimals: false, locale: i18n.language})
+		if (albums > 0 && libraries > 0) return t('users.delete-confirm.photos-both', {count: albums, formattedCount, name})
+		if (albums > 0) return t('users.delete-confirm.photos-albums', {count: albums, formattedCount, name})
+		if (libraries > 0) return t('users.delete-confirm.photos-library', {name})
+		return undefined
+	})()
 	const shouldLoadMemberData = view.view !== 'owner'
 	const sambaAccessQ = trpcReact.files.memberSambaAccess.useQuery(undefined, {enabled: shouldLoadMemberData})
 
@@ -233,6 +258,15 @@ export default function UsersDialog() {
 	} = useUserShares(memberIds, shouldLoadMemberData)
 	const appsQ = trpcReact.apps.list.useQuery(undefined, {enabled: shouldLoadMemberData})
 	const installedApps = appsQ.data ?? []
+	// The owner's Photos library is theirs to share like any account's, from
+	// Photos. Here it stands beside the rest of what a member is given: the
+	// same switch, turned around by person. Albums are shared where they are
+	// (taking someone out of one takes what they added with them), so of those
+	// there is only word. What members share is no part of this.
+	const photosLibrary = useLibraryShares({enabled: shouldLoadMemberData, area: 'settings'})
+	const {shareLibrary} = useSharingActions()
+	const albumsQ = useAlbums({enabled: view.view === 'edit' || view.view === 'add'})
+	const ownAlbums = (albumsQ.data ?? []).filter((album) => album.ownerId === OWNER_USER_ID)
 
 	const createUser = trpcReact.user.createUser.useMutation()
 	const avatarMutation = useAccountAvatar()
@@ -262,6 +296,7 @@ export default function UsersDialog() {
 		setAllowExternalStorage(false)
 		setAllowNetworkStorage(false)
 		setAllowSambaAccess(false)
+		setSharePhotosLibrary(false)
 		setLocalView({
 			view: 'add',
 			inheritedAccess: {
@@ -366,7 +401,15 @@ export default function UsersDialog() {
 					})
 				}
 			}
-			const [avatarUrl] = await Promise.all([uploadAvatar(), shareUpdates, updateSambaAccess()])
+			const sharePhotos = async () => {
+				if (!sharePhotosLibrary) return
+				try {
+					await shareLibrary({accountId: account.userId})
+				} catch {
+					toast.error(t('photos-sharing.failed'), {area: 'settings'})
+				}
+			}
+			const [avatarUrl] = await Promise.all([uploadAvatar(), shareUpdates, updateSambaAccess(), sharePhotos()])
 
 			await Promise.all([
 				utils.user.listAccounts.invalidate().catch(() => undefined),
@@ -445,6 +488,8 @@ export default function UsersDialog() {
 				utils.files.memberShares.invalidate(),
 				utils.files.memberSambaAccess.invalidate(),
 				utils.apps.memberShares.invalidate(),
+				utils.photos.library.sharing.invalidate(),
+				utils.photos.albums.list.invalidate(),
 			])
 			returnToList()
 		} catch (error) {
@@ -537,6 +582,24 @@ export default function UsersDialog() {
 		}
 	}
 
+	const photosLibraryOn =
+		view.view === 'add'
+			? sharePhotosLibrary
+			: !!editingMember && !!photosLibrary.sharedWith?.includes(editingMember.userId)
+	const handleTogglePhotosLibrary = (checked: boolean) => {
+		if (view.view === 'add') return setSharePhotosLibrary(checked)
+		if (!editingMember || !photosLibrary.sharedWith) return
+		const others = photosLibrary.sharedWith.filter((userId) => userId !== editingMember.userId)
+		void photosLibrary.change(checked ? [...others, editingMember.userId] : others)
+	}
+	// The owner's albums this member is in. Someone new is in those shared
+	// with everyone from the start.
+	const memberAlbums = ownAlbums.filter(
+		(album) =>
+			album.sharedWithEveryone ||
+			(view.view === 'edit' && !!editingMember && album.sharedWith.includes(editingMember.userId)),
+	)
+
 	const availableApps = installedApps.filter((app) => {
 		if (view.view === 'add') return !pickedAppIds.includes(app.id)
 		return !editingAppShares.some((share) => share.appId === app.id)
@@ -556,7 +619,15 @@ export default function UsersDialog() {
 		const userAppShares = appShares.filter((share) => shareCoversUser(share.sharedWith, userId))
 		const allApps = userAppShares.some((share) => share.appId === '*')
 		const appIds = allApps ? installedApps.map((app) => app.id) : userAppShares.map((share) => share.appId)
-		return {folderCount: userFolderShares.length, allFolders, allApps, appCount: appIds.length, appIds}
+		const photosLibraryShared = !!photosLibrary.sharedWith?.includes(userId)
+		return {
+			folderCount: userFolderShares.length,
+			allFolders,
+			allApps,
+			appCount: appIds.length,
+			appIds,
+			photosLibraryShared,
+		}
 	}
 
 	const pickerApps = availableApps.map((app) => ({
@@ -671,6 +742,20 @@ export default function UsersDialog() {
 
 			<Separator />
 
+			{!photosLibrary.isError && (
+				<>
+					<PhotosSection
+						libraryShared={photosLibraryOn}
+						disabled={isAddingUser ? undefined : !photosLibrary.sharedWith}
+						onLibraryChange={handleTogglePhotosLibrary}
+						albumNames={memberAlbums.map((album) => album.name)}
+						onOpenAlbums={isAddingUser ? undefined : () => navigate(`${PHOTOS_PATH}/albums`)}
+					/>
+
+					<Separator />
+				</>
+			)}
+
 			<StorageAccessSection
 				externalStorage={externalStorageOn}
 				networkStorage={networkStorageOn}
@@ -727,7 +812,7 @@ export default function UsersDialog() {
 										type='button'
 										className={cn(
 											'group flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-white/4',
-											'outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+											'outline-hidden focus-visible:bg-white/6',
 											'first:rounded-t-12 last:rounded-b-12',
 										)}
 										onClick={openOwnerView}
@@ -745,18 +830,7 @@ export default function UsersDialog() {
 					</section>
 
 					<section className='flex flex-col gap-2'>
-						<div className='flex items-center justify-between'>
-							<SectionLabel>{t('users.members')}</SectionLabel>
-							<Button
-								size='sm'
-								aria-label={t('users.add-button')}
-								disabled={memberDataFailed || memberDataLoading}
-								onClick={openAddView}
-							>
-								{t('users.add')}
-								<PlusCircle className='h-3 w-3' />
-							</Button>
-						</div>
+						<SectionLabel>{t('users.members')}</SectionLabel>
 						{memberDataFailed ? (
 							<EmptyCard>{t('users.load-failed')}</EmptyCard>
 						) : accountsQ.isLoading || memberDataLoading ? (
@@ -764,45 +838,85 @@ export default function UsersDialog() {
 								<SkeletonRow />
 								<SkeletonRow />
 							</div>
-						) : members.length === 0 ? (
-							<EmptyCard>{t('users.no-members')}</EmptyCard>
 						) : (
 							<div className={listClass}>
 								{members.map((member) => {
-									const {folderCount, allFolders, allApps, appCount, appIds} = memberShareInfo(member.userId)
+									const {folderCount, allFolders, allApps, appCount, appIds, photosLibraryShared} = memberShareInfo(
+										member.userId,
+									)
 									return (
 										<button
 											key={member.userId}
 											type='button'
 											className={cn(
 												'group flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-white/4',
-												'outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+												'outline-hidden focus-visible:bg-white/6',
 												'first:rounded-t-12 last:rounded-b-12',
 											)}
 											onClick={() => openEditView(member.userId)}
 										>
 											<AccountAvatar name={member.name} userId={member.userId} avatarUrl={member.avatarUrl} size={32} />
-											{/* Based on a quarter of the row rather than on nothing, so when the
-											    grants don't fit the name shares the squeeze instead of vanishing */}
-											<span className='min-w-0 grow basis-1/4 truncate text-14 font-medium -tracking-2 text-white/90'>
-												{member.name}
+											{/* The name has what the grants leave. They read whole while there is
+											    room for the start of the name as well: as much of it as there is,
+											    up to 5rem. That is the ::before, a strut of that size; the name is
+											    laid over it and asks for no room of its own, so a short name holds
+											    none that it does not use. */}
+											<span
+												data-name={member.name}
+												className={cn(
+													'relative grow text-14 font-medium -tracking-2 text-white/90',
+													'before:invisible before:block before:max-w-20 before:overflow-hidden before:whitespace-nowrap before:content-[attr(data-name)]',
+												)}
+											>
+												<span className='absolute inset-0 truncate'>{member.name}</span>
 											</span>
-											{folderCount > 0 && (
-												<GrantSummary
-													folder
-													label={allFolders ? t('users.all-folders') : t('users.folder-count', {count: folderCount})}
-												/>
-											)}
-											{(allApps || appCount > 0) && (
-												<GrantSummary
-													icons={appIds.map((appId) => appIconById.get(appId))}
-													label={allApps ? t('users.all-apps') : t('users.app-count', {count: appCount})}
-												/>
+											{/* On a phone the icons are left out, and what is left reads as one
+											    line ("Photos, 2 folders, 2 apps"): cut short once, at its end */}
+											{isMobile ? (
+												<span className='min-w-0 truncate text-12 text-white/60 first-letter:uppercase'>
+													{[
+														photosLibraryShared && t('photos'),
+														folderCount > 0 &&
+															(allFolders
+																? t('users.summary-all-folders')
+																: t('users.folder-count', {count: folderCount})),
+														(allApps || appCount > 0) &&
+															(allApps ? t('users.summary-all-apps') : t('users.app-count', {count: appCount})),
+													]
+														.filter(Boolean)
+														.join(', ')}
+												</span>
+											) : (
+												<>
+													{photosLibraryShared && (
+														<GrantSummary icons={[systemAppsKeyed['UMBREL_photos'].icon]} label={t('photos')} />
+													)}
+													{folderCount > 0 && (
+														<GrantSummary
+															folder
+															label={
+																allFolders ? t('users.all-folders') : t('users.folder-count', {count: folderCount})
+															}
+														/>
+													)}
+													{(allApps || appCount > 0) && (
+														<GrantSummary
+															icons={appIds.map((appId) => appIconById.get(appId))}
+															label={allApps ? t('users.all-apps') : t('users.app-count', {count: appCount})}
+														/>
+													)}
+												</>
 											)}
 											<RowChevron />
 										</button>
 									)
 								})}
+								{/* The list ends in the way to add to it, as the lists of what a
+								    member is given do. Its plus stands where the faces do, in a
+								    row as tall as theirs. */}
+								<PickListAdd className='h-14 px-3 [&>span:first-child]:size-8' onClick={openAddView}>
+									{t('users.add-user')}
+								</PickListAdd>
 							</div>
 						)}
 					</section>
@@ -1010,7 +1124,10 @@ export default function UsersDialog() {
 						</div>
 					</div>
 					<AlertDialogTitle>{t('users.delete-confirm.title', {name: editingMember.name})}</AlertDialogTitle>
-					<AlertDialogDescription>{t('users.delete-confirm.description')}</AlertDialogDescription>
+					<AlertDialogDescription>
+						{t('users.delete-confirm.description')}
+						{photosSharingNote && <span className='mt-2 block'>{photosSharingNote}</span>}
+					</AlertDialogDescription>
 				</AlertDialogHeader>
 				<AlertDialogFooter>
 					<AlertDialogAction variant='destructive' disabled={isDeleting} onClick={handleDelete}>
@@ -1200,6 +1317,60 @@ function ShareSection({
 			<PickList capped note={shareAll ? copy.shareAllActiveMessage : undefined} add={!shareAll && addAction}>
 				{!shareAll || showAdditionalSharesWhenSharingAll ? rows : null}
 			</PickList>
+		</section>
+	)
+}
+
+// The owner's Photos, for one member: the library's switch, and under it how
+// many of the owner's albums the member is in. For a member there already,
+// that is the way to them in Photos, where albums are shared. For someone
+// new it only says what they join.
+function PhotosSection({
+	libraryShared,
+	disabled,
+	onLibraryChange,
+	albumNames,
+	onOpenAlbums,
+}: {
+	libraryShared: boolean
+	disabled?: boolean
+	onLibraryChange: (checked: boolean) => void
+	albumNames: string[]
+	onOpenAlbums?: () => void
+}) {
+	const {t, i18n} = useTranslation()
+	const count = albumNames.length
+	const formattedCount = formatNumberI18n({n: count, showDecimals: false, locale: i18n.language})
+	return (
+		<section className='flex flex-col gap-2'>
+			<SectionLabel>{t('photos')}</SectionLabel>
+			<div className={listClass}>
+				<ShareEveryoneRow
+					className='p-3'
+					title={t('users.photos-library')}
+					description={t('users.photos-library-description')}
+					checked={libraryShared}
+					disabled={disabled}
+					onCheckedChange={onLibraryChange}
+				/>
+				{count > 0 && onOpenAlbums && (
+					<button
+						type='button'
+						className={cn(
+							'group flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-white/4',
+							'outline-hidden focus-visible:bg-white/6',
+						)}
+						onClick={onOpenAlbums}
+					>
+						<span className='min-w-0 flex-1'>
+							<span className='block text-13 font-medium -tracking-2 text-white/90'>{t('users.photos-albums')}</span>
+							<span className='block truncate text-12 leading-tight text-white/35'>{albumNames.join(', ')}</span>
+						</span>
+						<RowChevron />
+					</button>
+				)}
+			</div>
+			{count > 0 && !onOpenAlbums && <InfoNote>{t('users.photos-albums-everyone', {count, formattedCount})}</InfoNote>}
 		</section>
 	)
 }

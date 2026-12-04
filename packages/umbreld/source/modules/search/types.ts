@@ -68,7 +68,10 @@ export type SearchResult = {
 	// 0..1, comparable within one response only
 	score: number
 	// The file as Files itself reports it, already authorized for the caller,
-	// so any Files surface can list and act on a result as it stands
+	// so any Files surface can list and act on a result as it stands. A photo
+	// another account shares (`photo.sharedBy`), which only Photos finds, is
+	// no file of the caller's: its `path` is `photo:` and its Photos id, and
+	// there is nothing Files can do to it.
 	file: File
 	// Present when the file is in the caller's Photos library, so Photos
 	// surfaces can render and open it without another round trip
@@ -166,7 +169,18 @@ export type SearchRead =
 // `strength` is how sure it is that this is what was meant, from 0 to 1, by
 // everything there is to go by; `hit` what was found in it, where that is a
 // better reason than what it is called
-export type SearchFound = {path: string; hit?: ContentHit; photo?: PhotoItem; strength?: number}
+//
+// A photo another account shares with the one searching is no file of
+// theirs. It is found by a name that is no path, with what there is to say
+// of it as a file (`shared`).
+export const SHARED_PHOTO_PATH_PREFIX = 'photo:'
+export type SearchFound = {
+	path: string
+	hit?: ContentHit
+	photo?: PhotoItem
+	strength?: number
+	shared?: {name: string; size: number; modified: number}
+}
 export type SearchReadResult = {
 	// With since when memory has kept the models from what they have to read
 	status: SearchStatus['indexing'] & {waitingForMemorySince?: number; noRoomForModels?: boolean}

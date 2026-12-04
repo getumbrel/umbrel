@@ -3,7 +3,8 @@ import nodePath from 'node:path'
 export const PHOTO_KINDS = ['photo', 'video'] as const
 export const PHOTO_SUB_KINDS = ['live', 'panorama', 'screenshot', 'spherical'] as const
 // Android phones are stored as 'iphone' sources and shown as 'android'; see photoSourceTypeSql.
-export const PHOTO_SOURCE_TYPES = ['umbrel', 'iphone', 'android'] as const
+// An 'account' is another account on this Umbrel that shares photos with this one.
+export const PHOTO_SOURCE_TYPES = ['umbrel', 'iphone', 'android', 'account'] as const
 export const PHOTO_SCOPE_MODES = ['everything', 'everything-except', 'only'] as const
 
 export type PhotoKind = (typeof PHOTO_KINDS)[number]
@@ -77,6 +78,8 @@ export type PhotoFilter = {
 	subKind?: PhotoSubKind
 	favorite?: boolean
 	deleted?: boolean
+	// Only the account's own, without what others share with it
+	mine?: boolean
 	sourceIds?: string[]
 	albumIds?: string[]
 	// Items showing every one of these people, together
@@ -121,13 +124,17 @@ export type PhotoItem = {
 	durationMs?: number
 	isFavorite: boolean
 	tint?: number
+	// The account that shares it with this one, where it is not this account's own
+	sharedBy?: string
 }
 
 export type PhotoItemDetail = PhotoItem & {
 	fileName: string
 	sizeBytes: number
-	source: {id: string; name: string; type: PhotoSourceType}
-	path: string
+	// `accountId` is who shares it, for an item that is not this account's own
+	source: {id: string; name: string; type: PhotoSourceType; accountId?: string}
+	// Where it is in Files. An item someone else shares is no file of this account's.
+	path?: string
 	createdAt: number
 	importedAt: number
 	exif?: {
@@ -184,6 +191,14 @@ export type PhotoAlbum = {
 	takenFrom?: number
 	takenTo?: number
 	createdAt: number
+	// Whose album it is, and the accounts it is shared with. Everyone in it
+	// can add to it; only its owner chooses who is in it.
+	ownerId: string
+	sharedWith: string[]
+	// Shared with every account, including the ones added later
+	sharedWithEveryone: boolean
+	// When it was shared with this account, where it is someone else's
+	joinedAt?: number
 }
 
 export type PhotoSource = {
@@ -194,7 +209,26 @@ export type PhotoSource = {
 	createdAt: number
 	stats: {photos: number; videos: number; sizeBytes: number}
 	scope?: {mode: PhotoScopeMode; paths: string[]}
+	// For an 'account': who it is, and whether they share their whole library
+	// (or only what is in albums). What they share takes up none of this
+	// account's space, so its size is not counted.
+	accountId?: string
+	sharesLibrary?: boolean
 }
+
+// A change to who shares what with whom (see PhotosRepository.changeSharing)
+export type PhotoSharingChange =
+	| {type: 'shareAlbum'; albumId: string; accountId: string}
+	| {type: 'unshareAlbum'; albumId: string; accountId: string}
+	// `accountIds` is every account there is
+	| {type: 'setAlbumEveryone'; albumId: string; everyone: boolean; accountIds: string[]}
+	| {type: 'leaveAlbum'; albumId: string}
+	| {type: 'shareLibrary'; accountId: string}
+	| {type: 'unshareLibrary'; accountId: string}
+	| {type: 'leaveLibrary'; ownerId: string}
+
+// Who an account shares its library with, and who shares theirs with it
+export type PhotoLibrarySharing = {sharedWith: string[]; sharedBy: string[]}
 
 export type PhotoIndexingState =
 	| {phase: 'indexing'}
@@ -218,7 +252,9 @@ export type PhotoBackupLocation = {
 }
 
 export type PhotoSummary = {
-	counts: {items: number; favorites: number; photos: number; videos: number; deleted: number}
+	// `shared` is how many of the library's items others share with the account
+	counts: {items: number; favorites: number; photos: number; videos: number; deleted: number; shared: number}
+	// What the account's own items take up
 	sizeBytes: number
 	bySubKind: Record<PhotoSubKind, number>
 	bySource: Record<string, number>

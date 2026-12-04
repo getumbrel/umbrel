@@ -7,6 +7,7 @@ import {useTranslation} from 'react-i18next'
 
 import {loadAtlas, locate} from '@/features/photos/components/map/atlas'
 import {decodeMapPoints} from '@/features/photos/components/map/points'
+import {mineFilter, useOnlyMine} from '@/features/photos/hooks/only-mine'
 import type {ItemFilter} from '@/features/photos/hooks/use-items'
 import {useLibrarySummary} from '@/features/photos/hooks/use-library'
 import {withHttpApiToken} from '@/modules/auth/authorized-url'
@@ -35,9 +36,11 @@ type Utils = ReturnType<typeof trpcReact.useUtils>
 const sourcesOf = (utils: Utils): CoverSources => ({
 	// Over the socket, as the lists are. (The plain client is HTTP only: its
 	// calls would wait in the browser's six connections with the thumbnails.)
-	list: (input) => utils.client.photos.items.list.query(input),
+	// Covers are of the library as it is being looked at: without what others
+	// share with it, where its owner has chosen that (see useOnlyMine)
+	list: (input) => utils.client.photos.items.list.query({...input, filter: {...input.filter, ...mineFilter()}}),
 	points: async (filter) => {
-		const url = `/api/photos/map/points?filter=${encodeURIComponent(JSON.stringify(filter))}`
+		const url = `/api/photos/map/points?filter=${encodeURIComponent(JSON.stringify({...filter, ...mineFilter()}))}`
 		// The token every thumbnail on the page is fetched with, asked for once
 		const token = () => utils.user.getHttpApiToken.fetch(undefined, {staleTime: Infinity})
 		let response = await fetch(withHttpApiToken(url, await token()))
@@ -90,7 +93,12 @@ export function useYearRecord(year: number, options: {enabled?: boolean; base?: 
 	const queryClient = useQueryClient()
 	const utils = trpcReact.useUtils()
 	const userId = trpcReact.user.get.useQuery().data?.userId
-	const engine = engineFor(queryClient, utils, userId)
+	// Covers are kept for whose library it is and how it is looked at: with
+	// what others share or without, each has its own, and going from one to
+	// the other lets go of every read under way and chooses them all again
+	const [onlyMine] = useOnlyMine()
+	const viewer = userId !== undefined && onlyMine ? `${userId}:mine` : userId
+	const engine = engineFor(queryClient, utils, viewer)
 	const summary = useLibrarySummary().data
 	const calendar = summary && calendarFor(summary.months)
 	const favorites = summary?.counts.favorites
@@ -100,7 +108,7 @@ export function useYearRecord(year: number, options: {enabled?: boolean; base?: 
 	const baseKey = JSON.stringify(options.base ?? {})
 	const base = useMemo(() => JSON.parse(baseKey) as ItemFilter, [baseKey])
 
-	useEffect(() => engine.setUser(userId), [engine, userId])
+	useEffect(() => engine.setUser(viewer), [engine, viewer])
 	useEffect(() => {
 		if (calendar) engine.setCalendar(calendar, favorites ?? 0)
 	}, [engine, calendar, favorites])

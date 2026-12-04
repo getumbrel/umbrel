@@ -282,6 +282,11 @@ export default class User {
 			let id = capitalise(base)
 			for (let suffix = 2; takenIds.has(id); suffix++) id = capitalise(`${base}-${suffix}`)
 
+			// Before there is an account, so that there never is one without
+			// them: the albums shared with everyone are shared with it. Should
+			// umbreld stop here, Photos takes what it was given back as it starts.
+			await this.#umbreld.photos.addAccount(id)
+
 			member = {id, name, hashedPassword, language: owner?.language ?? 'en'}
 			await set('members', [...memberRecords, member])
 		})

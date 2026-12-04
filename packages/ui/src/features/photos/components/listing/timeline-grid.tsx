@@ -36,6 +36,7 @@ import {TileLayer} from '@/features/photos/components/listing/tile-layer'
 import {createTileLift} from '@/features/photos/components/listing/tile-lift'
 import {DateScrubber} from '@/features/photos/components/listing/time-rail/date-scrubber'
 import {
+	firstIndexBefore,
 	monthKeyOf,
 	monthNamedAt,
 	monthRange,
@@ -499,6 +500,35 @@ export function TimelineGrid({
 			retry()
 		}
 	}, [seekTarget])
+	// ── Whose photos ──
+	//
+	// A timeline narrowed to its owner's photos, or widened again to what
+	// others share into it (see useOnlyMine), changes under the grid: the same
+	// timeline with some photographs taken out of it, or put back in. It stays
+	// where it is in time. At its top it stays at its top, and the newest of
+	// what arrived comes in above. Anywhere else the photograph under the eye
+	// is held where it is, as through any reflow, or the one taken next when it
+	// was one of those that left. And when the list that arrives does not reach
+	// that far down (it has the pages it has been scrolled through, which is
+	// not how far the other was), the stretch from the top row on is asked for
+	// the way the rail asks for a month, and nothing moves until it is here:
+	// the grid keeps the list it had, then lands on that one in a single paint.
+	const mine = filter.mine === true
+	const adoptedMine = useRef(mine)
+	const reowning = useRef<{phase: 'seeking' | 'landing'; month: MonthKey} | null>(null)
+	const reownTimer = useRef(0)
+	useEffect(() => () => window.clearTimeout(reownTimer.current), [])
+	// A jump still awaited was to a month of the list before
+	const seekCancel = seek.cancel
+	useLayoutEffect(() => seekCancel, [mine, seekCancel])
+	// The stretch asked for never came (the request failed), or another jump
+	// took its place: the grid goes on with the list it has
+	useEffect(() => {
+		const current = reowning.current
+		if (current?.phase !== 'seeking' || seekTarget === current.month) return
+		reowning.current = null
+		retry()
+	}, [seekTarget])
 	const [fromTop, setFromTop] = useState(items)
 	if (before === undefined && fromTop !== items) setFromTop(items)
 	const loadedMonths = useMemo(() => (isRanked ? [] : monthsFromItems(fromTop)), [fromTop, isRanked])
@@ -699,6 +729,14 @@ export function TimelineGrid({
 			}
 			arriving.current = 'done'
 		}
+		// … and one whose list changed whose photos it shows, nothing until the
+		// stretch that keeps it where it was is the one it has (see "Whose photos")
+		if (reowning.current?.phase === 'seeking') return
+		if (reowning.current?.phase === 'landing') {
+			const waited = landingRef.current
+			if (waited && waited.first !== undefined && layout.items[0]?.id !== waited.first) return
+			reowning.current = null
+		}
 		const now = performance.now()
 		const sinceLast = now - adoptedAt.current
 		// Pacing exists because a DOM reflow re-rasterizes every <img>; the
@@ -771,13 +809,63 @@ export function TimelineGrid({
 		// up under the bar.
 		const regrouped = adoptedGrouping.current !== grouping
 		adoptedGrouping.current = grouping
-		const atTop = view !== null && (view.width !== width || regrouped) && current <= 0
-		const kept =
+		// And when it is of other people's photos too, or no longer is: what
+		// came in above the first row is the newest of the list, not something
+		// to be left scrolled past (see "Whose photos")
+		const reowned = adoptedMine.current !== mine
+		adoptedMine.current = mine
+		const atTop = view !== null && (view.width !== width || regrouped || reowned) && current <= 0
+		let kept =
 			fresh || landed !== undefined || atTop
 				? undefined
 				: inGesture
 					? last
 					: (headAnchor ?? (view ? findAnchor(view.layout, current, focal) : undefined))
+		// The photograph under the eye is not in the list that arrived (see
+		// "Whose photos"): it was someone else's, or the list stops short of it
+		const left = reowned && view && kept && !isRanked ? view.layout.indexOf.get(kept.id) : undefined
+		if (view && kept && left !== undefined && !layout.indexOf.has(kept.id)) {
+			const next = firstIndexBefore(layout.items, view.layout.items[left]!.takenAt + 1)
+			const row = findAnchor(view.layout, current, {x: 0, y: windowRef.current.inset})
+			const first = row && view.layout.items[view.layout.indexOf.get(row.id)!]
+			if (next < layout.items.length || !pagingRef.current.hasMore || !row || !first) {
+				// The one taken next stands where it stood
+				const stand = layout.items[Math.min(next, layout.items.length - 1)]
+				kept = stand && {id: stand.id, top: kept.top}
+			} else {
+				// From the top row on: a stretch of the timeline starts a row of its
+				// own, so that row is the one that can stay exactly where it is
+				const from = first.takenAt + 1
+				const month = monthKeyOf(first.takenAt)
+				reowning.current = {phase: 'seeking', month}
+				window.clearTimeout(reownTimer.current)
+				reownTimer.current = window.setTimeout(() => {
+					if (reowning.current === null) return
+					// (The landing is kept: a list that does come, late, is still landed on)
+					reowning.current = null
+					retry()
+				}, ARRIVE_MS)
+				seekStartRef.current(
+					month,
+					({first: head, show}) => {
+						if (reowning.current?.phase !== 'seeking') return
+						reowning.current = {phase: 'landing', month}
+						landingRef.current = {
+							first: head,
+							top: ({layout: landed}) => {
+								if (landed.items.length === 0) return undefined
+								const index = Math.min(landed.items.length - 1, firstIndexBefore(landed.items, from))
+								return rectOf(landed, index).y - row.top
+							},
+						}
+						show()
+						retry()
+					},
+					{before: from},
+				)
+				return
+			}
+		}
 		// The room kept under the bar is not the list's: when it changes (a
 		// window widened into the desktop layout, a tablet turned on its side)
 		// what is kept still moves down or up with it. Held where it was, a

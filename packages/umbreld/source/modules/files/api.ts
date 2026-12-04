@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto'
 import {constants, type BigIntStats} from 'node:fs'
 import {copyFile, link, lstat, open, unlink} from 'node:fs/promises'
 import nodePath from 'node:path'
-import {Transform} from 'node:stream'
+import {Transform, type Readable} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
 
 import express from 'express'
@@ -263,6 +263,9 @@ export function downloadFiles(umbreld: Umbreld) {
 type ReceiveUploadOptions = {
 	virtualPath: string
 	collision: 'error' | 'keep-both' | 'replace'
+	// What to store in place of the request's body, and how many bytes of it
+	// there are: a file already on the device, read from where it was opened
+	source?: {stream: Readable; size: number}
 	// An If-Match header: replace only the revision the client last read
 	ifMatch?: string
 	calculateBlake3?: boolean
@@ -297,6 +300,7 @@ export async function receiveUpload(
 		collision,
 		ifMatch,
 		calculateBlake3 = false,
+		source,
 		modifiedMs,
 		insufficientStorageHeader,
 		onBeforePublish,
@@ -373,7 +377,7 @@ export async function receiveUpload(
 	// network destinations are separate mounts, while unknown-length requests
 	// retain the mid-write failure path. Admission is serialized and reserves
 	// each upload exactly once from a stable batch snapshot.
-	const contentLength = Number(request.headers['content-length'])
+	const contentLength = source ? source.size : Number(request.headers['content-length'])
 	const destinationVirtualPath = umbreld.files.systemToVirtualPath(systemPath)
 	const preflighted =
 		umbreld.files.isInternalStorageVirtualPath(destinationVirtualPath) &&
@@ -426,9 +430,9 @@ export async function receiveUpload(
 						callback(null, chunk)
 					},
 				})
-				await pipeline(request, hashingStream, writeStream)
+				await pipeline(source?.stream ?? request, hashingStream, writeStream)
 			} else {
-				await pipeline(request, writeStream)
+				await pipeline(source?.stream ?? request, writeStream)
 			}
 			const syncHandle = await open(at(temporarySystemPath), constants.O_RDONLY | constants.O_NOFOLLOW)
 			try {

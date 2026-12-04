@@ -9,6 +9,7 @@ import {toNodeHandler} from '@modelcontextprotocol/node'
 import type Umbreld from '../../index.ts'
 import {OWNER_ACCOUNT_ID, type Principal} from '../auth/auth.ts'
 import {downloadFiles, uploadFile} from '../files/api.ts'
+import {photoItemThumbnail} from '../photos/item-file.ts'
 import type UploadDiskPreflight from '../server/upload-disk-preflight.ts'
 import {createInternalTrpcCaller} from '../server/trpc/index.ts'
 import type {McpPermissions} from './mcp.ts'
@@ -122,15 +123,7 @@ function instructionsFor(permissions: McpPermissions, baseUrl: string) {
 
 // The rendition Photos shows in its grid, 512 pixels on the short side
 async function photoImage(umbreld: Umbreld, photoId: string) {
-	const item = await umbreld.photos.resolveItem(OWNER_ACCOUNT_ID, photoId)
-	if (!item) throw new Error(`[photos-item-not-found] '${photoId}'`)
-	const thumbnailUrl = await umbreld.files.thumbnails.getThumbnailOnDemand(
-		item.path,
-		OWNER_ACCOUNT_ID,
-		'preview-512-webp-v2',
-	)
-	const filename = nodePath.posix.basename(new URL(thumbnailUrl, 'http://localhost').pathname)
-	const systemPath = await umbreld.files.thumbnails.resolveThumbnailRequest(filename, item.path, OWNER_ACCOUNT_ID)
+	const systemPath = await photoItemThumbnail(umbreld, OWNER_ACCOUNT_ID, photoId, 'preview-512-webp-v2')
 	return {data: (await readFile(systemPath)).toString('base64'), mimeType: 'image/webp'}
 }
 

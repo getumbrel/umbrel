@@ -16,9 +16,11 @@ import {MobileActions, SelectGlyph} from '@/features/photos/components/actions-b
 import {PeopleSelectionActions} from '@/features/photos/components/actions-bar/people-selection-actions'
 import {PickingActions} from '@/features/photos/components/actions-bar/picking-actions'
 import {SelectionActions} from '@/features/photos/components/actions-bar/selection-actions'
+import {SharePill, useSharePill} from '@/features/photos/components/actions-bar/sharing-pill'
 import {titleShadowClass} from '@/features/photos/components/actions-bar/title-shadow'
 import {UploadButton} from '@/features/photos/components/actions-bar/upload-button'
 import {useBarRoute} from '@/features/photos/components/actions-bar/use-bar-route'
+import {useGrouping} from '@/features/photos/components/actions-bar/use-grouping'
 import {useViewEmpty} from '@/features/photos/components/actions-bar/use-view-empty'
 import {ViewLine} from '@/features/photos/components/actions-bar/view-line'
 import {ZoomSlider} from '@/features/photos/components/actions-bar/zoom-slider'
@@ -128,6 +130,20 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 	const levelMenuClass = pinchZooms
 		? 'h-9 md:h-11 md:@min-[568px]/bar:hidden phone-side:h-11'
 		: 'md:@min-[616px]/bar:hidden'
+	// An album of one's own has its Share in the bar (see SharePill): one more
+	// thing in it, 88px with its gap, on that page alone. The page's own
+	// controls keep the rule above with that much more to hold, on a desktop
+	// too, whose bar has the room for everything only until Share is in it.
+	// What gives is what gives first anyway: the zoom's track (see ZoomSlider),
+	// the word on Upload, and then the three pills for the one that opens them.
+	// Every other page's bar is as it is with one account: whose photos a view
+	// shows is said under the title (see ViewPeople), which costs the bar nothing.
+	const sharePill = useSharePill()
+	const sharedGroupingRoomClass = pinchZooms ? 'md:@min-[708px]/bar:flex' : 'md:@min-[756px]/bar:flex'
+	// (A desktop's bar: 403px after the date and its gap, an album's Add 88px
+	// more, its Share another 88px, and from xl a search field in place of
+	// its button, 120px more.)
+	const desktopGroupingRoom = {pills: '@min-[924px]/bar:flex', menu: '@min-[924px]/bar:hidden'}
 	const reduceMotion = useReducedMotion() ?? false
 	// Which way the drum turns: up as the selection's face comes in, down as it leaves
 	const direction = selection.selecting || searchingHere ? 1 : -1
@@ -328,12 +344,16 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 									/>
 								)}
 								{grouped && (
-									<div className={cn('hidden min-w-0', groupingRoomClass)}>
+									<div className={cn('hidden min-w-0', sharePill ? sharedGroupingRoomClass : groupingRoomClass)}>
 										<GroupingPills />
 									</div>
 								)}
 								{grouped && levels.applies && <LevelMenu className={levelMenuClass} />}
-								{sized && !pinchZooms && <ZoomSlider />}
+								{/* An album's Share, as tall as the level is in a phone's date row */}
+								{!searchEngaged && (
+									<SharePill album={sharePill} className={pinchZooms ? 'h-9 md:h-11 phone-side:h-11' : undefined} />
+								)}
+								{sized && !pinchZooms && <ZoomSlider showTrack={!sharePill} />}
 								{/* While a search is on, the title row is back with its field */}
 								{!searchEngaged && (
 									<MobileActions gridSelect={false} className='hidden shrink-0 phone-side:flex tablet:flex' />
@@ -345,7 +365,16 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 								    its tiles go together — and everything returns when the
 								    search is cleared */}
 								<CollapseAside hidden={searchEngaged}>
-									{grouped && <GroupingPills />}
+									{grouped && !sharePill && <GroupingPills />}
+									{/* Beside an album's Share, where the bar holds them whole */}
+									{grouped && sharePill && (
+										<>
+											<div className={cn('hidden min-w-0', desktopGroupingRoom.pills)}>
+												<GroupingPills />
+											</div>
+											<LevelMenu className={desktopGroupingRoom.menu} />
+										</>
+									)}
 									{inDeleted && <DeletedActions />}
 									{collection === 'people' && hasPeople && (
 										<PillButton icon={CircleCheck} onClick={selection.start}>
@@ -365,8 +394,9 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 								</CollapseAside>
 								{isTimeline && (
 									<>
-										{sized && !pinchZooms && <ZoomSlider />}
+										{sized && !pinchZooms && <ZoomSlider showTrack={!sharePill} />}
 										<CollapseAside hidden={searchEngaged} className='shrink-0'>
+											<SharePill album={sharePill} />
 											{/* The empty screen has its own Add items and Upload */}
 											{albumId && !empty.emptyScreen && (
 												<PillButton icon={Plus} onClick={() => selection.pickFor(albumId)}>
@@ -377,7 +407,7 @@ export function ActionsBar({onOpenSidebar}: {onOpenSidebar?: () => void}) {
 											{sourceId ? (
 												<SourceActions sourceId={sourceId} />
 											) : personId || empty.emptyScreen ? null : (
-												<UploadButton />
+												<UploadButton iconOnly={Boolean(sharePill)} />
 											)}
 										</CollapseAside>
 									</>
@@ -423,25 +453,15 @@ function CollapseAside({
 	)
 }
 
-// Years / months / days. In the Library they are its three levels: its years
-// and its months as cards, and its photos as the grid (Days, however far out
-// the grid is zoomed: the mosaic is a size of it). On every other timeline
-// they are what the grid is grouped by, which below the zoom seam is always
-// years however the timeline was last set; picking another there is a zoom,
-// and the grid comes back up to meet it.
+// Years / months / days, as three pills (see useGrouping)
 function GroupingPills() {
 	const {t} = useTranslation()
-	const {zoom, setZoom, grid} = usePhotosView()
-	const levels = useLibraryLevels()
+	const {value, pick, label} = useGrouping()
 	return (
 		<FilterPills
-			value={levels.applies ? levels.level : (grid?.grouping ?? zoom)}
-			onValueChange={(picked) => {
-				if (levels.applies) return levels.setLevel(picked)
-				setZoom(picked)
-				grid?.regroup(picked)
-			}}
-			ariaLabel={levels.applies ? t('photos-actions.level-label') : t('photos-actions.zoom-label')}
+			value={value}
+			onValueChange={pick}
+			ariaLabel={label}
 			tabs={[
 				{id: 'days', label: t('photos-actions.zoom.days')},
 				{id: 'months', label: t('photos-actions.zoom.months')},

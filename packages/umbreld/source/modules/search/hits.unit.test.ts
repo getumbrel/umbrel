@@ -80,8 +80,15 @@ beforeAll(async () => {
 		CREATE TABLE contents (id INTEGER PRIMARY KEY, blake3 BLOB NOT NULL);
 		CREATE TABLE index_roots (id INTEGER PRIMARY KEY, owner_id TEXT NOT NULL);
 		CREATE TABLE entries (content_id INTEGER NOT NULL, root_id INTEGER NOT NULL);
-		INSERT INTO index_roots VALUES (1, 'owner'), (2, 'someone else');
+		CREATE TABLE photos_library_items (account_id TEXT, root_kind TEXT, content_hash BLOB, shared_owner_id TEXT);
+		CREATE INDEX photos_library_items_key ON photos_library_items(account_id, root_kind, content_hash);
+		CREATE INDEX photos_library_items_summary ON photos_library_items(account_id, root_kind, shared_owner_id);
+		INSERT INTO index_roots VALUES (1, 'owner'), (2, 'someone else'), (3, 'a friend');
 	`)
+	// Two pictures are shared with a friend, who has no files of their own
+	for (const name of ['sign', 'clearly']) {
+		database.prepare("INSERT INTO photos_library_items VALUES ('a friend', 'home', ?, 'owner')").run(hash(name))
+	}
 	for (const name of [...Object.keys(pictures), 'clearly', 'barely', 'not', 'letter', 'book', 'note', 'memo']) {
 		const {lastInsertRowid} = database.prepare('INSERT INTO contents(blake3) VALUES (?)').run(hash(name))
 		database.prepare('INSERT INTO entries VALUES (?, 1)').run(lastInsertRowid)
@@ -195,6 +202,15 @@ test('finds words whole, not what only starts with them', () => {
 test("finds nothing of someone else's", () => {
 	expect(found('coffee berlin', {accountId: 'someone else'})).toEqual([])
 	expect(found('invoice', {accountId: 'someone else'})).toEqual([])
+})
+
+test('finds a photo someone shares with the one asking, and nothing else of theirs', () => {
+	// By the words on it: the sign is shared, the receipt with the same words is not
+	expect(found('coffee berlin', {accountId: 'a friend'})).toEqual(['sign'])
+	expect(found('invoice', {accountId: 'a friend'})).toEqual([])
+	// By what it looks like: of the photos that look like what was typed, the one that is shared
+	expect(found('zzz', {accountId: 'a friend', looks: true})).toEqual(['clearly'])
+	expect(found('zzz', {looks: true})).toEqual(expect.arrayContaining(['clearly', 'plate', 'sticker']))
 })
 
 test('is surer of a name the more of it was typed', () => {

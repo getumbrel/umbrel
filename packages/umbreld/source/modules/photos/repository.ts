@@ -6,7 +6,13 @@ import type DatabaseTypes from 'better-sqlite3'
 import {placeColumn, type Place} from '../files/places.ts'
 import {contentHits, contentInsights, rankHits} from '../search/hits.ts'
 import {NOTED, nameStrength} from '../search/names.ts'
-import {INDEXING_KINDS, type IndexingKind, type SearchRead, type SearchReadResult} from '../search/types.ts'
+import {
+	INDEXING_KINDS,
+	SHARED_PHOTO_PATH_PREFIX,
+	type IndexingKind,
+	type SearchRead,
+	type SearchReadResult,
+} from '../search/types.ts'
 import {foldSearchName} from '../files/file-index/migrations.ts'
 import {floorToTenthPercent} from '../utilities/progress.ts'
 import PhotosIndexingStatus from './indexing-status.ts'
@@ -36,6 +42,7 @@ import type {
 	PhotoItem,
 	PhotoItemDetail,
 	PhotoScopeMode,
+	PhotoSharingChange as SharingChange,
 	PhotoSource,
 	PhotoSourceType,
 } from './types.ts'
@@ -54,16 +61,17 @@ type ItemRow = {
 	duration_ms: number | null
 	is_favorite: number
 	tint: number | null
+	shared_by: string | null
 }
 
 type ItemDetailRow = ItemRow & {
 	file_name: string
 	size_bytes: number
 	source_id: string
-	source_name: string
+	source_name: string | null
 	source_type: PhotoSourceType
-	root_virtual_path: string
-	relative_path: string
+	root_virtual_path: string | null
+	relative_path: string | null
 	created_at: number
 	imported_at: number
 	camera_make: string | null
@@ -91,6 +99,15 @@ type MapPointRow = [
 ]
 
 type Query = {sql: string; parameters: unknown[]}
+
+// An item's file. `owner` is there for one another account shares: the
+// account whose file it is, and the revision the file must still be.
+export type ResolvedItem = {
+	id: string
+	path: string
+	modifiedMs?: number
+	owner?: {accountId: string; revision: {inode: string; size: number; modifiedNs: string; ctimeNs: string}}
+}
 type PhotoRootKind = 'home' | 'trash'
 
 const HASH_PATTERN = /^[a-f0-9]{64}$/
@@ -127,9 +144,25 @@ const SOURCE_EXCLUSIVE_RESOURCES_CTE = `exclusive_resources AS (
 		)
 )`
 
+// Whoever shared an item with the account is in its source (see
+// PhotosReadModel.refreshShared)
+const SHARED_SOURCE_PREFIX = 'account:'
 const ITEM_SELECT = `
 	SELECT id, kind, logical_sub_kind AS sub_kind, logical_taken_at AS taken_at,
-		taken_at_offset_minutes, width, height, duration_ms, is_favorite, tint`
+		taken_at_offset_minutes, width, height, duration_ms, is_favorite, tint,
+		CASE WHEN shared_owner_id IS NOT NULL THEN substr(source_id, ${SHARED_SOURCE_PREFIX.length + 1}) END AS shared_by`
+
+// Whether an account is in an album: it is its own, or is shared with it.
+// Takes the account twice.
+const inAlbum = (album: string, account = '?') => `(${album}.account_id = ${account} OR EXISTS (
+	SELECT 1 FROM umbrel.photos_album_members AS album_member
+	WHERE album_member.album_id = ${album}.id AND album_member.account_id = ${account}))`
+// What is in an album, of what an account's library holds: what someone in
+// it added (as `added`) and can still see themselves
+const addedItemVisible = (account: string) => `(added.added_by = ${account} OR EXISTS (
+	SELECT 1 FROM photos_library_items AS theirs INDEXED BY photos_library_items_key
+	WHERE theirs.account_id = added.added_by AND theirs.content_hash = added.content_hash
+		AND theirs.root_kind = 'home'))`
 
 export default class PhotosRepository {
 	#readModel = new PhotosReadModel()
@@ -273,6 +306,11 @@ export default class PhotosRepository {
 		for (const {account_id: ownerId} of orphaned) this.#readModel.removeAccount(database, ownerId)
 		step(`removed ${orphaned.length} orphaned accounts`)
 		changed = changed || orphaned.length > 0
+		// A projection that is being recovered may hold what was shared before
+		// whatever it missed, so all of it is worked out again
+		const shared = this.#refreshShared(database, projectionRecovery)
+		step(`refreshed what ${shared.length} accounts are shared`)
+		changed = changed || shared.length > 0
 		database.exec('UPDATE main.photos_read_model_state SET initialized = 1 WHERE id = 1')
 		if (changed) this.#advanceProjectionGeneration(database)
 		this.#synchronizeProjectionGeneration(database)
@@ -368,10 +406,36 @@ export default class PhotosRepository {
 						false,
 					)
 				}
+				// What these accounts share with others, and what changed in who
+				// shares what, once every library is as it should be
+				const shared = this.#refreshShared(database)
 				this.#advanceProjectionGeneration(database)
-				return accounts
+				return [...new Set([...accounts, ...shared])]
 			})
 			.immediate()
+	}
+
+	// Rewrites what accounts share with each other (see
+	// PhotosReadModel.refreshShared), and resolves to the accounts it touched.
+	// What an account can no longer see is no longer anyone it knows: the
+	// faces it placed from it are forgotten, so they stop shaping its people.
+	#refreshShared(database: Database, everything = false) {
+		const accounts = this.#readModel.refreshShared(database, everything)
+		const lost = database.prepare('SELECT DISTINCT account_id FROM temp.photos_shared_lost').pluck().all() as string[]
+		if (lost.length > 0) {
+			database
+				.prepare(
+					`DELETE FROM umbrel.photos_faces
+					WHERE (account_id, content_hash) IN (SELECT account_id, content_hash FROM temp.photos_shared_lost)
+						AND NOT EXISTS (
+							SELECT 1 FROM photos_library_items AS kept INDEXED BY photos_library_items_key
+							WHERE kept.account_id = photos_faces.account_id AND kept.content_hash = photos_faces.content_hash
+						)`,
+				)
+				.run()
+			for (const accountId of lost) this.#people.forget(accountId)
+		}
+		return accounts
 	}
 
 	#journalsDirty(database: Database) {
@@ -382,7 +446,9 @@ export default class PhotosRepository {
 				`SELECT 1 WHERE EXISTS (SELECT 1 FROM main.photos_read_model_dirty_accounts)
 				OR EXISTS (SELECT 1 FROM main.photos_read_model_dirty_contents)
 				OR EXISTS (SELECT 1 FROM umbrel.photos_read_model_dirty_accounts)
-				OR EXISTS (SELECT 1 FROM umbrel.photos_read_model_dirty_contents)`,
+				OR EXISTS (SELECT 1 FROM umbrel.photos_read_model_dirty_contents)
+				OR EXISTS (SELECT 1 FROM main.photos_read_model_dirty_shares)
+				OR EXISTS (SELECT 1 FROM umbrel.photos_read_model_dirty_shares)`,
 			).get(),
 		)
 	}
@@ -877,7 +943,7 @@ export default class PhotosRepository {
 	}
 
 	registerUpload(database: Database, accountId: string, entryId: number, albumId?: string) {
-		if (albumId && !this.#albumExists(database, accountId, albumId)) throw new Error('[photos-album-not-found]')
+		if (albumId && !this.#albumOwner(database, accountId, albumId)) throw new Error('[photos-album-not-found]')
 		const uploaded = database
 			.prepare(
 				`SELECT contents.blake3 FROM entries
@@ -897,7 +963,7 @@ export default class PhotosRepository {
 	}
 
 	prepareUpload(database: Database, accountId: string, hash: Buffer, albumId?: string) {
-		if (albumId && !this.#albumExists(database, accountId, albumId)) throw new Error('[photos-album-not-found]')
+		if (albumId && !this.#albumOwner(database, accountId, albumId)) throw new Error('[photos-album-not-found]')
 		this.#ensureSource(database, accountId)
 		const duplicate = database
 			.prepare(
@@ -936,8 +1002,8 @@ export default class PhotosRepository {
 			queries.push({
 				sql: `SELECT DISTINCT membership.content_hash FROM umbrel.photos_album_items AS membership
 				JOIN umbrel.photos_albums AS album ON album.id = membership.album_id
-				WHERE album.account_id = ? AND album.id IN (${filter.albumIds.map(() => '?').join(', ')})`,
-				parameters: [accountId, ...filter.albumIds],
+				WHERE ${inAlbum('album')} AND album.id IN (${filter.albumIds.map(() => '?').join(', ')})`,
+				parameters: [accountId, accountId, ...filter.albumIds],
 			})
 		if (filter.deleted)
 			queries.push({
@@ -1151,15 +1217,18 @@ export default class PhotosRepository {
 		if (request.type === 'insights') {
 			if (!read) return {}
 			const hash = 'photoId' in request ? idToHash(request.photoId) : this.#hashAt(database, accountId, request.path)
+			// A file of theirs, or a photo someone shares with them
 			const mine =
 				hash &&
 				database
 					.prepare(
 						`SELECT 1 FROM contents JOIN entries ON entries.content_id = contents.id
 						JOIN index_roots ON index_roots.id = entries.root_id
-						WHERE contents.blake3 = ? AND index_roots.owner_id = ? LIMIT 1`,
+						WHERE contents.blake3 = ? AND index_roots.owner_id = ?
+						UNION ALL SELECT 1 FROM photos_library_items INDEXED BY photos_library_items_key
+						WHERE account_id = ? AND content_hash = ? AND shared_owner_id IS NOT NULL LIMIT 1`,
 					)
-					.get(hash, accountId)
+					.get(hash, accountId, accountId, hash)
 			if (!mine) return {}
 			const where = database
 				.prepare(
@@ -1254,18 +1323,35 @@ export default class PhotosRepository {
 		const where = filterQuery({...filter, query: undefined})
 		const rows = database
 			.prepare(
-				`${PHOTO_LIBRARY_CTE} ${ITEM_SELECT}, root_virtual_path, relative_path FROM logical_items
+				`${PHOTO_LIBRARY_CTE} ${ITEM_SELECT}, root_virtual_path, relative_path, name, size, modified_ms
+				FROM logical_items
 				WHERE content_hash IN (SELECT unhex(value) FROM json_each(?)) AND (${where.sql})`,
 			)
 			.all(
 				accountId,
 				JSON.stringify([...new Set([...hits.keys(), ...named.items.map(({id}) => id)])]),
 				...where.parameters,
-			) as Array<ItemRow & {root_virtual_path: string; relative_path: string}>
+			) as Array<
+			ItemRow & {
+				root_virtual_path: string | null
+				relative_path: string | null
+				name: string
+				size: number
+				modified_ms: number
+			}
+		>
+		// What someone else shares is no file of the one asking: it is found
+		// as the photo it is, by a name that is no path (see SearchFound)
 		const located = new Map(
-			rows.map(({root_virtual_path, relative_path, ...row}) => [
+			rows.map(({root_virtual_path, relative_path, name, size, modified_ms, ...row}) => [
 				row.id,
-				{path: joinVirtualPath(root_virtual_path, relative_path), photo: item(row)},
+				root_virtual_path === null || relative_path === null
+					? {
+							path: `${SHARED_PHOTO_PATH_PREFIX}${row.id}`,
+							photo: item(row),
+							shared: {name, size: Number(size), modified: Number(modified_ms)},
+						}
+					: {path: joinVirtualPath(root_virtual_path, relative_path), photo: item(row)},
 			]),
 		)
 		// What Photos finds by its name, or by what its camera wrote about it,
@@ -1277,7 +1363,8 @@ export default class PhotosRepository {
 			const where = located.get(id)
 			if (!where) return []
 			const hit = hits.get(id)
-			const name = names.has(id) ? nameStrength(request.text, nodePath.basename(where.path)) || NOTED : 0
+			const called = where.shared?.name ?? nodePath.basename(where.path)
+			const name = names.has(id) ? nameStrength(request.text, called) || NOTED : 0
 			const strength = 1 - (1 - name) * (1 - (hit?.strength ?? 0))
 			return [{...where, ...(hit && hit.strength >= name ? {hit} : {}), strength}]
 		})
@@ -1383,8 +1470,9 @@ export default class PhotosRepository {
 			`${photoLibraryCte(1, true)} ${ITEM_SELECT}, COALESCE((
 					SELECT named_resource.original_filename
 					FROM umbrel.photos_source_resources AS named_resource
-					WHERE named_resource.account_id = logical_items.account_id
-						AND named_resource.source_id = logical_items.source_id
+					WHERE named_resource.account_id = COALESCE(logical_items.shared_owner_id, logical_items.account_id)
+						AND (logical_items.shared_owner_id IS NOT NULL
+							OR named_resource.source_id = logical_items.source_id)
 						AND named_resource.content_hash = logical_items.content_hash
 						AND named_resource.original_filename IS NOT NULL
 					ORDER BY named_resource.resource_key LIMIT 1
@@ -1402,12 +1490,12 @@ export default class PhotosRepository {
 		if (!row) return
 		const albums = database
 			.prepare(
-				`SELECT umbrel.photos_albums.id, umbrel.photos_albums.name FROM umbrel.photos_album_items
-				JOIN umbrel.photos_albums ON umbrel.photos_albums.id = umbrel.photos_album_items.album_id
-				WHERE umbrel.photos_album_items.content_hash = ? AND umbrel.photos_albums.account_id = ?
-				ORDER BY umbrel.photos_albums.created_at, umbrel.photos_albums.id`,
+				`SELECT DISTINCT album.id, album.name FROM umbrel.photos_album_items AS added
+				JOIN umbrel.photos_albums AS album ON album.id = added.album_id
+				WHERE added.content_hash = ? AND ${inAlbum('album')} AND ${addedItemVisible('?')}
+				ORDER BY album.created_at, album.id`,
 			)
-			.all(hash, accountId) as Array<{id: string; name: string}>
+			.all(hash, accountId, accountId, accountId) as Array<{id: string; name: string}>
 		const people = facesAvailable(database) ? peopleOfItem(database, accountId, hash) : []
 		return itemDetail(row, albums, people)
 	}
@@ -1518,15 +1606,21 @@ export default class PhotosRepository {
 		return {...(result.previous ? {prevId: result.previous} : {}), ...(result.next ? {nextId: result.next} : {})}
 	}
 
-	summary(database: Database, accountId: string) {
+	// With `mine`, of the account's own alone: what others share with it is
+	// left out of everything but how much of it there is. What it takes up is
+	// always its own, since what is shared takes up none of its space.
+	summary(database: Database, accountId: string, mine = false) {
 		this.#ensureSource(database, accountId)
 		this.syncPendingChanges(database)
 		const result = database
 			.prepare(
 				`${PHOTO_LIBRARY_CTE},
-			summary_items AS NOT MATERIALIZED (
-				SELECT content_hash, root_kind, is_favorite, kind, size, logical_sub_kind, logical_taken_at
+			library_items AS NOT MATERIALIZED (
+				SELECT content_hash, root_kind, is_favorite, kind, size, logical_sub_kind, logical_taken_at, shared_owner_id
 				FROM logical_items
+			),
+			summary_items AS NOT MATERIALIZED (
+				SELECT * FROM library_items ${mine ? 'WHERE shared_owner_id IS NULL' : ''}
 			)
 			SELECT
 				(SELECT json_object(
@@ -1534,9 +1628,12 @@ export default class PhotosRepository {
 					'favorites', COUNT(*) FILTER (WHERE root_kind = 'home' AND is_favorite = 1),
 					'photos', COUNT(*) FILTER (WHERE root_kind = 'home' AND kind = 'photo'),
 					'videos', COUNT(*) FILTER (WHERE root_kind = 'home' AND kind = 'video'),
-					'deleted', COUNT(*) FILTER (WHERE root_kind = 'trash'),
-					'size_bytes', COALESCE(SUM(size) FILTER (WHERE root_kind = 'home'), 0)
+					'deleted', COUNT(*) FILTER (WHERE root_kind = 'trash')
 				) FROM summary_items) AS counts,
+				(SELECT json_object(
+					'shared', COUNT(*) FILTER (WHERE shared_owner_id IS NOT NULL),
+					'size_bytes', COALESCE(SUM(size) FILTER (WHERE shared_owner_id IS NULL), 0)
+				) FROM library_items WHERE root_kind = 'home') AS library,
 				(SELECT json_group_object(value, count) FROM (
 					SELECT logical_sub_kind AS value, COUNT(*) AS count FROM summary_items
 					WHERE root_kind = 'home' AND logical_sub_kind IS NOT NULL GROUP BY logical_sub_kind
@@ -1555,8 +1652,9 @@ export default class PhotosRepository {
 				)) AS months
 		`,
 			)
-			.get(accountId) as {counts: string; sub_kinds: string; by_source: string; months: string}
+			.get(accountId) as {counts: string; library: string; sub_kinds: string; by_source: string; months: string}
 		const row = JSON.parse(result.counts) as Record<string, number>
+		const library = JSON.parse(result.library) as Record<string, number>
 		const subKinds = JSON.parse(result.sub_kinds) as Record<string, number>
 		const bySource = JSON.parse(result.by_source) as Record<string, number>
 		const months = (JSON.parse(result.months) as Array<{year: number | null; month: number | null; count: number}>).map(
@@ -1569,8 +1667,9 @@ export default class PhotosRepository {
 				photos: Number(row.photos),
 				videos: Number(row.videos),
 				deleted: Number(row.deleted),
+				shared: Number(library.shared),
 			},
-			sizeBytes: Number(row.size_bytes),
+			sizeBytes: Number(library.size_bytes),
 			bySubKind: {
 				live: Number(subKinds.live ?? 0),
 				panorama: Number(subKinds.panorama ?? 0),
@@ -1608,35 +1707,55 @@ export default class PhotosRepository {
 		return changes
 	}
 
+	// Where each item's file is, to read it. One that someone else shares is
+	// read from where its owner keeps it, as its owner: `owner` says who, with
+	// the revision the index knows the file by, which the file must still be
+	// when it is opened. The path is never shown to the one it is shared with.
 	resolveItems(database: Database, accountId: string, ids: string[]) {
 		const hashes = uniqueBuffers(ids.map(idToHash).filter((hash): hash is Buffer => hash !== undefined))
 		if (hashes.length === 0) return []
 		this.#ensureSource(database, accountId)
 		this.syncPendingChanges(database)
-		const resolved = new Map<string, {id: string; path: string; modifiedMs: number}>()
+		const resolved = new Map<string, ResolvedItem>()
 		for (const batch of hashBatches(hashes)) {
 			const target = targetedHashes(batch)!
 			const rows = this.#prepare(
 				database,
 				`resolve-items:${target.capacity}`,
 				`${photoLibraryCte(target.capacity)}
-					SELECT id, root_virtual_path, relative_path, modified_ms FROM logical_items
-					WHERE content_hash IN (SELECT content_hash FROM requested_hashes)
-					ORDER BY id, root_kind = 'home' DESC`,
+					SELECT item.id, item.shared_owner_id, item.modified_ms,
+						COALESCE(theirs.root_virtual_path, item.root_virtual_path) AS root_virtual_path,
+						COALESCE(theirs.relative_path, item.relative_path) AS relative_path,
+						entries.inode, entries.size, entries.modified_ns, entries.ctime_ns
+					FROM logical_items AS item
+					LEFT JOIN photos_library_items AS theirs INDEXED BY photos_library_items_key
+						ON theirs.account_id = item.shared_owner_id AND theirs.content_hash = item.content_hash
+						AND theirs.root_kind = 'home' AND theirs.shared_owner_id IS NULL
+					LEFT JOIN entries ON entries.id = theirs.entry_id
+					WHERE item.content_hash IN (SELECT content_hash FROM requested_hashes)
+					ORDER BY item.id, item.root_kind = 'home' DESC`,
 			).all(...target.parameters, accountId) as Array<{
 				id: string
-				root_virtual_path: string
-				relative_path: string
+				shared_owner_id: string | null
 				modified_ms: number
+				root_virtual_path: string | null
+				relative_path: string | null
+				inode: string | null
+				size: number | null
+				modified_ns: string | null
+				ctime_ns: string | null
 			}>
 			for (const row of rows) {
-				if (!resolved.has(row.id)) {
-					resolved.set(row.id, {
-						id: row.id,
-						path: joinVirtualPath(row.root_virtual_path, row.relative_path),
-						modifiedMs: Number(row.modified_ms),
-					})
-				}
+				if (resolved.has(row.id) || row.root_virtual_path === null || row.relative_path === null) continue
+				const owner = sharedFileOwner(row)
+				// What is shared can only be read as the file the index knows
+				if (row.shared_owner_id !== null && !owner) continue
+				resolved.set(row.id, {
+					id: row.id,
+					path: joinVirtualPath(row.root_virtual_path, row.relative_path),
+					modifiedMs: Number(row.modified_ms),
+					...(owner ? {owner} : {}),
+				})
 			}
 		}
 		return [...resolved.values()].sort((left, right) => left.id.localeCompare(right.id))
@@ -1681,62 +1800,114 @@ export default class PhotosRepository {
 		}))
 	}
 
-	resolveLiveCompanion(database: Database, accountId: string, id: string) {
+	// The motion half of a Live Photo, which for one someone else shares is its
+	// owner's, read as resolveItems says
+	resolveLiveCompanion(database: Database, accountId: string, id: string): ResolvedItem | undefined {
 		const stillHash = idToHash(id)
 		if (!stillHash) return
 		this.#ensureSource(database, accountId)
 		this.syncPendingChanges(database)
+		const still = this.#prepare(
+			database,
+			'live-companion-still',
+			`SELECT shared_owner_id FROM photos_library_items INDEXED BY photos_library_items_key
+			WHERE account_id = ? AND content_hash = ? ORDER BY root_kind = 'home' DESC LIMIT 1`,
+		).get(accountId, stillHash) as {shared_owner_id: string | null} | undefined
+		if (!still) return
+		// What is shared is its owner's Home and never their Trash: a statement
+		// of its own, as statements are kept by name
+		const shared = still.shared_owner_id !== null
 		const row = this.#prepare(
 			database,
-			'live-companion',
+			shared ? 'live-companion-shared' : 'live-companion',
 			`${photoLibraryCte(1)} SELECT lower(hex(pair.motion_hash)) AS id,
-					motion.root_virtual_path, motion.relative_path
+					motion.root_virtual_path, motion.relative_path, motion.shared_owner_id,
+					entries.inode, entries.size, entries.modified_ns, entries.ctime_ns
 				FROM active_live_pairs AS pair
 				JOIN logical_items AS still ON still.content_hash = pair.still_hash
 					AND still.account_id = pair.account_id AND still.root_kind = pair.root_kind
 				JOIN authorized_locations AS motion ON motion.content_hash = pair.motion_hash
 					AND motion.account_id = pair.account_id AND motion.root_kind = pair.root_kind
+				JOIN entries ON entries.id = motion.entry_id
 				WHERE pair.still_hash IN (SELECT content_hash FROM requested_hashes)
+					AND still.shared_owner_id IS NULL AND motion.shared_owner_id IS NULL
+					${shared ? "AND pair.root_kind = 'home'" : ''}
 				ORDER BY pair.root_kind = 'home' DESC, motion.root_virtual_path, motion.relative_path LIMIT 1`,
-		).get(stillHash, accountId) as {id: string; root_virtual_path: string; relative_path: string} | undefined
-		return row ? {id: row.id, path: joinVirtualPath(row.root_virtual_path, row.relative_path)} : undefined
+		).get(stillHash, still.shared_owner_id ?? accountId) as
+			| {
+					id: string
+					root_virtual_path: string
+					relative_path: string
+					inode: string | null
+					size: number | null
+					modified_ns: string | null
+					ctime_ns: string | null
+			  }
+			| undefined
+		if (!row) return
+		const owner = sharedFileOwner({...row, shared_owner_id: still.shared_owner_id})
+		if (shared && !owner) return
+		return {
+			id: row.id,
+			path: joinVirtualPath(row.root_virtual_path, row.relative_path),
+			...(owner ? {owner} : {}),
+		}
 	}
 
+	// The albums an account is in: its own, and the ones shared with it. Each
+	// holds, of the account's library, what someone in it added and can still
+	// see, once however many of them added it.
 	listAlbums(database: Database, accountId: string): PhotoAlbum[] {
 		this.#ensureSource(database, accountId)
 		this.syncPendingChanges(database)
+		const account = '(SELECT account_id FROM requested_account)'
+		const held = (item: string) =>
+			`${item}.content_hash = added.content_hash AND ${item}.root_kind = 'home'
+				AND ${addedItemVisible(`${item}.account_id`)}`
 		return (
 			database
 				.prepare(
-					`${PHOTO_LIBRARY_CTE} SELECT umbrel.photos_albums.id, umbrel.photos_albums.name, umbrel.photos_albums.created_at,
+					`${PHOTO_LIBRARY_CTE} SELECT album.id, album.name, album.created_at, album.account_id AS owner_id,
+						album.shared_with_everyone,
 						CASE WHEN EXISTS (
-							SELECT 1 FROM umbrel.photos_album_items AS chosen_membership
-							JOIN logical_items AS chosen ON chosen.content_hash = chosen_membership.content_hash
-							WHERE chosen_membership.album_id = umbrel.photos_albums.id
-								AND chosen.content_hash = umbrel.photos_albums.cover_content_hash AND chosen.root_kind = 'home'
-						) THEN lower(hex(umbrel.photos_albums.cover_content_hash)) ELSE (
-							SELECT newest.id FROM umbrel.photos_album_items AS newest_membership
-							JOIN logical_items AS newest ON newest.content_hash = newest_membership.content_hash
-							WHERE newest_membership.album_id = umbrel.photos_albums.id AND newest.root_kind = 'home'
+							SELECT 1 FROM umbrel.photos_album_items AS added
+							JOIN logical_items AS chosen ON ${held('chosen')}
+							WHERE added.album_id = album.id AND added.content_hash = album.cover_content_hash
+						) THEN lower(hex(album.cover_content_hash)) ELSE (
+							SELECT newest.id FROM umbrel.photos_album_items AS added
+							JOIN logical_items AS newest ON ${held('newest')}
+							WHERE added.album_id = album.id
 							ORDER BY newest.logical_taken_at DESC, newest.id LIMIT 1
 						) END AS cover_id,
-						COUNT(logical_items.id) FILTER (WHERE logical_items.root_kind = 'home') AS count,
-						MIN(logical_items.logical_taken_at) FILTER (WHERE logical_items.root_kind = 'home') AS taken_from,
-						MAX(logical_items.logical_taken_at) FILTER (WHERE logical_items.root_kind = 'home') AS taken_to
-					FROM umbrel.photos_albums
-					LEFT JOIN umbrel.photos_album_items ON umbrel.photos_album_items.album_id = umbrel.photos_albums.id
-					LEFT JOIN logical_items ON logical_items.content_hash = umbrel.photos_album_items.content_hash
-					WHERE umbrel.photos_albums.account_id = ?
-					GROUP BY umbrel.photos_albums.id ORDER BY umbrel.photos_albums.created_at, umbrel.photos_albums.id`,
+						COUNT(DISTINCT item.content_hash) AS count,
+						MIN(item.logical_taken_at) AS taken_from,
+						MAX(item.logical_taken_at) AS taken_to,
+						(SELECT json_group_array(account_id) FROM (
+							SELECT account_id FROM umbrel.photos_album_members
+							WHERE album_id = album.id ORDER BY added_at, account_id
+						)) AS members,
+						(SELECT added_at FROM umbrel.photos_album_members
+							WHERE album_id = album.id AND account_id = ${account}) AS joined_at
+					FROM umbrel.photos_albums AS album
+					LEFT JOIN umbrel.photos_album_items AS added ON added.album_id = album.id
+					LEFT JOIN logical_items AS item ON ${held('item')}
+					WHERE ${inAlbum('album', account)}
+					GROUP BY album.id
+					-- What others share comes first, the latest to arrive before the rest
+					ORDER BY joined_at IS NULL, joined_at DESC, album.created_at, album.id`,
 				)
-				.all(accountId, accountId) as Array<{
+				.all(accountId) as Array<{
 				id: string
 				name: string
 				created_at: number
+				owner_id: string
+				shared_with_everyone: number
 				cover_id: string | null
 				count: number
 				taken_from: number | null
 				taken_to: number | null
+				members: string
+				joined_at: number | null
 			}>
 		).map((row) => ({
 			id: row.id,
@@ -1746,6 +1917,10 @@ export default class PhotosRepository {
 			...(row.taken_from === null ? {} : {takenFrom: Number(row.taken_from)}),
 			...(row.taken_to === null ? {} : {takenTo: Number(row.taken_to)}),
 			createdAt: Number(row.created_at),
+			ownerId: row.owner_id,
+			sharedWith: JSON.parse(row.members) as string[],
+			sharedWithEveryone: Boolean(row.shared_with_everyone),
+			...(row.joined_at === null ? {} : {joinedAt: Number(row.joined_at)}),
 		}))
 	}
 
@@ -1794,8 +1969,10 @@ export default class PhotosRepository {
 			.changes
 	}
 
+	// Anyone in an album can add what they can see to it, their own or not:
+	// it stays in the album while they can see it (see listAlbums)
 	addAlbumItems(database: Database, accountId: string, albumId: string, ids: string[]) {
-		if (!this.#albumExists(database, accountId, albumId)) return 0
+		if (!this.#albumOwner(database, accountId, albumId)) return 0
 		let changes = 0
 		for (const hash of this.#accessibleHashes(database, accountId, ids)) {
 			changes += this.#addAlbumHash(database, accountId, albumId, hash)
@@ -1803,25 +1980,206 @@ export default class PhotosRepository {
 		return changes
 	}
 
-	removeAlbumItems(database: Database, accountId: string, albumId: string, ids: string[]) {
-		if (!this.#albumExists(database, accountId, albumId)) return 0
-		let changes = 0
+	// An album's owner takes a photo out for everyone who added it; anyone
+	// else takes out what they added themselves. Returns how many are no
+	// longer in the album: one that someone else added too still is.
+	removeAlbumItems(database: Database, accountId: string, albumId: string, ids: string[]): number {
+		if (!database.inTransaction)
+			return database.transaction(() => this.removeAlbumItems(database, accountId, albumId, ids)).immediate()
+		const owner = this.#albumOwner(database, accountId, albumId)
+		if (!owner) return 0
+		const remove = database.prepare(
+			`DELETE FROM umbrel.photos_album_items WHERE album_id = ? AND content_hash = ?
+			${owner === accountId ? '' : 'AND added_by = ?'}`,
+		)
+		const remains = database
+			.prepare('SELECT 1 FROM umbrel.photos_album_items WHERE album_id = ? AND content_hash = ?')
+			.pluck()
+		let removed = 0
 		for (const hash of uniqueBuffers(ids.map(idToHash).filter((value): value is Buffer => value !== undefined))) {
-			changes += database
-				.prepare('DELETE FROM umbrel.photos_album_items WHERE album_id = ? AND content_hash = ?')
-				.run(albumId, hash).changes
+			const {changes} = remove.run(albumId, hash, ...(owner === accountId ? [] : [accountId]))
+			if (changes > 0 && (owner === accountId || !remains.get(albumId, hash))) removed++
 		}
+		return removed
+	}
+
+	// Everyone in an album that is shared: nobody, for one that is not
+	albumAccounts(database: Database, albumId: string) {
+		return database
+			.prepare(
+				`SELECT account_id FROM umbrel.photos_album_members WHERE album_id = @albumId
+				UNION SELECT account_id FROM umbrel.photos_albums
+				WHERE id = @albumId AND EXISTS (SELECT 1 FROM umbrel.photos_album_members WHERE album_id = @albumId)`,
+			)
+			.pluck()
+			.all({albumId}) as string[]
+	}
+
+	// Who an account shares its library with, and who shares theirs with it
+	librarySharing(database: Database, accountId: string) {
+		const accounts = (sql: string) => database.prepare(sql).pluck().all(accountId) as string[]
+		return {
+			sharedWith: accounts(
+				'SELECT account_id FROM umbrel.photos_library_shares WHERE owner_id = ? ORDER BY created_at, account_id',
+			),
+			sharedBy: accounts(
+				'SELECT owner_id FROM umbrel.photos_library_shares WHERE account_id = ? ORDER BY created_at, owner_id',
+			),
+		}
+	}
+
+	// What goes with an account when it is deleted: the albums it shares with
+	// others, and whether it shares its library
+	accountSharing(database: Database, accountId: string) {
+		return database
+			.prepare(
+				`SELECT (SELECT COUNT(*) FROM umbrel.photos_albums AS album WHERE album.account_id = @accountId
+					AND EXISTS (SELECT 1 FROM umbrel.photos_album_members WHERE album_id = album.id)) AS albums,
+				(SELECT COUNT(*) FROM umbrel.photos_library_shares WHERE owner_id = @accountId) AS libraries`,
+			)
+			.get({accountId}) as {albums: number; libraries: number}
+	}
+
+	// A change to who shares what with whom. Every account with access to an
+	// album or a library has a row saying so, so sharing is adding one and
+	// leaving is deleting one's own: someone who left has access again only
+	// when they are added again. Only an album's owner, and a library's,
+	// chooses who it is shared with.
+	//
+	// Resolves to the accounts whose Photos it changed, or to nothing where
+	// there was nothing to change.
+	changeSharing(database: Database, accountId: string, change: SharingChange): string[] | undefined {
+		if (!database.inTransaction)
+			return database.transaction(() => this.changeSharing(database, accountId, change)).immediate()
+		const albumId = 'albumId' in change ? change.albumId : undefined
+		const before = albumId ? this.albumAccounts(database, albumId) : []
+		const owns =
+			albumId !== undefined &&
+			Boolean(
+				database.prepare('SELECT 1 FROM umbrel.photos_albums WHERE id = ? AND account_id = ?').get(albumId, accountId),
+			)
+		const run = (sql: string, ...parameters: unknown[]) => database.prepare(sql).run(...parameters).changes
+		const addToAlbum = (member: string) =>
+			member === accountId
+				? 0
+				: run(
+						`INSERT INTO umbrel.photos_album_members(album_id, account_id, added_at) VALUES (?, ?, ?)
+						ON CONFLICT DO NOTHING`,
+						albumId,
+						member,
+						Date.now(),
+					)
+		let changes = 0
+		let others: string[] = []
+		switch (change.type) {
+			case 'shareAlbum':
+				if (!owns) return
+				changes = addToAlbum(change.accountId)
+				break
+			case 'unshareAlbum':
+				if (!owns) return
+				changes = run(
+					'DELETE FROM umbrel.photos_album_members WHERE album_id = ? AND account_id = ?',
+					albumId,
+					change.accountId,
+				)
+				break
+			// With everyone, which is every account there is now, and each one
+			// made from now on (see addAccount). Without, whoever it is shared
+			// with stays until they are taken out one by one.
+			case 'setAlbumEveryone':
+				if (!owns) return
+				changes = run(
+					'UPDATE umbrel.photos_albums SET shared_with_everyone = ? WHERE id = ? AND shared_with_everyone <> ?',
+					Number(change.everyone),
+					albumId,
+					Number(change.everyone),
+				)
+				if (change.everyone) for (const member of change.accountIds) changes += addToAlbum(member)
+				break
+			case 'leaveAlbum':
+				changes = run(
+					'DELETE FROM umbrel.photos_album_members WHERE album_id = ? AND account_id = ?',
+					albumId,
+					accountId,
+				)
+				break
+			case 'shareLibrary':
+				if (change.accountId === accountId) return
+				changes = run(
+					`INSERT INTO umbrel.photos_library_shares(owner_id, account_id, created_at) VALUES (?, ?, ?)
+					ON CONFLICT DO NOTHING`,
+					accountId,
+					change.accountId,
+					Date.now(),
+				)
+				others = [change.accountId]
+				break
+			case 'unshareLibrary':
+				changes = run(
+					'DELETE FROM umbrel.photos_library_shares WHERE owner_id = ? AND account_id = ?',
+					accountId,
+					change.accountId,
+				)
+				others = [change.accountId]
+				break
+			case 'leaveLibrary':
+				changes = run(
+					'DELETE FROM umbrel.photos_library_shares WHERE owner_id = ? AND account_id = ?',
+					change.ownerId,
+					accountId,
+				)
+				others = [change.ownerId]
+				break
+		}
+		if (!changes) return
+		const touched = this.syncChangedContents(database)
+		const after = albumId ? this.albumAccounts(database, albumId) : []
+		return [...new Set([accountId, ...others, ...before, ...after, ...touched])]
+	}
+
+	// A new account is in every album that is shared with everyone. Its rows
+	// are added before the account itself is, so that it is never there
+	// without them: see User.createUser.
+	addAccount(database: Database, accountId: string): number {
+		if (!database.inTransaction) return database.transaction(() => this.addAccount(database, accountId)).immediate()
+		const {changes} = database
+			.prepare(
+				`INSERT INTO umbrel.photos_album_members(album_id, account_id, added_at)
+				SELECT id, @accountId, @now FROM umbrel.photos_albums
+				WHERE shared_with_everyone = 1 AND account_id <> @accountId
+				ON CONFLICT DO NOTHING`,
+			)
+			.run({accountId, now: Date.now()})
+		return changes
+	}
+
+	// Takes out of every album and library share the accounts that are not
+	// among the ones there are: an account that was being made when umbreld
+	// stopped has rows and was never there
+	pruneSharingAccounts(database: Database, accountIds: string[]): number {
+		if (!database.inTransaction)
+			return database.transaction(() => this.pruneSharingAccounts(database, accountIds)).immediate()
+		const known = JSON.stringify(accountIds)
+		const gone = 'NOT IN (SELECT value FROM json_each(?))'
+		let changes = 0
+		changes += database.prepare(`DELETE FROM umbrel.photos_album_members WHERE account_id ${gone}`).run(known).changes
+		changes += database
+			.prepare(`DELETE FROM umbrel.photos_library_shares WHERE owner_id ${gone} OR account_id ${gone}`)
+			.run(known, known).changes
 		return changes
 	}
 
 	listSources(database: Database, accountId: string): PhotoSource[] {
 		this.#ensureSource(database, accountId)
 		this.syncPendingChanges(database)
-		return (
+		const sources: PhotoSource[] = (
 			database
 				.prepare(
+					// Of what is in the library and not the Trash: a copy in the Trash
+					// puts nothing in a source, least of all what someone else shares
 					`${PHOTO_LIBRARY_CTE}, source_memberships AS MATERIALIZED (
-						SELECT DISTINCT content_hash, source_id FROM authorized_locations
+						SELECT DISTINCT content_hash, source_id FROM authorized_locations WHERE root_kind = 'home'
 					), source_counts AS (
 						SELECT membership.source_id,
 							COUNT(*) FILTER (WHERE item.kind = 'photo') AS photos,
@@ -1859,6 +2217,56 @@ export default class PhotosRepository {
 			...(row.type === 'umbrel' && row.scope_mode
 				? {scope: {mode: row.scope_mode, paths: parseStringArray(row.scope_paths)}}
 				: {}),
+		}))
+		return [...sources, ...this.#accountSources(database, accountId)]
+	}
+
+	// Each account that shares something with this one is a source of its
+	// own: one that shares its library, whatever is in it, and one that
+	// passed on anything this account's library now holds
+	#accountSources(database: Database, accountId: string): PhotoSource[] {
+		const libraries = new Map(
+			(
+				database
+					.prepare('SELECT owner_id, created_at FROM umbrel.photos_library_shares WHERE account_id = ?')
+					.all(accountId) as Array<{owner_id: string; created_at: number}>
+			).map((row) => [row.owner_id, Number(row.created_at)]),
+		)
+		const counts = new Map(
+			(
+				database
+					.prepare(
+						`SELECT substr(location.source_id, ${SHARED_SOURCE_PREFIX.length + 1}) AS account_id,
+							COUNT(*) FILTER (WHERE item.kind = 'photo') AS photos,
+							COUNT(*) FILTER (WHERE item.kind = 'video') AS videos
+						FROM photos_library_locations AS location INDEXED BY photos_library_locations_source
+						JOIN photos_library_items AS item INDEXED BY photos_library_items_key
+							ON item.account_id = location.account_id AND item.content_hash = location.content_hash
+							AND item.root_kind = location.root_kind
+						WHERE location.account_id = ? AND location.source_id >= ? AND location.source_id < ?
+							AND location.root_kind = 'home'
+						GROUP BY location.source_id`,
+					)
+					// Every source id with the prefix: up to the character after its last
+					.all(accountId, SHARED_SOURCE_PREFIX, `${SHARED_SOURCE_PREFIX.slice(0, -1)};`) as Array<{
+					account_id: string
+					photos: number
+					videos: number
+				}>
+			).map((row) => [row.account_id, row]),
+		)
+		return [...new Set([...libraries.keys(), ...counts.keys()])].sort().map((sharer) => ({
+			id: `${SHARED_SOURCE_PREFIX}${sharer}`,
+			type: 'account' as const,
+			name: '',
+			createdAt: libraries.get(sharer) ?? 0,
+			stats: {
+				photos: Number(counts.get(sharer)?.photos ?? 0),
+				videos: Number(counts.get(sharer)?.videos ?? 0),
+				sizeBytes: 0,
+			},
+			accountId: sharer,
+			sharesLibrary: libraries.has(sharer),
 		}))
 	}
 
@@ -1917,6 +2325,13 @@ export default class PhotosRepository {
 		const remove = database.transaction(() => {
 			database.prepare('DELETE FROM umbrel.photos_content_state WHERE account_id = ?').run(accountId)
 			database.prepare('DELETE FROM umbrel.photos_albums WHERE account_id = ?').run(accountId)
+			// Everything it shared goes with it, and it leaves what was shared
+			// with it, taking what it added to others' albums
+			database.prepare('DELETE FROM umbrel.photos_album_members WHERE account_id = ?').run(accountId)
+			database.prepare('DELETE FROM umbrel.photos_album_items WHERE added_by = ?').run(accountId)
+			database
+				.prepare('DELETE FROM umbrel.photos_library_shares WHERE owner_id = ? OR account_id = ?')
+				.run(accountId, accountId)
 			// Their people, and with each whatever was said about who they are not
 			database.prepare('DELETE FROM umbrel.photos_faces WHERE account_id = ?').run(accountId)
 			database.prepare('DELETE FROM umbrel.photos_people WHERE account_id = ?').run(accountId)
@@ -2071,13 +2486,13 @@ export default class PhotosRepository {
 	}
 
 	#addAlbumHash(database: Database, accountId: string, albumId: string, hash: Buffer) {
-		if (!this.#albumExists(database, accountId, albumId)) return 0
+		if (!this.#albumOwner(database, accountId, albumId)) return 0
 		return database
 			.prepare(
-				`INSERT INTO umbrel.photos_album_items(album_id, content_hash, added_at)
-				VALUES (?, ?, ?) ON CONFLICT(album_id, content_hash) DO NOTHING`,
+				`INSERT INTO umbrel.photos_album_items(album_id, content_hash, added_by, added_at)
+				VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 			)
-			.run(albumId, hash, Date.now()).changes
+			.run(albumId, hash, accountId, Date.now()).changes
 	}
 
 	#ensureSource(database: Database, accountId: string) {
@@ -2093,10 +2508,12 @@ export default class PhotosRepository {
 		return id
 	}
 
-	#albumExists(database: Database, accountId: string, id: string) {
-		return Boolean(
-			database.prepare('SELECT 1 FROM umbrel.photos_albums WHERE id = ? AND account_id = ?').get(id, accountId),
-		)
+	// Whose album it is, where the account is in it: its own, or one shared with it
+	#albumOwner(database: Database, accountId: string, id: string) {
+		return database
+			.prepare(`SELECT album.account_id FROM umbrel.photos_albums AS album WHERE album.id = ? AND ${inAlbum('album')}`)
+			.pluck()
+			.get(id, accountId, accountId) as string | undefined
 	}
 }
 
@@ -2115,6 +2532,8 @@ function filterQuery(filter: PhotoFilter): Query {
 		clauses.push('is_favorite = ?')
 		parameters.push(Number(filter.favorite))
 	}
+	// Without what others share with the account
+	if (filter.mine) clauses.push('shared_owner_id IS NULL')
 	if (filter.sourceIds?.length) {
 		clauses.push(
 			`EXISTS (SELECT 1 FROM authorized_locations AS source_match
@@ -2126,11 +2545,12 @@ function filterQuery(filter: PhotoFilter): Query {
 	}
 	if (filter.albumIds?.length) {
 		clauses.push(
-			`EXISTS (SELECT 1 FROM umbrel.photos_album_items
-			JOIN umbrel.photos_albums ON umbrel.photos_albums.id = umbrel.photos_album_items.album_id
-			WHERE umbrel.photos_album_items.content_hash = logical_items.content_hash
-				AND umbrel.photos_albums.account_id = logical_items.account_id
-				AND umbrel.photos_album_items.album_id IN (${filter.albumIds.map(() => '?').join(', ')}))`,
+			`EXISTS (SELECT 1 FROM umbrel.photos_album_items AS added
+			JOIN umbrel.photos_albums AS album ON album.id = added.album_id
+			WHERE added.content_hash = logical_items.content_hash
+				AND ${inAlbum('album', 'logical_items.account_id')}
+				AND ${addedItemVisible('logical_items.account_id')}
+				AND added.album_id IN (${filter.albumIds.map(() => '?').join(', ')}))`,
 		)
 		parameters.push(...filter.albumIds)
 	}
@@ -2238,6 +2658,7 @@ function item(row: ItemRow): PhotoItem {
 		...(row.duration_ms === null ? {} : {durationMs: Number(row.duration_ms)}),
 		isFavorite: Boolean(row.is_favorite),
 		...(row.tint === null ? {} : {tint: Number(row.tint)}),
+		...(row.shared_by ? {sharedBy: row.shared_by} : {}),
 	}
 }
 
@@ -2261,8 +2682,16 @@ function itemDetail(
 		...item(row),
 		fileName: row.file_name,
 		sizeBytes: Number(row.size_bytes),
-		source: {id: row.source_id, name: row.source_name, type: row.source_type},
-		path: joinVirtualPath(row.root_virtual_path, row.relative_path),
+		source: {
+			id: row.source_id,
+			name: row.source_name ?? '',
+			type: row.source_type,
+			...(row.shared_by ? {accountId: row.shared_by} : {}),
+		},
+		// Where its owner keeps what they share is theirs to know
+		...(row.root_virtual_path === null || row.relative_path === null
+			? {}
+			: {path: joinVirtualPath(row.root_virtual_path, row.relative_path)}),
 		createdAt: Number(row.created_at),
 		importedAt: Number(row.imported_at),
 		...(exif ? {exif} : {}),
@@ -2299,6 +2728,21 @@ function decodeCursor(cursor: string) {
 		return {takenAt: value[0], id: value[1]}
 	} catch {
 		throw new TypeError('Invalid Photos cursor')
+	}
+}
+
+function sharedFileOwner(row: {
+	shared_owner_id: string | null
+	inode: string | null
+	size: number | null
+	modified_ns: string | null
+	ctime_ns: string | null
+}): ResolvedItem['owner'] {
+	if (row.shared_owner_id === null) return
+	if (row.inode === null || row.size === null || row.modified_ns === null || row.ctime_ns === null) return
+	return {
+		accountId: row.shared_owner_id,
+		revision: {inode: row.inode, size: Number(row.size), modifiedNs: row.modified_ns, ctimeNs: row.ctime_ns},
 	}
 }
 

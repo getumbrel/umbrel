@@ -21,6 +21,7 @@ import {BASE_ROUTE_PATH, personPath, sectionPath, sourcePath} from '@/features/p
 import type {ItemDetail} from '@/features/photos/hooks/use-items'
 import {usePhotoSource} from '@/features/photos/hooks/use-photo-sources'
 import {useItemInsights} from '@/features/photos/hooks/use-search'
+import {useAccounts} from '@/features/photos/hooks/use-sharing'
 import {itemKindLabel} from '@/features/photos/utils/item-label'
 import {takenAtClock} from '@/features/photos/utils/taken-at'
 import {snippetTerms} from '@/features/search/snippet'
@@ -119,13 +120,16 @@ export function InfoPanel({
 	const homePath = useHomePath()
 	// This Umbrel goes by the account's name, as in the sidebar
 	const {source} = usePhotoSource(item.source.id)
+	const {account} = useAccounts()
 	// When the photo was taken, at the wall clock it was taken by — the
 	// capture-time zone when the file carried it, the browser's otherwise
 	const clock = takenAtClock(item.takenAt, item.takenAtOffsetMinutes)
 	const kindLabel = itemKindLabel(item, t)
 	const megapixels = formatNumberI18n({n: (item.width * item.height) / 1e6, showDecimals: true, locale: i18n.language})
 	const extension = item.fileName.slice(item.fileName.lastIndexOf('.') + 1).toUpperCase()
-	const folder = item.path.slice(0, item.path.lastIndexOf('/')) || '/'
+	// A photo someone else shares is in the library and nowhere in Files
+	const path = item.path
+	const folder = path === undefined ? undefined : path.slice(0, path.lastIndexOf('/')) || '/'
 	const cameraName = [item.exif?.make, item.exif?.model].filter(Boolean).join(' ')
 	const exposure = [
 		{value: item.exif?.focalLength, label: t('photos-item.exif-focal')},
@@ -398,46 +402,55 @@ export function InfoPanel({
 					)}
 
 					{/* Where it came from */}
-					<Facts label={t('photos-item.fact-source')}>
+					{/* (Someone else's photo came from them: when their own device
+					    brought it in is not this library's to say) */}
+					<Facts label={item.sharedBy ? t('photos-sharing.fact-shared-by') : t('photos-item.fact-source')}>
 						<Chip
-							icon={<SourceIcon type={item.source.type} size={14} />}
+							icon={
+								<SourceIcon type={item.source.type} accountId={source?.accountId ?? item.source.accountId} size={14} />
+							}
 							onClick={() => navigate(sourcePath(item.source.id))}
 						>
-							{source?.name ?? item.source.name}
+							{/* (Shared by someone, not by their Umbrel) */}
+							{item.sharedBy ? account(item.sharedBy).name : (source?.name ?? item.source.name)}
 						</Chip>
-						<p className='w-full text-11 text-white/40'>
-							{t('photos-item.imported-ago', {when: timeAgo(item.importedAt, i18n.language)})}
-						</p>
+						{!item.sharedBy && (
+							<p className='w-full text-11 text-white/40'>
+								{t('photos-item.imported-ago', {when: timeAgo(item.importedAt, i18n.language)})}
+							</p>
+						)}
 					</Facts>
-					<button
-						type='button'
-						// The folder with the file selected, as the Recents widget does it —
-						// via the real Files item so the selection carries its allowed
-						// operations; if it can't be resolved (moved, deleted), just the folder
-						onClick={() =>
-							utils.files.status
-								.fetch({path: item.path})
-								.then(revealItem)
-								.catch(() => navigateToDirectory(folder))
-						}
-						className='flex w-full items-center gap-2.5 rounded-xl bg-white/6 px-3 py-2.5 text-left transition-colors hover:bg-white/10 contrast-more:ring-1 contrast-more:ring-white/40 contrast-more:ring-inset'
-					>
-						{/* The Files app's own icon, as in the dock */}
-						<img src='/assets/dock/dock-files.webp' alt='' className='size-7 shrink-0 rounded-[7px]' />
-						<div className='min-w-0 flex-1'>
-							<span className='block text-12 text-white/55'>{t('photos-item.show-in-files')}</span>
-							{/* The breadcrumbs' scroller pads itself by 4px for its icons'
-							    badges. Taken back here, the folder stands under the label
-							    rather than a step in from it, and the plain path that holds
-							    its place while Files' icons load is given the same box, so
-							    the card is one height before and after */}
-							<div className='-m-1 -mt-0.5 text-13'>
-								<Suspense fallback={<span className='block truncate p-1 leading-5'>{folder}</span>}>
-									<FolderBreadcrumbs path={folder} homePath={homePath} />
-								</Suspense>
+					{path !== undefined && folder !== undefined && (
+						<button
+							type='button'
+							// The folder with the file selected, as the Recents widget does it —
+							// via the real Files item so the selection carries its allowed
+							// operations; if it can't be resolved (moved, deleted), just the folder
+							onClick={() =>
+								utils.files.status
+									.fetch({path})
+									.then(revealItem)
+									.catch(() => navigateToDirectory(folder))
+							}
+							className='flex w-full items-center gap-2.5 rounded-xl bg-white/6 px-3 py-2.5 text-left transition-colors hover:bg-white/10 contrast-more:ring-1 contrast-more:ring-white/40 contrast-more:ring-inset'
+						>
+							{/* The Files app's own icon, as in the dock */}
+							<img src='/assets/dock/dock-files.webp' alt='' className='size-7 shrink-0 rounded-[7px]' />
+							<div className='min-w-0 flex-1'>
+								<span className='block text-12 text-white/55'>{t('photos-item.show-in-files')}</span>
+								{/* The breadcrumbs' scroller pads itself by 4px for its icons'
+								    badges. Taken back here, the folder stands under the label
+								    rather than a step in from it, and the plain path that holds
+								    its place while Files' icons load is given the same box, so
+								    the card is one height before and after */}
+								<div className='-m-1 -mt-0.5 text-13'>
+									<Suspense fallback={<span className='block truncate p-1 leading-5'>{folder}</span>}>
+										<FolderBreadcrumbs path={folder} homePath={homePath} />
+									</Suspense>
+								</div>
 							</div>
-						</div>
-					</button>
+						</button>
+					)}
 				</div>
 			</div>
 		</section>

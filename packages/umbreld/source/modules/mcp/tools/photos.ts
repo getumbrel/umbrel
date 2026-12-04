@@ -8,7 +8,9 @@ import {runTool, runToolResult, type McpToolContext} from './shared.ts'
 // and who is in it. Photos are found with search_files (scope 'photos') or
 // listed here, and are named by their `photoId` everywhere.
 //
-// The library is the owner's: every photo and video in their Home. These
+// The library is the owner's: every photo and video in their Home, and what
+// other accounts share with them, which an agent sees as the owner does and
+// can no more delete than they can (`sharedBy` names whose it is). These
 // tools need Photos access, whatever folders are granted, and are not listed
 // without it; folder grants give photos only as files. get_photo shows the
 // picture and what Search read off it and heard in it. Nothing is deleted
@@ -59,9 +61,10 @@ type Item = {
 	takenAt: number
 	durationMs?: number
 	isFavorite: boolean
+	sharedBy?: string
 }
 
-export function photoDto({id, kind, subKind, takenAt, durationMs, isFavorite}: Item) {
+export function photoDto({id, kind, subKind, takenAt, durationMs, isFavorite, sharedBy}: Item) {
 	return {
 		photoId: id,
 		kind,
@@ -69,6 +72,8 @@ export function photoDto({id, kind, subKind, takenAt, durationMs, isFavorite}: I
 		takenAt: stamp(takenAt),
 		...(durationMs === undefined ? {} : {durationMs}),
 		favorite: isFavorite,
+		// The account that shares it, where it is not the owner's own
+		...(sharedBy === undefined ? {} : {sharedBy}),
 	}
 }
 
@@ -141,7 +146,7 @@ export default function registerPhotoTools(server: McpServer, context: McpToolCo
 		{
 			title: 'Get photo details',
 			description:
-				'What is known about one photo or video: its file and where it is in /Home, when and where it was taken, the camera, the albums it is in, who is in it, text read off it and what is said in it, and the picture itself (a still for a video) so you can see it.',
+				'What is known about one photo or video: its file and where it is in /Home (nowhere, for one another account shares), when and where it was taken, the camera, the albums it is in, who is in it, text read off it and what is said in it, and the picture itself (a still for a video) so you can see it.',
 			inputSchema: z.object({
 				photoId: z.string(),
 				image: z.boolean().default(true).describe('Include the picture, 512 pixels on its short side.'),
@@ -162,7 +167,7 @@ export default function registerPhotoTools(server: McpServer, context: McpToolCo
 				const details = {
 					...photoDto(item),
 					name: item.fileName,
-					path: item.path,
+					...(item.path === undefined ? {} : {path: item.path}),
 					size: item.sizeBytes,
 					width: item.width,
 					height: item.height,

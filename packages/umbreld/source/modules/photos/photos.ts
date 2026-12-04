@@ -15,7 +15,14 @@ import {OWNER_USER_ID} from '../user/constants.ts'
 
 import MapTiles, {UMBREL_MAP_URL, umbrelPlanet} from './map-tiles.ts'
 import type {PeopleChange} from './people.ts'
-import type {PhotoBackupCloudIdentity, PhotoBackupLocation, PhotoFilter, PhotoScopeMode} from './types.ts'
+import type {ResolvedItem} from './repository.ts'
+import type {
+	PhotoBackupCloudIdentity,
+	PhotoBackupLocation,
+	PhotoFilter,
+	PhotoScopeMode,
+	PhotoSharingChange,
+} from './types.ts'
 import {hashFileRevision, type PublishedFileRevision} from '../files/file-index-enrichment.ts'
 
 export type PhotoBackupSource = {
@@ -188,6 +195,14 @@ export default class Photos {
 		// Files starts the file index without waiting for it to open
 		await this.#umbreld.files.fileIndex.waitForLaunch()
 		await this.#umbreld.files.fileIndex.initializePhotos()
+		// An account that was being made when umbreld stopped was put in the
+		// albums shared with everyone and then never made (see addAccount)
+		try {
+			const accounts = (await this.#umbreld.user.listAccounts()).map(({userId}) => userId)
+			await this.#umbreld.files.fileIndex.photosPruneSharingAccounts(accounts)
+		} catch (error) {
+			this.logger.error('Failed to check who Photos is shared with', error)
+		}
 		for (const removal of (await this.#umbreld.store.get('photos.backupSourceRemovals')) ?? []) {
 			try {
 				await this.#withBackupSourceLock(removal.accountId, removal.sourceId, () =>
@@ -1005,8 +1020,8 @@ export default class Photos {
 		return value.ids
 	}
 
-	summary(accountId: string) {
-		return this.#umbreld.files.fileIndex.photosSummary(accountId)
+	summary(accountId: string, mine = false) {
+		return this.#umbreld.files.fileIndex.photosSummary(accountId, mine)
 	}
 
 	indexingState(accountId: string) {
@@ -1115,6 +1130,49 @@ export default class Photos {
 		return changes
 	}
 
+	// Sharing between accounts (see PhotosRepository.changeSharing). Whoever
+	// something is shared with has to be an account there is, other than the
+	// one sharing it. Resolves to whether there was anything to change.
+	async changeSharing(
+		accountId: string,
+		request:
+			| Exclude<PhotoSharingChange, {type: 'setAlbumEveryone'}>
+			| {type: 'setAlbumEveryone'; albumId: string; everyone: boolean},
+	) {
+		const accounts = (await this.#umbreld.user.listAccounts()).map(({userId}) => userId)
+		if (
+			(request.type === 'shareAlbum' || request.type === 'shareLibrary') &&
+			(request.accountId === accountId || !accounts.includes(request.accountId))
+		) {
+			throw new Error('[photos-account-not-found]')
+		}
+		return this.#umbreld.files.fileIndex.photosChangeSharing(
+			accountId,
+			request.type === 'setAlbumEveryone' ? {...request, accountIds: accounts} : request,
+		)
+	}
+
+	librarySharing(accountId: string) {
+		return this.#umbreld.files.fileIndex.photosLibrarySharing(accountId)
+	}
+
+	// What deleting an account takes from the others: how many albums it
+	// shares with them, and how many of them it shares its library with
+	accountSharing(accountId: string) {
+		return this.#umbreld.files.fileIndex.photosAccountSharing(accountId)
+	}
+
+	// An account about to be made is put in every album shared with everyone.
+	// Without the index there is no Photos, and no album to be put in; and
+	// with Photos out of order the account is made all the same, without them.
+	async addAccount(accountId: string) {
+		accountId = validateAccountId(accountId)
+		if (!this.#umbreld.files.fileIndex.available) return
+		await this.#umbreld.files.fileIndex
+			.photosAddAccount(accountId)
+			.catch((error) => this.logger.error(`Failed to add '${accountId}' to the albums shared with everyone`, error))
+	}
+
 	listSources(accountId: string) {
 		return this.#umbreld.files.fileIndex.photosListSources(accountId)
 	}
@@ -1216,11 +1274,11 @@ export default class Photos {
 		})
 	}
 
-	async resolveItem(accountId: string, id: string) {
+	async resolveItem(accountId: string, id: string): Promise<ResolvedItem | undefined> {
 		return (await this.#umbreld.files.fileIndex.photosResolveItems(accountId, [id]))[0]
 	}
 
-	resolveLiveCompanion(accountId: string, id: string) {
+	resolveLiveCompanion(accountId: string, id: string): Promise<ResolvedItem | undefined> {
 		return this.#umbreld.files.fileIndex.photosResolveLiveCompanion(accountId, id)
 	}
 

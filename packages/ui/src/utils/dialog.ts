@@ -28,6 +28,8 @@ export type PhotosDialogKey =
 	| 'photos-item'
 	| 'photos-create-album'
 	| 'photos-rename-album'
+	| 'photos-share-album'
+	| 'photos-share-library'
 export type DialogKey = GlobalDialogKey | AppStoreDialogKey | SettingsDialogKey | FilesDialogKey | PhotosDialogKey
 
 // Some dialog params read better unprefixed in the URL (?app=jellyfin instead

@@ -47,6 +47,10 @@ export const sliderRootClass = `${sliderBaseClass} ${tw`xl:flex`}`
 // 876px of bar. The window being wide is not the bar being wide: from 1280 to
 // 1340 the sheet is still growing, and a track drawn there took its 96px out
 // of the three pills, the last of which (Days) was left out of sight.
+//
+// An album's Share is one more thing in that bar (see SharePill), and beside
+// it there is no width at which the track fits as well: there the pill is
+// its − and + at every width (`showTrack` off).
 const timelineSliderClass = `${sliderBaseClass} ${tw`@min-[876px]/bar:flex`}`
 export const sliderTrackClass = tw`relative h-1 grow rounded-full bg-white/15 contrast-more:bg-white/45`
 export const sliderThumbClass = tw`block size-3.5 rounded-full bg-white shadow-[0_1px_4px_rgb(0_0_0/0.45)] outline-hidden transition-transform duration-150 ease-out hover:scale-110 focus-visible:ring-2 focus-visible:ring-white/40 active:scale-110`
@@ -84,7 +88,7 @@ export function noteListingWidth(width: number) {
 // carries over to other widths and devices as the nearest stop.
 // The track itself is a wide-screen luxury: where the bar's room runs out
 // (and phones pinch) the pill folds to its − and + alone.
-export function ZoomSlider() {
+export function ZoomSlider({showTrack = true}: {showTrack?: boolean}) {
 	const {t} = useTranslation()
 	const isMobile = useIsMobile()
 	const {tileSize, grid} = usePhotosView()
@@ -191,7 +195,7 @@ export function ZoomSlider() {
 				onClick={(event) => event.detail === 0 && click(1)}
 			/>
 			<SliderPrimitive.Root
-				className={timelineSliderClass}
+				className={showTrack ? timelineSliderClass : sliderBaseClass}
 				min={0}
 				max={1}
 				// A step under a pixel of the 96px track: the thumb is continuous

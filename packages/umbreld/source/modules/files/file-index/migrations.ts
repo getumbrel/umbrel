@@ -7,7 +7,9 @@ import {photosIndexingSchema} from '../../photos/indexing-schema.ts'
 import {
 	photosReadModelSchema,
 	photosReadModelDirtySchema,
+	photosReadModelDirtySharesSchema,
 	photosReadModelIndexTriggers,
+	photosSharedReadModelSchema,
 } from '../../photos/read-model-schema.ts'
 
 import {PHOTO_EXTENSIONS, VIDEO_EXTENSIONS} from '../../photos/types.ts'
@@ -664,6 +666,14 @@ export const fileIndexMigrations: FileIndexMigration[] = [
 				ALTER TABLE model_work ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0 CHECK (excluded IN (0, 1));
 				CREATE INDEX model_work_excluded ON model_work(model, content_id) WHERE excluded = 1;
 			`)
+		},
+	},
+	{
+		version: 29,
+		up: (database) => {
+			// What another account shares with one is kept beside its own library,
+			// marked with whose it is (see photos/read-model-schema.ts)
+			database.exec(photosSharedReadModelSchema + photosReadModelDirtySharesSchema)
 		},
 	},
 ]
