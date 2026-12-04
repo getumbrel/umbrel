@@ -1,6 +1,5 @@
 import * as TooltipPrimitive from '@radix-ui/react-tooltip'
 import {Eye, Lock} from 'lucide-react'
-import {useState} from 'react'
 import {useTranslation} from 'react-i18next'
 
 import {darkTooltipClass} from '@/components/ui/dark-tooltip'
@@ -35,10 +34,11 @@ function FoldingPill({
 	folded: boolean
 	onClick: () => void
 }) {
-	// (Only its glyph has anything to say that is not already read on it)
-	const [hinting, setHinting] = useState(false)
 	return (
-		<TooltipPrimitive.Root delayDuration={250} open={folded && hinting} onOpenChange={setHinting}>
+		// (Its words are shut by leaving the pill, not kept open for a pointer to
+		// reach: one that goes from this pill to the one beside it is told that
+		// one's at once, and a pill with nothing to show is never left open)
+		<TooltipPrimitive.Root delayDuration={250} disableHoverableContent>
 			<TooltipPrimitive.Trigger asChild>
 				<PillButton
 					icon={icon}
@@ -61,18 +61,21 @@ function FoldingPill({
 					</span>
 				</PillButton>
 			</TooltipPrimitive.Trigger>
-			<TooltipPrimitive.Portal>
-				<TooltipPrimitive.Content
-					side='bottom'
-					sideOffset={8}
-					className={cn(
-						darkTooltipClass,
-						'z-50 animate-in fade-in-0 zoom-in-95 slide-in-from-top-1 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
-					)}
-				>
-					{label}
-				</TooltipPrimitive.Content>
-			</TooltipPrimitive.Portal>
+			{/* (Only its glyph has anything to say that is not already read on it) */}
+			{folded && (
+				<TooltipPrimitive.Portal>
+					<TooltipPrimitive.Content
+						side='bottom'
+						sideOffset={8}
+						className={cn(
+							darkTooltipClass,
+							'z-50 animate-in fade-in-0 zoom-in-95 slide-in-from-top-1 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
+						)}
+					>
+						{label}
+					</TooltipPrimitive.Content>
+				</TooltipPrimitive.Portal>
+			)}
 		</TooltipPrimitive.Root>
 	)
 }
