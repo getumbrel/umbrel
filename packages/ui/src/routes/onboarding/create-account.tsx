@@ -4,6 +4,7 @@ import {useTranslation} from 'react-i18next'
 import {FaLock} from 'react-icons/fa6'
 import {useLocation, useNavigate} from 'react-router-dom'
 
+import {Checkbox} from '@/components/ui/checkbox'
 import {AnimatedInputError, Input, PasswordInput} from '@/components/ui/input'
 import {deviceInfoToHostEnvironment, useDeviceInfo} from '@/hooks/use-device-info'
 import {useLanguage} from '@/hooks/use-language'
@@ -42,6 +43,7 @@ export default function CreateAccount() {
 	const [confirmPassword, setConfirmPassword] = useState('')
 	const [localError, setLocalError] = useState('')
 	const [isNavigating, setIsNavigating] = useState(false)
+	const [useBootDriveOnly, setUseBootDriveOnly] = useState(false)
 
 	const isRaspberryPi = deviceInfo?.umbrelHostEnvironment === 'raspberry-pi'
 	const isGeneric = deviceInfo?.umbrelHostEnvironment === 'unknown'
@@ -80,7 +82,9 @@ export default function CreateAccount() {
 			if (!host) throw new Error('Storage identity unavailable')
 			let path: string | undefined
 			if (host === 'umbrel-pro') path = '/onboarding/raid'
-			if (host === 'unknown') {
+			// Ordinary registration keeps the existing boot-drive data filesystem. Only
+			// generic hardware can opt out; a fresh identity check still routes Pro to RAID.
+			if (host === 'unknown' && !useBootDriveOnly) {
 				const inventory = await internalStorageQ.refetch()
 				if (inventory.isError || !inventory.data) throw new Error('Storage inventory unavailable')
 				path = getGenericRaidOnboardingPath(inventory.data) ?? undefined
@@ -200,6 +204,30 @@ export default function CreateAccount() {
 							</motion.div>
 						)}
 					</AnimatePresence>
+
+					{isGeneric && (
+						<div className='w-full rounded-12 bg-white/5 p-4'>
+							<div className='flex items-start gap-3'>
+								<Checkbox
+									id='use-boot-drive-only'
+									checked={useBootDriveOnly}
+									onCheckedChange={(checked) => {
+										setUseBootDriveOnly(checked === true)
+										clearErrors()
+									}}
+									aria-describedby='use-boot-drive-only-description'
+								/>
+								<div className='flex flex-col gap-1.5'>
+									<label htmlFor='use-boot-drive-only' className='text-13 font-medium text-white/85'>
+										{t('onboarding.create-account.boot-drive-only')}
+									</label>
+									<p id='use-boot-drive-only-description' className='text-12 leading-snug text-white/50'>
+										{t('onboarding.create-account.boot-drive-only.description')}
+									</p>
+								</div>
+							</div>
+						</div>
+					)}
 
 					<div className='-my-2.5'>
 						<AnimatedInputError>{formError}</AnimatedInputError>

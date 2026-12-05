@@ -2232,6 +2232,8 @@
   "onboarding.account-created.youre-all-set-name": "You're all set, {{name}}.",
   "onboarding.contact-support": "Support",
   "onboarding.create-account": "Create account",
+  "onboarding.create-account.boot-drive-only": "Use only the drive umbrelOS starts from",
+  "onboarding.create-account.boot-drive-only.description": "Keep apps and files on the boot drive. Other drives will not be erased or added to storage. FailSafe is unavailable in this mode.",
   "onboarding.create-account.confirm-password.input-label": "Confirm password",
   "onboarding.create-account.failed.name-required": "Name is required",
   "onboarding.create-account.failed.passwords-dont-match": "Passwords do not match",
