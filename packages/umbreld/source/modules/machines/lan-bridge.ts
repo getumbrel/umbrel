@@ -214,6 +214,13 @@ export default class LanBridge {
 	// can join the LAN beside it. Umbrel drops off the network for a couple of
 	// seconds while the address moves.
 	async ensure() {
+		// Fail before entering the serialized network-mutation queue on Android.
+		// Termux cannot create a host bridge, and must not depend on host network
+		// tooling or queue internals to report that unsupported capability.
+		const initialAvailability = await this.availability()
+		if (!initialAvailability.available) {
+			throw new Error(`[machine-lan-bridge-unavailable-${initialAvailability.reason}]`)
+		}
 		return this.#queue.add(async () => {
 			if ((await lanBridgePort()) && (await hasIpv4Address(MACHINE_LAN_BRIDGE))) return
 			const availability = await this.availability()

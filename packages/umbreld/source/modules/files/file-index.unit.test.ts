@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import nodePath from 'node:path'
 import type {Stats} from 'node:fs'
 import {appendFile, chmod, link, lstat, readFile, symlink, truncate, utimes, writeFile} from 'node:fs/promises'
@@ -140,7 +141,15 @@ async function candidateNames(index: FileIndex, query: string, maxResults = 100)
 }
 
 test('includes direct Android phone media roots in Photos and deduplicates identical files', async () => {
-	const {index, root, rootDirectory, homeDirectory} = await fixture()
+	const {index, root, rootDirectory, homeDirectory} = await fixture(undefined, {
+		enrichmentRuntime: {
+			hashFile: async (systemPath) =>
+				createHash('sha256')
+					.update(await readFile(systemPath))
+					.digest(),
+			generateThumbnail: async (_source, destination) => fse.outputFile(destination, 'thumbnail'),
+		},
+	})
 	const phoneDirectory = nodePath.join(rootDirectory, 'phone', 'DCIM')
 	await fse.ensureDir(phoneDirectory)
 	await Promise.all([

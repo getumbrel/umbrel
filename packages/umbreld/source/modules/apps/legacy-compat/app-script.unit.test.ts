@@ -255,7 +255,7 @@ exec '${realCopy}' "$@"`,
 		})
 
 		expect(result.exitCode, result.stderr).toBe(0)
-		const args = (await fse.readFile(argsPath, 'utf8')).trim().split('\\n')
+		const args = (await fse.readFile(argsPath, 'utf8')).trim().split('\n')
 		expect(args.slice(0, 2)).toEqual(['--data', '/tmp/termux-engine-state'])
 		expect(args).toContain('--project-name')
 		expect(args).toContain('test-app')
