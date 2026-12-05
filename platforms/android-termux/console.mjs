@@ -5,7 +5,6 @@ import {open, mkdir, readFile, writeFile, unlink, readdir, access} from 'node:fs
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import dgram from 'node:dgram'
 import http from 'node:http'
 import net from 'node:net'
 import {randomBytes} from 'node:crypto'
@@ -25,7 +24,6 @@ const API_PORT = Number(process.env.UMBREL_API_PORT || 3001)
 const UI_PORT = Number(process.env.UMBREL_UI_PORT || 3000)
 let child
 let stopping = false
-let mdns
 let httpProxyActive = false
 let httpProxy
 let updateRunning = false
@@ -77,47 +75,10 @@ async function startHttpProxy() {
   })
   httpProxy=server
   httpProxyActive=true
-  line('[rede] Proxy HTTP ativo na porta 80: umbrel.local sem porta.')
+  line('[rede] Proxy HTTP ativo na porta 80; acesso pela rede via IP.')
   return true
 }
 
-async function startMdns() {
-  if (mdns) return
-  const socket = dgram.createSocket({type:'udp4', reuseAddr:true})
-  socket.on('error', e => line('[rede] mDNS indisponível: ' + e.message))
-  socket.on('message', (msg, remote) => {
-    try {
-      if (msg.length < 17) return
-      const qd = msg.readUInt16BE(4)
-      let offset = 12
-      for (let i=0; i<qd; i++) {
-        const labels=[]
-        while (offset < msg.length) {
-          const len=msg[offset++]
-          if (len===0) break
-          if ((len & 0xc0)!==0 || offset+len>msg.length) return
-          labels.push(msg.toString('ascii',offset,offset+len)); offset+=len
-        }
-        if (offset+4>msg.length) return
-        const type=msg.readUInt16BE(offset); offset+=4
-        if (labels.join('.').toLowerCase()!=='umbrel.local' || (type!==1 && type!==255)) continue
-        const ip=getLanAddresses()[0]
-        if (!ip) return
-        const answerName=Buffer.from([6,117,109,98,114,101,108,5,108,111,99,97,108,0])
-        const addr=Buffer.from(ip.split('.').map(Number))
-        const answer=Buffer.concat([answerName,Buffer.from([0,1,0x80,1,0,0,0,120,0,4]),addr])
-        const header=Buffer.alloc(12)
-        header.writeUInt16BE(0,0); header.writeUInt16BE(0x8400,2); header.writeUInt16BE(0,4); header.writeUInt16BE(1,6)
-        const packet=Buffer.concat([header,answer])
-        if(remote.port===5353) socket.send(packet,5353,'224.0.0.251')
-        else socket.send(packet,remote.port,remote.address)
-      }
-    } catch {}
-  })
-  await new Promise((resolve,reject)=>{ socket.once('error',reject); socket.bind(5353,'0.0.0.0',()=>{socket.removeListener('error',reject); resolve()}) })
-  try { socket.addMembership('224.0.0.251'); socket.setMulticastTTL(255); mdns=socket; line('[rede] Anunciando umbrel.local via mDNS (melhor esforço).') }
-  catch(e){ socket.close(); line('[rede] mDNS não permitido pelo Android: '+e.message) }
-}
 async function saveUpdateStatus(status) {
   await mkdir(STATE,{recursive:true})
   const persisted = status.running ? {...status,supervisorPid:process.pid} : status
@@ -182,14 +143,20 @@ async function startEngine() {
   proc.unref()
   await mkdir(ENGINE_ROOT,{recursive:true})
   await writeFile(ENGINE_PIDFILE,formatPidFile(proc.pid),{mode:0o600})
+  // A primeira VM ARM64 precisa inicializar o guest e provisionar o Docker.
+  // Em QEMU TCG no Android isso pode levar vários minutos; não mate o
+  // supervisor só porque a API ainda não respondeu nos primeiros 10 segundos.
   for(let i=0;i<50;i++) {
     if(await enginePing()) { line('[engine] Termux Engine ativo.'); return }
     if(proc.exitCode!==null) break
     await new Promise(resolve=>setTimeout(resolve,200))
   }
-  try { process.kill(proc.pid,'SIGTERM') } catch {}
+  if(proc.exitCode===null) {
+    line('[engine] Primeira inicialização em andamento; a VM pode levar vários minutos. O motor continuará em segundo plano.')
+    return
+  }
   try { await unlink(ENGINE_PIDFILE) } catch {}
-  line('[engine] Motor indisponível; Umbrel seguirá sem ele.')
+  line('[engine] Motor encerrou antes de disponibilizar a API; Umbrel seguirá sem ele.')
 }
 
 async function start() {
@@ -222,8 +189,6 @@ async function start() {
   await startHttpProxy().catch(e=>line('[rede] Não foi possível abrir a porta HTTP 80: '+e.message+'; o Android pode exigir root para portas abaixo de 1024.'))
   for(const ip of getLanAddresses()) line('  Rede local: http://'+ip+(httpProxyActive?'':':'+UI_PORT))
   line('  Neste aparelho: http://127.0.0.1:'+UI_PORT)
-  line('  Nome local: http://umbrel.local'+(httpProxyActive?'':':'+UI_PORT)+' (se o mDNS for aceito pela rede/Android)')
-  await startMdns().catch(e=>line('[rede] Não foi possível iniciar mDNS: '+e.message))
 }
 async function stop(silent=false) {
   const proc=child
@@ -463,6 +428,5 @@ for await (const input of rl) {
   rl.prompt()
 }
 if(!stopping) await stop(true)
-if(mdns) mdns.close()
 if(httpProxy) httpProxy.close()
 if(controlServer) controlServer.close()
