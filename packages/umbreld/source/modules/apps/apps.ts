@@ -21,6 +21,7 @@ import {fillSelectedDependencies, resolveSelectedDependencies} from '../utilitie
 import {OWNER_USER_ID} from '../user/constants.ts'
 import {assertManifestVersionCompatible} from './manifest-compatibility.ts'
 import ImageCleanup, {removeUnusedImages} from './image-cleanup.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 
 export type AppDataRootStatus = 'available' | 'storage-unavailable' | 'data-missing'
 
@@ -782,6 +783,13 @@ export default class Apps {
 				}),
 			),
 		)
+
+		// Android/Termux never starts the Docker app environment. Calling
+		// `docker compose down` here only creates an ENOENT shutdown error.
+		if (isAndroidTermux) {
+			this.logger.log('Skipping Docker app environment shutdown on Android/Termux')
+			return
+		}
 
 		this.logger.log('Stopping app environment')
 		await pRetry(() => appEnvironment(this.#umbreld, 'down'), {
