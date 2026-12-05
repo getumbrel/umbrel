@@ -12,6 +12,7 @@ import type Umbreld from '../../index.ts'
 import randomToken from '../utilities/random-token.ts'
 import {type AppRepositoryMeta, type AppManifest, validateManifest} from './schema.ts'
 import {UMBREL_APP_STORE_REPO} from '../../constants.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 
 async function readYaml(path: string) {
 	return yaml.load(await fse.readFile(path, 'utf8'))
@@ -81,12 +82,12 @@ export default class AppRepository {
 				singleBranch: true,
 			})
 
-			// We're running as root so we need to relax file permissions so container can access them
-			await $`chown -R 1000:1000 ${temporaryPath}`
-
-			// We also need to strip out all .gitkeep files since some apps cannot be initialised with
-			// a non-empty volume directory
-			await $`find ${temporaryPath} -name .gitkeep -delete`
+			// Docker-host ownership and volume cleanup are Linux-only. Termux only
+			// needs the registry manifests and cannot chown arbitrary files.
+			if (!isAndroidTermux) {
+				await $`chown -R 1000:1000 ${temporaryPath}`
+				await $`find ${temporaryPath} -name .gitkeep -delete`
+			}
 
 			await fse.move(temporaryPath, this.path, {overwrite: true})
 		} catch (error) {

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The ONLY way to delete the protected folders. Needs a real terminal and typed phrases.
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
+[[ -t 0 && -r /dev/tty ]] || die "precisa ser executado por uma pessoa, em um terminal."
+say "Isto remove o programa Umbrel (versões instaladas)."
+read -r -p "Para continuar digite exatamente: APAGAR UMBREL > " a < /dev/tty
+[[ "$a" == "APAGAR UMBREL" ]] || die "cancelado."
+ua_rm "$UA_RELEASES" "$UA_CURRENT" "$UA_PREVIOUS"
+say "Programa removido. Seus dados continuam em $UA_DATA"
+say "Os DADOS só são apagados se você digitar a frase abaixo (não tem volta)."
+read -r -p "Apagar TAMBÉM dados e backups? Digite: APAGAR MEUS DADOS > " b < /dev/tty
+if [[ "$b" == "APAGAR MEUS DADOS" ]]; then
+  chmod -R u+w "$UA_BACKUPS" 2>/dev/null || true
+  UA_ALLOW_PROTECTED_DELETE=1 ua_rm "$UA_DATA" "$UA_BACKUPS"
+  say "Dados e backups apagados."
+else
+  say "Dados mantidos."
+fi
