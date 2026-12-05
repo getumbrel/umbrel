@@ -1015,7 +1015,7 @@ export default class Libvirt {
 	async ejectInstallMedia(definition: MachineDefinition) {
 		if (TERMUX_QEMU) {
 			if ((await this.state(definition.id)) === 'stopped') return
-			await this.#termuxQmp(definition.id, 'eject', {device:'umbrel-install-cdrom'})
+			await this.#termuxQmp(definition.id, 'eject', {device: 'umbrel-install-cdrom'})
 			return
 		}
 		if ((await this.state(definition.id)) === 'stopped') return
@@ -1089,11 +1089,9 @@ export default class Libvirt {
 
 	async diskVirtualSizeBytes(diskPath: string) {
 		if (TERMUX_QEMU) {
-			const result = await execa(
-				termuxBinary('qemu-img'),
-				['info', '-f', 'qcow2', '--output=json', diskPath],
-				{timeout: 30_000},
-			)
+			const result = await execa(termuxBinary('qemu-img'), ['info', '-f', 'qcow2', '--output=json', diskPath], {
+				timeout: 30_000,
+			})
 			const size = (JSON.parse(result.stdout) as {'virtual-size'?: number})['virtual-size']
 			if (!Number.isSafeInteger(size) || !size || size <= 0) {
 				throw new Error('[machine-disk-size-unavailable]')
@@ -1128,11 +1126,10 @@ export default class Libvirt {
 
 	async diskUsageBytes(diskPath: string) {
 		if (TERMUX_QEMU) {
-			const result = await execa(
-				termuxBinary('qemu-img'),
-				['info', '-f', 'qcow2', '--output=json', diskPath],
-				{reject: false, timeout: 30_000},
-			)
+			const result = await execa(termuxBinary('qemu-img'), ['info', '-f', 'qcow2', '--output=json', diskPath], {
+				reject: false,
+				timeout: 30_000,
+			})
 			if (result.exitCode !== 0) return 0
 			return (JSON.parse(result.stdout) as {'actual-size'?: number})['actual-size'] ?? 0
 		}
@@ -1174,11 +1171,9 @@ export default class Libvirt {
 	) {
 		if (TERMUX_QEMU) {
 			if (signal.aborted) throw signal.reason
-			await execa(
-				termuxBinary('qemu-img'),
-				['convert', '-p', '-f', inputFormat, '-O', 'qcow2', source, destination],
-				{timeout: MACHINE_INSTALL_COMMAND_TIMEOUT_MS},
-			)
+			await execa(termuxBinary('qemu-img'), ['convert', '-p', '-f', inputFormat, '-O', 'qcow2', source, destination], {
+				timeout: MACHINE_INSTALL_COMMAND_TIMEOUT_MS,
+			})
 			if (signal.aborted) throw signal.reason
 			onProgress?.(100)
 			return
@@ -1240,11 +1235,9 @@ export default class Libvirt {
 	async createDisk(destination: string, sizeGb: number, signal: AbortSignal) {
 		if (TERMUX_QEMU) {
 			if (signal.aborted) throw signal.reason
-			await execa(
-				termuxBinary('qemu-img'),
-				['create', '-f', 'qcow2', destination, sizeGb + 'G'],
-				{timeout: MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS},
-			)
+			await execa(termuxBinary('qemu-img'), ['create', '-f', 'qcow2', destination, sizeGb + 'G'], {
+				timeout: MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS,
+			})
 			if (signal.aborted) throw signal.reason
 			return
 		}
@@ -1409,7 +1402,9 @@ export default class Libvirt {
 			'-netdev',
 			'user,id=net0' +
 				definition.portForwards
-					.map((forward) => ',hostfwd=' + forward.protocol + ':127.0.0.1:' + forward.hostPort + '-:' + forward.guestPort)
+					.map(
+						(forward) => ',hostfwd=' + forward.protocol + ':127.0.0.1:' + forward.hostPort + '-:' + forward.guestPort,
+					)
 					.join(''),
 			'-device',
 			'virtio-net-device,netdev=net0',

@@ -245,14 +245,16 @@ export default class Files {
 		// /Network roots are read-only in the virtual filesystem, so its
 		// permission checks would refuse to create them.
 		await Promise.all(
-			[...this.baseDirectories].filter(([virtualPath]) => virtualPath !== '/Phone').map(async ([virtualPath, systemPath]) => {
-				try {
-					await fse.ensureDir(systemPath)
-					await this.chownSystemPath(systemPath).catch(() => {})
-				} catch (error) {
-					this.logger.error(`Failed to ensure directory '${virtualPath}' exists`, error)
-				}
-			}),
+			[...this.baseDirectories]
+				.filter(([virtualPath]) => virtualPath !== '/Phone')
+				.map(async ([virtualPath, systemPath]) => {
+					try {
+						await fse.ensureDir(systemPath)
+						await this.chownSystemPath(systemPath).catch(() => {})
+					} catch (error) {
+						this.logger.error(`Failed to ensure directory '${virtualPath}' exists`, error)
+					}
+				}),
 		)
 
 		// Ensure the trash meta directory exists
@@ -495,7 +497,9 @@ export default class Files {
 		await this.virtualToSystemPath(virtualPath, userId)
 		const normalizedPath = normalizePath(virtualPath)
 		if (normalizedPath === '/Phone' || normalizedPath.startsWith('/Phone/')) {
-			throw new Error('[phone-storage-read-only] Android shared storage is indexed read-only; copy files into Umbrel to edit them')
+			throw new Error(
+				'[phone-storage-read-only] Android shared storage is indexed read-only; copy files into Umbrel to edit them',
+			)
 		}
 		if (this.isCloudPathOverlap(virtualPath)) throw new Error('[cloud-read-only]')
 	}
@@ -1884,7 +1888,8 @@ export default class Files {
 		// Disable creating files in readonly directories
 		const isReadonly =
 			rulePath === '/External' ||
-			rulePath === '/Phone' || match(rulePath, ['/Phone/*', '/Phone/**']) ||
+			rulePath === '/Phone' ||
+			match(rulePath, ['/Phone/*', '/Phone/**']) ||
 			match(rulePath, ['/Network', '/Network/*']) ||
 			rulePath === '/Backups' ||
 			rulePath.startsWith('/Backups/')

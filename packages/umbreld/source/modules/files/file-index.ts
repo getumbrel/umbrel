@@ -291,9 +291,7 @@ export default class FileIndex {
 
 	#handleExit(worker: Worker, generation: number, code: number) {
 		const reason = this.#workerFailureReason
-		const error = new Error(
-			`File index worker exited with code ${code}${reason ? `: ${reason}` : ''}`,
-		)
+		const error = new Error(`File index worker exited with code ${code}${reason ? `: ${reason}` : ''}`)
 		if (!this.#detachWorker(worker, generation, error)) return
 		if (!this.#stopping) {
 			this.logger.error('File index worker stopped unexpectedly', error)

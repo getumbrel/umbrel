@@ -243,7 +243,6 @@ exec '${realCopy}' "$@"`,
 		await fixture.expectNoTemporaryFiles()
 	})
 
-
 	test('routes Docker Compose commands through termux-compose on Android', async () => {
 		const fixture = await createFixture()
 		const argsPath = path.join(fixture.root, 'termux-compose-args')

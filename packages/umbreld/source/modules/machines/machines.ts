@@ -1138,10 +1138,13 @@ export default class Machines {
 			() => void this.#poll().catch((error) => this.logger.error('Failed polling machine state', error)),
 			1_000,
 		)
-		const runtimeName = process.env.UMBREL_ANDROID_TERMUX === '1' ? 'QEMU/TCG' : this.#libvirt.available ? 'libvirt' : 'virtualization unavailable'
-		this.logger.log(
-			`Machines ready (${runtimeName}, ${this.#libvirt.kvmAvailable ? 'KVM' : 'TCG fallback'})`,
-		)
+		const runtimeName =
+			process.env.UMBREL_ANDROID_TERMUX === '1'
+				? 'QEMU/TCG'
+				: this.#libvirt.available
+					? 'libvirt'
+					: 'virtualization unavailable'
+		this.logger.log(`Machines ready (${runtimeName}, ${this.#libvirt.kvmAvailable ? 'KVM' : 'TCG fallback'})`)
 	}
 
 	async #activateLibvirt() {
