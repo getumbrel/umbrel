@@ -10,6 +10,8 @@ import {useItems, type ItemFilter} from '@/features/photos/hooks/use-items'
 
 const fixtures = vi.hoisted(() => ({
 	listOptions: undefined as {enabled?: boolean} | undefined,
+	// What the list's query holds, asked for or not
+	listData: undefined as {pages: Array<{items: Array<{id: string}>; total: number}>} | undefined,
 	hiddenUnlocked: false,
 }))
 
@@ -29,7 +31,7 @@ vi.mock('@/trpc/trpc', () => ({
 					// (Asked for twice, the list and its tail: the list is first)
 					useInfiniteQuery: (_input: unknown, options: {enabled?: boolean}) => {
 						fixtures.listOptions ??= options
-						return {data: undefined, hasNextPage: false, isFetchingNextPage: false, isLoading: false}
+						return {data: fixtures.listData, hasNextPage: false, isFetchingNextPage: false, isLoading: false}
 					},
 				},
 			},
@@ -53,13 +55,15 @@ describe('useItems and Hidden', () => {
 
 	afterEach(() => {
 		container.remove()
+		fixtures.listData = undefined
 	})
 
+	let list: ReturnType<typeof useItems> | undefined
 	const enabledFor = (filter: ItemFilter, unlocked: boolean) => {
 		fixtures.listOptions = undefined
 		fixtures.hiddenUnlocked = unlocked
 		function Probe() {
-			useItems(filter)
+			list = useItems(filter)
 			return null
 		}
 		root = createRoot(container)
@@ -82,5 +86,17 @@ describe('useItems and Hidden', () => {
 		expect(enabledFor({hidden: true}, true)).toBe(true)
 		// Every other list is asked for either way
 		expect(enabledFor({favorite: true}, false)).toBe(true)
+	})
+
+	test('shows nothing of Hidden once it is locked again', () => {
+		// A query that is no longer asked for still holds what it last read
+		fixtures.listData = {pages: [{items: [{id: 'a'}, {id: 'b'}], total: 2}]}
+		enabledFor({hidden: true}, true)
+		expect(list).toMatchObject({items: [{id: 'a'}, {id: 'b'}], total: 2})
+		enabledFor({hidden: true}, false)
+		expect(list).toMatchObject({items: [], total: undefined})
+		// Any other list is shown either way
+		enabledFor({favorite: true}, false)
+		expect(list).toMatchObject({items: [{id: 'a'}, {id: 'b'}], total: 2})
 	})
 })
