@@ -40,6 +40,15 @@ export function SelectionActions() {
 
 	// On a phone even Done is a glyph: the count would be crowded out
 	const phone = breakpoint === 'sm'
+	// Nothing in a backup can be acted on from here (Rewind brings it back itself)
+	const isReadOnly = useIsFilesReadOnly()
+	if (isReadOnly) {
+		return (
+			<PillButton icon={Check} onClick={() => setIsSelecting(false)}>
+				{t('done')}
+			</PillButton>
+		)
+	}
 	return (
 		<>
 			{/* The same glyphs whether or not anything is selected yet, so the pill

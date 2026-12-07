@@ -1546,17 +1546,19 @@ html[data-overlay-scrollbars] *::-webkit-scrollbar {
 	--umbrel-files-fade-top: 20px;
 }
 
-/* Embedded in Rewind the listing keeps its card, and fades into its bottom
-   edge. The extra stop drops most of the visibility by 60% into the ramp so
-   the last ~40% is close to fully faded */
+/* Embedded in Rewind the listing keeps its card, and the restore pill floats
+   over its foot. Rows dissolve before they reach the pill, so none is ever
+   cut off behind it: the ramp ends at the pill's top edge (it sits 12px to
+   about 48px above the card's bottom), and the extra stop drops most of the
+   visibility early so the last of the ramp is close to fully faded */
 .umbrel-files-fade-scroller.embedded > div > div {
 	mask-image: linear-gradient(
 		to bottom,
 		transparent 0,
 		red var(--umbrel-files-fade-top, 0px),
-		red calc(100% - 48px),
-		rgb(255 0 0 / 0.25) calc(100% - 20px),
-		transparent 100%
+		red calc(100% - 100px),
+		rgb(255 0 0 / 0.25) calc(100% - 68px),
+		transparent calc(100% - 50px)
 	);
 }
 .umbrel-files-fade-scroller.embedded.scrolled > div > div {
@@ -2040,6 +2042,35 @@ body:has(.umbrel-photos-map) .umbrel-photos-actions .settings-edge-material {
 	overflow: initial;
 	overflow-x: hidden; /* for older browsers, though top and bottom of text in `tight-inter-trim` is going to be clipped at the top and bottom */
 	overflow-x: clip;
+}
+
+/* Rewind's header keeps its close button in the corner toasts come in at.
+   While it is open they come in below the header, and glide there and back
+   if one is on show as Rewind opens or leaves. */
+[data-sonner-toaster] {
+	transition: top 300ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+html[data-rewind-open] [data-sonner-toaster][data-y-position='top'] {
+	--offset-top: 88px !important;
+	--mobile-offset-top: calc(var(--safe-top, 0px) + 72px) !important;
+}
+
+/* Rewind covers the screen, yet the browser keeps the desktop under it drawn:
+   on a 4K screen some 270 MB of layers. With Rewind's own stack of windows
+   that is more than a browser will hold, and it gives up drawing the window
+   in front. Once Rewind has faded in, what is behind it is not drawn at all.
+   Notifications are: they come in over Rewind. */
+html[data-rewind-open='settled'] #root {
+	visibility: hidden;
+}
+html[data-rewind-open='settled'] #root [data-sonner-toaster] {
+	visibility: visible;
+}
+/* Icons of one kind share the ids of their definitions, so one drawn in Rewind
+   may be clipped by the clip path of its twin on the desktop. A hidden clip
+   path clips everything away: what is inside a definition stays as it is. */
+html[data-rewind-open='settled'] #root :is(clipPath, mask, pattern, marker) * {
+	visibility: visible;
 }
 
 /* Fixes action button not aligning to the right when content is too short */
@@ -2601,5 +2632,51 @@ body:has(.umbrel-photos-map) .umbrel-photos-actions .settings-edge-material {
 	100% {
 		transform: translateY(17px) scaleY(0.45);
 		opacity: 0;
+	}
+}
+
+/* ── Rewind ──────────────────────────────────────────────────────────────
+   Rewind arrives and leaves as one fade. What moves inside it (the window
+   stepping back, the cards fanning out) is driven from the component. */
+.umbrel-rewind-fade[data-state='open'] {
+	animation: umbrel-rewind-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.umbrel-rewind-fade[data-state='closed'] {
+	animation: umbrel-rewind-out 180ms ease-in both;
+}
+@keyframes umbrel-rewind-in {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes umbrel-rewind-out {
+	to {
+		opacity: 0;
+	}
+}
+
+/* While a backup is being opened, a thread of light runs along the top of
+   the window. One element, moved by transform alone. */
+.umbrel-rewind-opening::after {
+	position: absolute;
+	animation: umbrel-rewind-opening 1.15s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+	inset: 0;
+	background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.85), transparent);
+	width: 40%;
+	content: '';
+}
+@keyframes umbrel-rewind-opening {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(250%);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.umbrel-rewind-opening::after {
+		opacity: 0.4;
+		animation: none;
+		width: 100%;
 	}
 }

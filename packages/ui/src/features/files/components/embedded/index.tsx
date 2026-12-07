@@ -59,7 +59,9 @@ export function EmbeddedFiles({
 						: undefined,
 			}}
 		>
-			<div className={['grid grid-cols-1 lg:grid-cols-[224px_1fr]', className].join(' ')}>
+			<div
+				className={['grid min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)] lg:grid-cols-[224px_1fr]', className].join(' ')}
+			>
 				{/* We still render viewer so you can see past files easily (read-only safe) */}
 				<FileViewer />
 				{isMobile ? (
@@ -71,9 +73,9 @@ export function EmbeddedFiles({
 						<Sidebar className='min-h-0 flex-1' />
 					</MobileSidebarWrapper>
 				) : (
-					<Sidebar className='h-[calc(100vh-300px)]' />
+					<Sidebar className='h-full min-h-0' />
 				)}
-				<div className='flex flex-col gap-3 lg:gap-6'>
+				<div className='flex min-h-0 min-w-0 flex-col gap-3 lg:gap-6'>
 					<ActionsBarProvider>
 						{/* Mobile-only sidebar toggle */}
 						{isMobile ? (

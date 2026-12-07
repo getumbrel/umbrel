@@ -1,54 +1,116 @@
-import {useEffect, useMemo, useState} from 'react'
+import {startTransition, useCallback, useEffect, useMemo, useRef, useState} from 'react'
 
 import {useBackups, useMountBackup, useRepositoryBackups, useUnmountBackup} from '@/features/backups/hooks/use-backups'
 import type {Backup, BackupRepository} from '@/features/backups/hooks/use-backups'
+import {useIsMember} from '@/features/files/hooks/use-home-path'
 import {useFilesStore} from '@/features/files/store/use-files-store'
-import {useLanguage} from '@/hooks/use-language'
 import {trpcReact} from '@/trpc/trpc'
 
-type ViewState = 'preflight' | 'browsing' | 'switching-snapshot' | 'restoring'
+export type RewindBackup = {id: string; time: number}
 
-export function useRewind({overlayOpen, repoOpen}: {overlayOpen: boolean; repoOpen: boolean}) {
-	const [languageCode] = useLanguage()
-	const [view, setView] = useState<ViewState>('preflight')
-	const [mountedDir, setMountedDir] = useState<string | null>(null)
+// How long the playhead rests on a backup before it is opened. Stepping or
+// dragging past a dozen backups then opens only the one that is stopped on.
+const SETTLE_MS = 260
+
+// Backups opened in this visit stay open, so going back to one is instant.
+// Each is a mounted filesystem on the device, so only a few are kept.
+const MAX_OPEN_BACKUPS = 3
+
+// Once a backup has been on screen this long, the one before it is opened
+// too, unseen: the next step back in time is then there the moment it is taken
+const PREWARM_MS = 900
+
+// How long a backup's folder may take to list before the backup is shown anyway
+const PREPARE_MS = 1500
+
+// Resolves when the work does, or after a moment, whichever is first; never rejects
+const ready = (work: Promise<unknown> | undefined) =>
+	work
+		? Promise.race([work.catch(() => {}), new Promise((resolve) => setTimeout(resolve, PREPARE_MS))])
+		: Promise.resolve()
+
+export function useRewind({
+	overlayOpen,
+	repoOpen,
+	prepare,
+	onOpenFailed,
+}: {
+	overlayOpen: boolean
+	repoOpen: boolean
+	// Gets a just-opened backup ready to be looked at (its folder's listing
+	// fetched), so the files on screen change in one step, never through a blank
+	prepare?: (dir: string) => Promise<unknown>
+	// The backup the playhead rests on could not be opened
+	onOpenFailed?: (error: unknown) => void
+}) {
 	const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null)
-	const [selectedBackupId, setSelectedBackupId] = useState<string>('current')
 	const [pendingRepoId, setPendingRepoId] = useState<string | null>(null)
 
-	const {repositories: repositoriesRaw} = useBackups({repositoriesEnabled: repoOpen || overlayOpen})
+	// Where the playhead is. It moves the moment it is asked to.
+	const [selectedBackupId, setSelectedBackupId] = useState<string>('current')
+	// The backup whose files are on screen. It follows the playhead once that
+	// backup has been opened.
+	const [shown, setShown] = useState<{id: string; dir: string | null}>({id: 'current', dir: null})
+	const shownRef = useRef(shown)
+	shownRef.current = shown
+	const selectedRef = useRef(selectedBackupId)
+	selectedRef.current = selectedBackupId
+
+	// Backup id → the directory it is mounted in, least recently used first
+	const openBackups = useRef(new Map<string, string>())
+	// Backups on their way to being opened, so no backup is opened twice at once
+	const opening = useRef(new Map<string, Promise<string>>())
+	const request = useRef(0)
+	// Rewind has been left: a backup that finishes opening after that is closed again
+	const closed = useRef(false)
+	const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+	const prewarmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+	const prepareRef = useRef(prepare)
+	prepareRef.current = prepare
+	const onOpenFailedRef = useRef(onOpenFailed)
+	onOpenFailedRef.current = onOpenFailed
+
+	// Known before Rewind is asked for, so it can open without a question when
+	// there is only one place the backups could be. Members have no Rewind.
+	const isMember = useIsMember()
+	const {repositories: repositoriesRaw} = useBackups({repositoriesEnabled: !isMember})
 	const listBackupsQ = useRepositoryBackups(selectedRepoId || undefined, {
 		enabled: overlayOpen && !!selectedRepoId,
 		staleTime: 10_000,
 	})
-	const {mountBackup} = useMountBackup()
-	const {unmountBackup} = useUnmountBackup()
+	const {mutateAsync: mountNow} = useMountBackup()
+	const {unmountBackup: unmountNow} = useUnmountBackup()
+	// The hooks hand back new functions on every render. Everything below goes
+	// through this, so a render never restarts a timer that is counting down.
+	const device = useRef({mountNow, unmountNow})
+	device.current = {mountNow, unmountNow}
+	// Unmounts on their way. No backup is opened until they are through: it could
+	// be found still mounted, and be gone a moment later.
+	const unmounting = useRef(new Set<Promise<void>>())
+	const unmountBackup = useCallback((dir: string) => {
+		const done = device.current.unmountNow(dir).finally(() => unmounting.current.delete(done))
+		unmounting.current.add(done)
+		return done
+	}, [])
 	const utils = trpcReact.useUtils()
 	const selectedItems = useFilesStore((s) => s.selectedItems)
 	const resetInteractionState = useFilesStore((s) => s.resetInteractionState)
 
-	// repos/backups
 	const repositories = useMemo(() => (repositoriesRaw as BackupRepository[]) || [], [repositoriesRaw])
-	const backupsRaw = useMemo(() => (listBackupsQ.data as Backup[]) || [], [listBackupsQ.data])
-	const backupsLoading = listBackupsQ.isLoading
-	const backupsForTimeline = useMemo(() => {
+	// While another location's list is fetched the query stands in the last
+	// one's. That is not this location's history, so it counts as still loading.
+	const listed = listBackupsQ.isPlaceholderData ? undefined : (listBackupsQ.data as Backup[] | undefined)
+	const backupsRaw = useMemo(() => listed || [], [listed])
+	const backupsLoading = listBackupsQ.isLoading || listBackupsQ.isPlaceholderData
+	const backups = useMemo<RewindBackup[]>(() => {
 		const items = backupsRaw.map((b) => ({id: b.id as string, time: b.time as number})).sort((a, b) => a.time - b.time)
 		return [...items, {id: 'current', time: Date.now()}]
 	}, [backupsRaw])
-	const activeIndex = useMemo(
-		() => backupsForTimeline.findIndex((b) => b.id === selectedBackupId),
-		[backupsForTimeline, selectedBackupId],
-	)
-	const earliestDateLabel = useMemo(() => {
-		if (!backupsRaw.length) return null
-		return new Date(backupsRaw[0].time).toLocaleDateString(languageCode, {
-			year: 'numeric',
-			month: 'short',
-			day: 'numeric',
-		})
-	}, [backupsRaw, languageCode])
+	const selectedIndex = useMemo(() => {
+		const index = backups.findIndex((b) => b.id === selectedBackupId)
+		return index === -1 ? backups.length - 1 : index
+	}, [backups, selectedBackupId])
 
-	// preflight dialog auto-select
 	useEffect(() => {
 		if ((overlayOpen || repoOpen) && !selectedRepoId) {
 			const first = repositories[0]
@@ -63,117 +125,184 @@ export function useRewind({overlayOpen, repoOpen}: {overlayOpen: boolean; repoOp
 		}
 	}, [repoOpen, pendingRepoId, repositories])
 
-	// TODO: check if we still need this logic after we make the umbreld kopia queue change
-	/**
-	 * Attempt to detect if the requested snapshot is ALREADY mounted from a previous session
-	 * and can be reused without calling the backend again.
-	 *
-	 * How it works:
-	 * - The backend names mount directories using the snapshot's ISO time string
-	 *   (e.g., 2025-09-17T04:51:51.039Z)
-	 * - Given a backup id, we find its time and derive the expected directory name
-	 * - We then probe `/Backups/<dir>/Home` via files.list; if it succeeds, the bind mounts exist
-	 * - Returns that directory name on success, or null if not mounted
-	 */
-	const getExistingMountedDirForSnapshot = async (targetId: string): Promise<string | null> => {
-		const match = (backupsRaw as any[]).find((b) => b.id === targetId)
-		if (!match) return null
-		const directoryName = new Date(match.time).toISOString()
-		try {
-			await utils.files.list.fetch({
-				path: `/Backups/${directoryName}/Home`,
-				limit: 1,
-				sortBy: 'name',
-				sortOrder: 'ascending',
-			} as any)
-			return directoryName
-		} catch {
-			return null
+	// A backup left mounted by an earlier visit (a closed tab, a reload) is
+	// reused: its directory is named after the backup's time.
+	const findLeftoverMount = useCallback(
+		async (targetId: string): Promise<string | null> => {
+			const match = backupsRaw.find((b) => b.id === targetId)
+			if (!match) return null
+			const directoryName = new Date(match.time).toISOString()
+			try {
+				// Asked of the device each time: a mount seen a moment ago may be gone
+				await utils.files.list.fetch({path: `/Backups/${directoryName}/Home`, limit: 1}, {staleTime: 0})
+				return directoryName
+			} catch {
+				return null
+			}
+		},
+		[backupsRaw, utils],
+	)
+
+	const closeLeastRecent = useCallback(() => {
+		const open = openBackups.current
+		for (const [id, dir] of open) {
+			if (open.size <= MAX_OPEN_BACKUPS) break
+			if (id === shownRef.current.id || id === selectedRef.current) continue
+			open.delete(id)
+			// Two ids never share a mount on a real device, but nothing here relies on that
+			if (![...open.values()].includes(dir)) void unmountBackup(dir)
 		}
-	}
+	}, [unmountBackup])
 
-	const unmountIfNeeded = async () => {
-		if (!mountedDir) return
-		await unmountBackup(mountedDir)
-		// No try/catch needed here since useUnmountBackup handles errors silently
-		// We only clear mountedDir on successful unmount
-		// If unmount fails, the new mount still succeeds, so user sees the selected snapshot
-		setMountedDir(null)
-	}
+	// Opens a backup once, however many ask for it while it is on its way
+	const mount = useCallback(
+		(targetId: string) => {
+			const pending = opening.current.get(targetId)
+			if (pending) return pending
+			const promise = (async () => {
+				await Promise.all(unmounting.current)
+				const leftover = await findLeftoverMount(targetId)
+				if (leftover) return leftover
+				return (await device.current.mountNow({backupId: targetId})) as string
+			})().finally(() => opening.current.delete(targetId))
+			opening.current.set(targetId, promise)
+			return promise
+		},
+		[findLeftoverMount],
+	)
 
-	const selectSnapshot = async (targetId: string) => {
-		// We intentionally clear interaction state when switching snapshots.
-		// This avoids carrying over selection or an open viewer from a previous snapshot into the next one
+	const open = useCallback(
+		async (targetId: string, token: number) => {
+			if (targetId === 'current') {
+				startTransition(() => setShown({id: 'current', dir: null}))
+				return
+			}
+			let dir = openBackups.current.get(targetId)
+			if (dir) openBackups.current.delete(targetId)
+			else dir = await mount(targetId)
+			// Rewind was closed while this backup was being opened
+			if (closed.current) return void unmountBackup(dir)
+			openBackups.current.set(targetId, dir)
+			// Its folder is read before it is shown. The wait is bounded: a folder
+			// that is slow to list shows its own loading instead.
+			if (token === request.current) await ready(prepareRef.current?.(dir))
+			// The playhead has moved on: the backup stays open for a way back, unseen.
+			// The files are drawn as a transition, in slices between frames: the
+			// cards behind them are mid-turn, and must not be held up.
+			if (token === request.current) startTransition(() => setShown({id: targetId, dir}))
+			closeLeastRecent()
+		},
+		[closeLeastRecent, mount, unmountBackup],
+	)
+
+	// With a backup on screen, the one before it is made ready
+	useEffect(() => {
+		clearTimeout(prewarmTimer.current)
+		// Only while the playhead rests on what is on screen: on its way elsewhere, that comes first
+		if (!overlayOpen || shown.id === 'current' || selectedBackupId !== shown.id) return
+		const index = backups.findIndex((b) => b.id === shown.id)
+		const before = index > 0 ? backups[index - 1] : undefined
+		if (!before || openBackups.current.has(before.id)) return
+		prewarmTimer.current = setTimeout(() => {
+			mount(before.id)
+				.then((dir) => {
+					if (closed.current) return void unmountBackup(dir)
+					if (openBackups.current.has(before.id)) return
+					openBackups.current.set(before.id, dir)
+					closeLeastRecent()
+					void prepareRef.current?.(dir)
+				})
+				// A backup opened ahead of time fails without a word: nobody asked for it
+				.catch(() => {})
+		}, PREWARM_MS)
+		return () => clearTimeout(prewarmTimer.current)
+	}, [backups, closeLeastRecent, mount, overlayOpen, selectedBackupId, shown.id, unmountBackup])
+
+	// Moves the playhead now, and opens the backup once the playhead rests
+	const selectSnapshot = useCallback(
+		(targetId: string, {now = false, hold = false}: {now?: boolean; hold?: boolean} = {}) => {
+			closed.current = false
+			// What was selected is let go as the playhead leaves the backup it was
+			// selected in, once: not again for every backup passed on the way
+			const leaving = selectedRef.current === shownRef.current.id && targetId !== shownRef.current.id
+			if (leaving) resetInteractionState()
+			selectedRef.current = targetId
+			setSelectedBackupId(targetId)
+			const token = ++request.current
+			clearTimeout(settleTimer.current)
+			// While the playhead is held (dragged), nothing is opened: only where it is let go
+			if (targetId === shownRef.current.id || hold) return
+			const instant = now || targetId === 'current' || openBackups.current.has(targetId)
+			settleTimer.current = setTimeout(
+				() => {
+					open(targetId, token).catch((error) => {
+						// The playhead has moved on: nobody is waiting for this backup any more
+						if (token !== request.current) return
+						// It goes back to what is on screen, and the failure is said
+						setSelectedBackupId(shownRef.current.id)
+						onOpenFailedRef.current?.(error)
+					})
+				},
+				instant ? 0 : SETTLE_MS,
+			)
+		},
+		[open, resetInteractionState],
+	)
+
+	const closeAll = useCallback(async () => {
+		closed.current = true
+		clearTimeout(settleTimer.current)
+		clearTimeout(prewarmTimer.current)
+		request.current++
+		const dirs = new Set(openBackups.current.values())
+		openBackups.current.clear()
+		setShown({id: 'current', dir: null})
+		setSelectedBackupId('current')
+		// What was selected or open in a backup goes with it
 		resetInteractionState()
+		await Promise.all([...dirs].map((dir) => unmountBackup(dir)))
+	}, [resetInteractionState, unmountBackup])
 
-		// Store previous selection for potential revert if the mount fails
-		const previousBackupId = selectedBackupId
+	// Leaving Files with Rewind open leaves no backup mounted behind
+	useEffect(() => () => void closeAll(), [closeAll])
 
-		// We start animation immediately for visual feedback
-		setSelectedBackupId(targetId)
-		setView('switching-snapshot')
+	// A backup that is no longer in the list (pruned while Rewind was open) cannot be looked at
+	useEffect(() => {
+		if (selectedBackupId !== 'current' && !backups.some((b) => b.id === selectedBackupId)) selectSnapshot('current')
+	}, [backups, selectedBackupId, selectSnapshot])
 
-		try {
-			// If this snapshot already has a leftover mount, reuse it
-			if (targetId !== 'current') {
-				const existingDir = await getExistingMountedDirForSnapshot(targetId)
-				if (existingDir) {
-					setMountedDir(existingDir)
-					setView('browsing')
-					return
-				}
-			}
-
-			await unmountIfNeeded()
-			if (targetId !== 'current') {
-				const dir = await mountBackup(targetId)
-				setMountedDir(dir)
-			}
-			setView('browsing')
-		} catch {
-			// Error toasts are handled in the hooks
-			// Revert the animation by going back to previous backup
-			setSelectedBackupId(previousBackupId)
-			setView('browsing')
-		}
-	}
+	const mountedDir = shown.dir
+	const isOpening = selectedBackupId !== shown.id
 
 	const canRecover = useMemo(() => {
-		if (!mountedDir) return false
-		if (selectedBackupId === 'current') return false
+		if (!mountedDir || isOpening) return false
 		if (!selectedItems.length) return false
 		const baseHome = `/Backups/${mountedDir}/Home`
 		const baseApps = `/Backups/${mountedDir}/Apps`
 		return selectedItems.every((i) => i.path.startsWith(baseHome) || i.path.startsWith(baseApps))
-	}, [mountedDir, selectedBackupId, selectedItems])
+	}, [mountedDir, isOpening, selectedItems])
 
 	return {
-		// view
-		view,
-		setView,
-
-		// entities
 		repositories,
 		// Until the list arrives, repositories is empty without meaning there are none
 		repositoriesLoaded: repositoriesRaw !== undefined,
 		backupsRaw,
 		backupsLoading,
-		backupsForTimeline,
-		activeIndex,
-		earliestDateLabel,
+		backups,
 
-		// selection
 		selectedRepoId,
 		setSelectedRepoId,
 		pendingRepoId,
 		setPendingRepoId,
-		selectedBackupId,
-		setSelectedBackupId,
 
-		// mounting
+		selectedBackupId,
+		selectedIndex,
+		shownBackupId: shown.id,
+		isOpening,
+
 		mountedDir,
 		selectSnapshot,
-		unmountIfNeeded,
+		closeAll,
 
 		canRecover,
 	}

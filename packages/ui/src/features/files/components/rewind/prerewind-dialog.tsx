@@ -5,11 +5,12 @@ import {useNavigate} from 'react-router-dom'
 
 import {Button} from '@/components/ui/button'
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle} from '@/components/ui/dialog'
-import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
+import {DropdownMenu, DropdownMenuContent, DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
 import {BackupDeviceIcon} from '@/features/backups/components/backup-device-icon'
 import {useDescribeBackupLocation} from '@/features/backups/hooks/use-describe-backup-location'
 import {isRepoConnected} from '@/features/backups/utils/backup-location-helpers'
 import {RewindIcon} from '@/features/files/assets/rewind-icon'
+import {LocationMenuItems} from '@/features/files/components/rewind/location-menu-items'
 import {useExternalStorage} from '@/features/files/hooks/use-external-storage'
 import {useNetworkStorage} from '@/features/files/hooks/use-network-storage'
 import {formatFilesystemDate} from '@/features/files/utils/format-filesystem-date'
@@ -129,53 +130,15 @@ export function PreRewindDialog({
 								</DropdownMenuTrigger>
 								<DropdownMenuContent
 									align='start'
-									className='z-[60] w-[var(--radix-dropdown-menu-trigger-width)] max-w-[92vw] rounded-xl p-1'
+									className='z-[60] w-[var(--radix-dropdown-menu-trigger-width)] max-w-[92vw]'
 									data-ft-repo-popover
 								>
-									<div className='space-y-1'>
-										{list.map((r) => {
-											const p = r.path || ''
-											const sel = r.id === activeId
-											const connected = Boolean(connectedById.get(r.id))
-											const icon = p ? (
-												<BackupDeviceIcon path={p} connected={connected} className='size-8' />
-											) : (
-												<Server className='size-8 opacity-80' />
-											)
-											return (
-												<DropdownMenuItem
-													key={r.id}
-													className={[
-														'w-full px-2 py-1.5',
-														sel ? 'border border-brand bg-brand/15' : 'border border-transparent hover:bg-white/10',
-														!connected ? 'opacity-60' : '',
-													].join(' ')}
-													onClick={() => {
-														setPendingRepoId(r.id)
-													}}
-												>
-													<span className='flex min-w-0 items-center gap-3'>
-														{icon}
-														<span className='min-w-0 truncate'>
-															<span className='block text-sm font-medium'>{makeName(p)}</span>
-															<span className='block text-11 text-white/60'>{makeLastBackupText(r.lastBackup)}</span>
-															{!connected ? (
-																<span className='inline-flex items-center gap-1 text-11 text-white/60'>
-																	{t('backups-configure.not-connected')}
-																	<span
-																		className='grid size-3 place-items-center rounded-full'
-																		style={{backgroundColor: '#DF1F1F3D'}}
-																	>
-																		<span className='size-1.5 rounded-full' style={{backgroundColor: '#DF1F1F'}} />
-																	</span>
-																</span>
-															) : null}
-														</span>
-													</span>
-												</DropdownMenuItem>
-											)
-										})}
-									</div>
+									<LocationMenuItems
+										repositories={list}
+										isConnected={(id) => Boolean(connectedById.get(id))}
+										selectedId={activeId}
+										onSelect={setPendingRepoId}
+									/>
 								</DropdownMenuContent>
 							</DropdownMenu>
 						</>
