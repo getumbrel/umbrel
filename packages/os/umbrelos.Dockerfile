@@ -312,7 +312,8 @@ RUN set -e; \
 #
 # NVIDIA ships nvidia-smi in nvidia-driver-cuda, which also enables
 # nvidia-persistenced. Every amd64 image carries the driver whether or not an
-# NVIDIA GPU is present, so leave the daemon disabled.
+# NVIDIA GPU is present, and the daemon fails without one, so don't start it at
+# boot. A udev rule in the overlay starts it when the driver takes a GPU.
 #
 # NVIDIA's nvidia_drm module claims the same PCI IDs as nvidia, so udev would
 # autoload it with modesetting on and give NVIDIA GPUs a /dev/dri card and render

@@ -1,0 +1,9 @@
+# An NVIDIA GPU that no process has open is left in its power-on state. An idle
+# RTX 3060 draws about 34 W there with its fan spinning, against 7 W with the
+# fan stopped once something holds it open. NVIDIA's persistence daemon exists
+# to hold GPUs open, but it reads the list of GPUs once when it starts and fails
+# when there are none, so it can't simply be enabled at boot. Have each GPU the
+# NVIDIA driver has taken want the daemon instead: it starts when the first
+# one appears, at boot or when an eGPU is plugged in, and never on a device
+# without one.
+SUBSYSTEM=="pci", DRIVER=="nvidia", TAG+="systemd", ENV{SYSTEMD_WANTS}+="nvidia-persistenced.service"
