@@ -73,6 +73,55 @@ export function kopiaCacheSizeFlagsForInodes(totalInodes: number) {
 	]
 }
 
+const GIB = 1024 ** 3
+
+// The oldest snapshots are removed once free space on the backup location drops
+// below this, and removal carries on until it is back above the target. The gap
+// between the two stops pruning from running on every backup.
+const PRUNE_TRIGGER_MIN_BYTES = 5 * GIB
+const PRUNE_TARGET_MIN_BYTES = 10 * GIB
+const PRUNE_TRIGGER_FRACTION = 0.05
+const PRUNE_TARGET_FRACTION = 0.1
+const PRUNE_MAX_WAVES = 5
+
+export type RepositoryVolume = {capacity: number; available: number}
+
+// A network share reports a capacity of zero, or an available larger than the
+// capacity, when the server is confused. Pruning on those numbers would delete
+// history for no reason, so they are treated as unknown.
+export function hasKnownVolume({capacity, available}: RepositoryVolume) {
+	if (![capacity, available].every((value) => Number.isFinite(value))) return false
+	return capacity > 0 && available >= 0 && available <= capacity
+}
+
+export function pruneTriggerBytes(capacity: number) {
+	return Math.max(PRUNE_TRIGGER_MIN_BYTES, capacity * PRUNE_TRIGGER_FRACTION)
+}
+
+export function pruneTargetBytes(capacity: number) {
+	return Math.max(PRUNE_TARGET_MIN_BYTES, capacity * PRUNE_TARGET_FRACTION)
+}
+
+// How many of the oldest snapshots to remove in one wave, given how many bytes
+// are needed. Snapshots are oldest first, and the newest `keepNewest` are never
+// counted. Space is only reclaimed once kopia maintenance runs, and less of it
+// than the sum of the snapshot sizes is reclaimed when snapshots share data, so
+// a wave removes at most half of what it could and repeated waves converge.
+export function snapshotsToDeleteInWave(snapshots: {size: number}[], neededBytes: number, keepNewest = 1) {
+	const deletable = Math.max(0, snapshots.length - keepNewest)
+	if (deletable === 0 || neededBytes <= 0) return 0
+
+	const mostInOneWave = Math.max(1, Math.ceil(deletable / 2))
+	let count = 0
+	let estimated = 0
+	while (count < deletable && count < mostInOneWave && estimated < neededBytes) {
+		estimated += Math.max(0, snapshots[count].size)
+		count++
+	}
+
+	return count
+}
+
 export default class Backups {
 	#umbreld: Umbreld
 	logger: Umbreld['logger']
@@ -621,6 +670,88 @@ export default class Backups {
 		return {used, capacity, available}
 	}
 
+	// Every snapshot in a repository, oldest first. Unlike listBackups() the
+	// source is kept, so pruning can leave alone snapshots this device did not
+	// make, and the id is kopia's own.
+	private async listSnapshots(repositoryId: string) {
+		const repository = await this.getRepository(repositoryId)
+		const snapshots = await this.repository(repository.id, ['snapshot', 'list', '--json'])
+
+		const parsed = JSON.parse(snapshots.stdout) as Array<{
+			id: string
+			startTime: string
+			stats?: {totalSize?: string | number}
+			source?: {host: string; userName: string; path: string}
+		}>
+		return parsed.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime())
+	}
+
+	// Just the capacity and free space of the backup location, without the
+	// content stats getRepositorySize() also gathers for the UI.
+	private async getRepositoryVolume(repositoryId: string): Promise<RepositoryVolume> {
+		const repository = await this.getRepository(repositoryId)
+		const status = await this.repository(repository.id, ['repository', 'status', '--json'])
+		const {capacity, available} = JSON.parse(status.stdout).volume as RepositoryVolume
+		return {capacity, available}
+	}
+
+	// Remove the oldest snapshots, and reclaim their space, when the backup
+	// location is running low. Returns 'insufficient' when even the most recent
+	// snapshot does not fit, so the caller can say so instead of trying to back
+	// up forever into a destination that is too small.
+	private async ensureFreeSpace(repositoryId: string): Promise<'ok' | 'pruned' | 'insufficient'> {
+		const repository = await this.getRepository(repositoryId)
+
+		let volume = await this.getRepositoryVolume(repository.id)
+		if (!hasKnownVolume(volume)) {
+			this.logger.log(`Not pruning ${repository.path}: its free space cannot be read`)
+			return 'ok'
+		}
+		if (volume.available >= pruneTriggerBytes(volume.capacity)) return 'ok'
+
+		// A repository that was connected to rather than created can hold
+		// snapshots of another machine. Only this device's are ever removed, and
+		// one that holds none of them is not ours to touch.
+		const snapshots = (await this.listSnapshots(repository.id)).filter(
+			(snapshot) => snapshot.source?.host === 'umbrel' && snapshot.source?.path === this.#umbreld.dataDirectory,
+		)
+		if (snapshots.length === 0) {
+			this.logger.log(`Not pruning ${repository.path}: it holds no backups from this device`)
+			return 'ok'
+		}
+		if (snapshots.length === 1) return 'insufficient'
+
+		this.logger.log(
+			`${repository.path} is low on space (${prettyBytes(volume.available)} free). Removing its oldest backups`,
+		)
+
+		for (let wave = 0; wave < PRUNE_MAX_WAVES; wave++) {
+			const target = pruneTargetBytes(volume.capacity)
+			const sized = snapshots.map((snapshot) => ({size: Number(snapshot.stats?.totalSize ?? 0)}))
+			const count = snapshotsToDeleteInWave(sized, target - volume.available)
+			if (count === 0) break
+
+			const oldest = snapshots.splice(0, count)
+			this.logger.log(`Removing ${oldest.length} backup(s) from ${repository.path}`)
+			for (const snapshot of oldest) {
+				await this.repository(repository.id, ['snapshot', 'delete', snapshot.id, '--delete'])
+			}
+
+			// Deleting a snapshot frees nothing until maintenance drops the data
+			// that no snapshot refers to any more. It failing is not fatal: the
+			// maintenance kopia runs after the next backup reclaims it too.
+			await this.repository(repository.id, ['maintenance', 'run', '--full']).catch((error) =>
+				this.logger.error(`Error running maintenance for ${repository.path}`, error),
+			)
+
+			volume = await this.getRepositoryVolume(repository.id)
+			if (!hasKnownVolume(volume)) return 'pruned'
+			if (volume.available >= target) return 'pruned'
+		}
+
+		return volume.available >= pruneTriggerBytes(volume.capacity) ? 'pruned' : 'insufficient'
+	}
+
 	async prepareUmbrelDatabaseBackup() {
 		await fse.remove(this.umbrelDatabaseBackupDirectory)
 		await fse.ensureDir(this.umbrelDatabaseBackupDirectory)
@@ -725,6 +856,19 @@ export default class Backups {
 		// Ensure we have the latest ignore file before backing up
 		this.logger.verbose(`Ensuring ignore file is up to date`)
 		await this.createIgnoreFile()
+
+		// Free up room on the backup location before anything is staged, so a
+		// destination that is nearly full does not fail the backup after pausing
+		// every machine for nothing.
+		const spaceStatus = await this.ensureFreeSpace(repository.id).catch((error) => {
+			// A destination whose free space cannot be read is left alone: better a
+			// backup that fails than history deleted on numbers we do not trust.
+			this.logger.error(`Error checking free space for ${repository.path}`, error)
+			return 'ok' as const
+		})
+		if (spaceStatus === 'insufficient') {
+			throw new Error('[not-enough-space] Even the most recent backup does not fit on the backup location')
+		}
 
 		// Initialize progress tracking
 		const backupProgress: BackupProgress = {repositoryId, percent: 0}
@@ -946,11 +1090,8 @@ export default class Backups {
 		const repository = await this.getRepository(repositoryId)
 		this.logger.log(`Listing backups for ${repository.path}`)
 
-		// Dump all snapshots in JSON format
-		const snapshots = await this.repository(repository.id, ['snapshot', 'list', '--json'])
-
-		// Parse the JSON output
-		const snapshotsParsed = JSON.parse(snapshots.stdout)
+		// Snapshot output is oldest first, with kopia's own ids
+		const snapshotsParsed = await this.listSnapshots(repository.id)
 
 		// Create typed backup object from snapshot output with composite IDs
 		const backups: Backup[] = []
@@ -958,12 +1099,11 @@ export default class Backups {
 			backups.push({
 				id: `${repositoryId}:${snapshot.id}`,
 				time: new Date(snapshot.startTime).getTime(),
-				size: Number(snapshot.stats.totalSize),
+				size: Number(snapshot.stats?.totalSize ?? 0),
 			})
 		}
 
-		// Sort by time ascending
-		return backups.sort((a, b) => a.time - b.time)
+		return backups
 	}
 
 	// List all backups
