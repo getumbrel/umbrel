@@ -12,9 +12,9 @@ import {cn} from '@/lib/utils'
 import {lanePillSurfaceClass, lanePillTypeClass} from '@/modules/floating-island/pill'
 import {formatNumberI18n} from '@/utils/number'
 
-// Whether Files is holding something to paste, and is on screen to paste it into
+// Whether Files is holding something it hasn't pasted yet, and is on screen to paste it into
 export function useShowClipboardIsland() {
-	const hasItems = useFilesStore((state) => state.clipboardItems.length > 0)
+	const hasItems = useFilesStore((state) => state.clipboardItems.length > 0 && !state.clipboardPasted)
 	const {pathname} = useLocation()
 	return hasItems && (pathname === BASE_ROUTE_PATH || pathname.startsWith(`${BASE_ROUTE_PATH}/`))
 }
@@ -24,7 +24,10 @@ export function useShowClipboardIsland() {
 // phone pasting was three taps into a menu. Now the island says what is held,
 // follows from folder to folder, and one tap puts it in the folder on screen.
 // Where nothing can be pasted (a search's results, a read-only folder) it
-// waits, dimmed, for a folder that can take it. The × lets go of it.
+// waits, dimmed, for a folder that can take it. The × lets go of it. A paste
+// from anywhere (the island, a menu, the keyboard) is its answer, and it
+// leaves at once: what was cut has moved, and what was copied stays on the
+// clipboard, out of sight, for whoever means to paste it a second time.
 export function ClipboardIsland() {
 	const {t, i18n} = useTranslation()
 	const items = useFilesStore((state) => state.clipboardItems)

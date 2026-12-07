@@ -349,8 +349,6 @@ export default function WhatsNewModal() {
 					// Side by side, under 500px tall, the text needs the width it has above the media: at 600px
 					// it got 252px in Safari's landscape phone, too narrow for its two buttons in a row
 					className='low:max-w-[800px]'
-					// Over the footage, the close button's cross stands out in white, on the usual circle
-					closeCrossClassName='text-white/80'
 					onOpenAutoFocus={(e) => {
 						// The dialog opens on its own, so move focus into it (rather than
 						// leaving it behind the overlay) without ringing the first button.

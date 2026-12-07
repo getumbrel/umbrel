@@ -1,9 +1,8 @@
 import {formatDistanceToNowStrict} from 'date-fns'
-import {KeyRound, PlusCircle, Unplug} from 'lucide-react'
+import {KeyRound, Unplug} from 'lucide-react'
 import {useTranslation} from 'react-i18next'
 import {useNavigate as useRouterNavigate} from 'react-router-dom'
 
-import {Button} from '@/components/ui/button'
 import {Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle} from '@/components/ui/dialog'
 import {
 	Drawer,
@@ -14,6 +13,7 @@ import {
 	DrawerTitle,
 } from '@/components/ui/drawer'
 import {IconButton} from '@/components/ui/icon-button'
+import {PickListAdd} from '@/components/ui/pick-list'
 import {ScrollArea} from '@/components/ui/scroll-area'
 import {FactRow} from '@/features/files/components/cloud-details-dialog'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
@@ -218,35 +218,32 @@ export function CloudAccountDialog({
 			</div>
 
 			<div className='space-y-1.5'>
-				<div className='flex items-center justify-between'>
-					<p className='text-13 text-white/60'>{t('files-cloud.account-downloads')}</p>
-					<Button
-						size='sm'
+				<p className='text-13 text-white/60'>{t('files-cloud.account-downloads')}</p>
+				{/* The downloads, and as the card's last row the way to add another, as lists
+				    end elsewhere. The row stays put under a long list, which scrolls above it. */}
+				<div className='divide-y divide-white/6 overflow-hidden rounded-xl border border-white/10 bg-white/5'>
+					{accountClouds.length === 0 ? (
+						<p className='p-3 text-12 text-white/50'>{t('files-cloud.account-empty')}</p>
+					) : needsScroll ? (
+						<div className='h-[170px]'>
+							<ScrollArea className='h-full'>
+								<div className='divide-y divide-white/6'>{downloadRows}</div>
+							</ScrollArea>
+						</div>
+					) : (
+						downloadRows
+					)}
+					<PickListAdd
+						className='h-14 px-3 text-13 [&>span:first-child]:size-8'
 						onClick={() => {
 							onOpenChange(false)
 							if (onAddDownload) onAddDownload(account)
 							else routerNavigate(linkToDialog('files-cloud-add', {account: account.id}))
 						}}
 					>
-						{t('files-cloud.account-add')}
-						<PlusCircle className='h-3 w-3' />
-					</Button>
+						{t('files-cloud.account-add-download')}
+					</PickListAdd>
 				</div>
-				{accountClouds.length === 0 ? (
-					<p className='rounded-xl border border-white/10 bg-white/5 p-3 text-12 text-white/50'>
-						{t('files-cloud.account-empty')}
-					</p>
-				) : needsScroll ? (
-					<div className='h-[170px] overflow-hidden rounded-xl border border-white/10 bg-white/5'>
-						<ScrollArea className='h-full'>
-							<div className='divide-y divide-white/6'>{downloadRows}</div>
-						</ScrollArea>
-					</div>
-				) : (
-					<div className='divide-y divide-white/6 overflow-hidden rounded-xl border border-white/10 bg-white/5'>
-						{downloadRows}
-					</div>
-				)}
 			</div>
 
 			<div className='flex justify-end'>
