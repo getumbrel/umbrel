@@ -1,6 +1,6 @@
 import {useEffect, useState} from 'react'
 
-import {prefetchHome, prefetchSection, whenAppSettled, type TrpcUtils} from '@/modules/prefetch'
+import {isOwner, prefetchHome, prefetchSection, warmUser, whenAppSettled, type TrpcUtils} from '@/modules/prefetch'
 import {preloadSettingsDialogs} from '@/routes/settings'
 import {trpcReact} from '@/trpc/trpc'
 import {MS_PER_MINUTE} from '@/utils/date-time'
@@ -57,9 +57,9 @@ function performPrefetch(utils: TrpcUtils) {
 		.catch(() => {})
 
 	const warm = {gcTime: 60 * MS_PER_MINUTE}
-	// Cmd+K frequent apps, and the Machines OS catalog metadata
+	// Cmd+K frequent apps, and the Machines OS catalog metadata (Machines are the owner's)
 	void utils.apps.recentlyOpened.prefetch(undefined, warm)
-	void utils.machines.osImages.prefetch(undefined, warm)
+	void warmUser(utils).then((user) => (isOwner(user) ? utils.machines.osImages.prefetch(undefined, warm) : undefined))
 
 	for (const wallpaper of wallpapers) {
 		const link = document.createElement('link')

@@ -36,17 +36,30 @@ export const trpcKey = (path: string, input?: unknown): QueryKey => [
 	path.split('.'),
 	input === undefined ? {type: 'query'} : {input, type: 'query'},
 ]
-export const FILES_WARM_PATHS = [
+
+// Who is signed in. Much of what the warm-ups ask for is the owner's alone,
+// and umbreld refuses it to a member: asked for regardless, that is a refused
+// request for each of them on every page a member loads.
+type WarmUser = {role?: string; sambaEnabled?: boolean} | undefined
+export const warmUser = (utils: TrpcUtils): Promise<WarmUser> =>
+	utils.user.get.fetch(undefined, warm).catch(() => undefined)
+export const isOwner = (user: WarmUser) => user?.role === 'owner'
+// (as useShares decides who has shares over the network)
+export const hasSambaShares = (user: WarmUser) => isOwner(user) || user?.sambaEnabled === true
+
+// What Files' warm-up asks for besides its listing, for the one signed in
+export const filesWarmPaths = (user: WarmUser) => [
 	'user.get',
 	'files.viewPreferences',
 	'files.favorites',
-	'files.shares',
-	'files.listNetworkShares',
+	...(hasSambaShares(user) ? ['files.shares'] : []),
 	'files.cloud.providers',
 	'files.cloud.syncs',
 	'files.cloud.accounts',
-	'files.externalDevices',
-	'files.memberShares',
+	...(isOwner(user)
+		? ['files.listNetworkShares', 'files.externalDevices', 'files.memberShares']
+		: // A member's "Shared with you" and the shared folder's root crumb
+			['files.sharedWithMe']),
 ]
 
 // Each warm-up is a few cache lookups when everything is already fresh:
@@ -77,10 +90,10 @@ export const settle = (promises: Promise<unknown>[]) => Promise.allSettled(promi
 export function prefetchHome(utils: TrpcUtils) {
 	return once('home', () =>
 		settle([
-			utils.user.get.prefetch(undefined, warm),
+			// (Shortcuts are the owner's)
+			warmUser(utils).then((user) => (isOwner(user) ? utils.shortcuts.list.prefetch(undefined, warm) : undefined)),
 			utils.apps.list.prefetch(undefined, warm),
 			utils.notifications.get.prefetch(undefined, warm),
-			utils.shortcuts.list.prefetch(undefined, warm),
 			utils.appStore.registry.prefetch(undefined, warm),
 			utils.widget.enabled
 				.fetch(undefined, warm)

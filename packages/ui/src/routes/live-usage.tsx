@@ -1192,7 +1192,9 @@ function AppRowMenu({appId, onOpenChange}: {appId: string; onOpenChange?: (open:
 // hidden while running, with transient states marked like the app rows
 function MachineRowStatus({machineId}: {machineId: string}) {
 	const {t} = useTranslation()
-	const {machine} = useMachine(machineId)
+	// Machines are the owner's: a member is refused the list
+	const isOwner = trpcReact.user.get.useQuery().data?.role === 'owner'
+	const {machine} = useMachine(machineId, {enabled: isOwner})
 	// Uninstall has no backend machine state — surface the in-flight mutation
 	// (fired from any component) via the shared mutation cache instead
 	const uninstallingIds = useMutationState({
@@ -1377,7 +1379,9 @@ function AppListRow({
 	menu?: ReactNode
 }) {
 	const reduceMotion = Boolean(useReducedMotion())
-	const {machine} = useMachine(machineId)
+	// Machines are the owner's: a member is refused the list
+	const isOwner = trpcReact.user.get.useQuery().data?.role === 'owner'
+	const {machine} = useMachine(machineId, {enabled: isOwner && !!machineId})
 	return (
 		<motion.div
 			layout={reduceMotion ? false : 'position'}

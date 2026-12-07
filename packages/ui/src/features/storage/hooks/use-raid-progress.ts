@@ -81,10 +81,12 @@ export function useRaidProgress(): RaidProgress | null {
 	})
 	const pool = poolQ.dataUpdatedAt >= lastFinalEventAt.current ? poolQ.data : undefined
 
-	// Subscribe to all RAID progress events
+	// Subscribe to all RAID progress events. They are the owner's: a member is
+	// refused each of them.
 	trpcReact.eventBus.listen.useSubscription(
 		{event: 'raid:expansion-progress'},
 		{
+			enabled: isOwner,
 			onData(data) {
 				const status = data as ExpansionStatus
 				noteEvent(status.state !== 'expanding')
@@ -104,6 +106,7 @@ export function useRaidProgress(): RaidProgress | null {
 	trpcReact.eventBus.listen.useSubscription(
 		{event: 'raid:rebuild-progress'},
 		{
+			enabled: isOwner,
 			onData(data) {
 				const status = data as RebuildStatus
 				noteEvent(status.state !== 'rebuilding')
@@ -121,6 +124,7 @@ export function useRaidProgress(): RaidProgress | null {
 	trpcReact.eventBus.listen.useSubscription(
 		{event: 'raid:replace-progress'},
 		{
+			enabled: isOwner,
 			onData(data) {
 				const status = data as ReplaceStatus
 				noteEvent(status.state !== 'rebuilding')
@@ -138,6 +142,7 @@ export function useRaidProgress(): RaidProgress | null {
 	trpcReact.eventBus.listen.useSubscription(
 		{event: 'raid:failsafe-transition-progress'},
 		{
+			enabled: isOwner,
 			onData(data) {
 				const status = data as FailsafeTransitionStatus
 				noteEvent(status.state === 'error' || status.state === 'complete')
@@ -172,6 +177,7 @@ export function useRaidProgress(): RaidProgress | null {
 	trpcReact.eventBus.listen.useSubscription(
 		{event: 'raid:scrub-progress'},
 		{
+			enabled: isOwner,
 			onData(data) {
 				const status = data as ScrubStatus
 				noteEvent(status.state !== 'scrubbing')

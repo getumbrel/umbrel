@@ -12,13 +12,16 @@ import {SettingsContent, SettingsContentMobile} from '@/routes/settings'
 import {queryClient} from '@/trpc/query-client'
 
 import {
-	FILES_WARM_PATHS,
+	filesWarmPaths,
+	hasSambaShares,
+	isOwner,
 	once,
 	settle,
 	trpcKey,
 	warm,
 	warmed,
 	warmGcTime,
+	warmUser,
 	type PrefetchSectionId,
 	type TrpcUtils,
 } from './data'
@@ -26,8 +29,10 @@ import {CommunityAppPage, CommunityAppStoreHome, EditWidgetsPage} from './lazy-r
 
 export {
 	hasSectionData,
+	isOwner,
 	prefetchHome,
 	retainSectionData,
+	warmUser,
 	whenAppSettled,
 	type PrefetchSectionId,
 	type TrpcUtils,
@@ -68,20 +73,27 @@ export function preloadSectionChunks(id: PrefetchSectionId): Promise<unknown> {
  * The data a window shows on its first screen. Keys must match the hooks'
  * exactly (same inputs, same infinite/plain kind) or the window fetches anew
  * on mount and its content pops in a second time.
+ *
+ * What is the owner's alone is asked for only for the owner (see warmUser).
  */
-function prefetchData(id: PrefetchSectionId, utils: TrpcUtils, pathname?: string): Promise<void> {
+async function prefetchData(id: PrefetchSectionId, utils: TrpcUtils, pathname?: string): Promise<void> {
+	const user = await warmUser(utils)
+	const owner = isOwner(user)
 	switch (id) {
 		case 'files':
 			return settle([
-				utils.user.get.prefetch(undefined, warm),
 				utils.files.favorites.prefetch(undefined, warm),
-				utils.files.shares.prefetch(undefined, warm),
-				utils.files.listNetworkShares.prefetch(undefined, warm),
+				...(hasSambaShares(user) ? [utils.files.shares.prefetch(undefined, warm)] : []),
 				utils.files.cloud.providers.prefetch(undefined, warm),
 				utils.files.cloud.syncs.prefetch(undefined, warm),
 				utils.files.cloud.accounts.prefetch(undefined, warm),
-				utils.files.externalDevices.prefetch(undefined, warm),
-				utils.files.memberShares.prefetch(undefined, warm),
+				...(owner
+					? [
+							utils.files.listNetworkShares.prefetch(undefined, warm),
+							utils.files.externalDevices.prefetch(undefined, warm),
+							utils.files.memberShares.prefetch(undefined, warm),
+						]
+					: [utils.files.sharedWithMe.prefetch(undefined, warm)]),
 				// Not the Samba password: a secret that only the sharing dialogs show,
 				// so it is asked for when Files or one of them is in use, not at sign-in
 				prefetchFilesListing(utils, pathname),
@@ -101,39 +113,45 @@ function prefetchData(id: PrefetchSectionId, utils: TrpcUtils, pathname?: string
 			return settle(
 				[
 					// Header
-					utils.systemNg.device.getIdentity,
 					utils.system.deviceName,
 					utils.system.version,
 					utils.system.getIpAddresses,
 					utils.system.uptime,
-					utils.user.get,
-					// Backups, storage
-					utils.backups.getRepositories,
-					utils.hardware.raid.getStatus,
-					utils.hardware.internalStorage.getDevices,
-					// Device info, and Live Usage's early "is there a GPU" hint so the
-					// GPU card doesn't pop in after the first telemetry sample
-					utils.systemNg.device.getSpecs,
-					utils.hardware.gpu.getInfo,
 					// Sidebar
 					utils.system.systemDiskUsage,
 					utils.system.systemMemoryUsage,
 					utils.system.cpuUsage,
 					utils.system.cpuTemperature,
 					// Switches, so none renders its default first and then flips
-					utils.wifi.supported,
-					utils.wifi.connected,
 					utils.user.is2faEnabled,
-					utils.apps.getTorEnabled,
-					utils.update.getReleaseChannel,
-					utils.system.isExternalDns,
+					...(owner
+						? [
+								// Header
+								utils.systemNg.device.getIdentity,
+								// Backups, storage
+								utils.backups.getRepositories,
+								utils.hardware.raid.getStatus,
+								utils.hardware.internalStorage.getDevices,
+								// Device info, and Live Usage's early "is there a GPU" hint so
+								// the GPU card doesn't pop in after the first telemetry sample
+								utils.systemNg.device.getSpecs,
+								utils.hardware.gpu.getInfo,
+								// More switches
+								utils.wifi.supported,
+								utils.wifi.connected,
+								utils.apps.getTorEnabled,
+								utils.update.getReleaseChannel,
+								utils.system.isExternalDns,
+							]
+						: []),
 				].map((query) => query.prefetch(undefined, warm)),
 			)
 		case 'app-store':
 		case 'community-app-store':
 			return settle([
 				utils.appStore.registry.prefetch(undefined, warm),
-				utils.appStore.repositories.prefetch(undefined, warm),
+				// (Community app stores are the owner's to add)
+				...(owner ? [utils.appStore.repositories.prefetch(undefined, warm)] : []),
 				queryClient.prefetchQuery({...storefrontQueryOptions(), staleTime: Infinity}),
 			])
 		case 'edit-widgets':
@@ -171,7 +189,7 @@ async function prefetchFilesListing(utils: TrpcUtils, pathname?: string) {
 		// queries of its own that aren't warmed here, so it covers none
 		// (/files itself redirects to the home folder, so it is the home folder's page)
 		pathnames: isListable && route ? [route] : route ? [] : [`/files${path}`, '/files'],
-		keys: [...FILES_WARM_PATHS.map((procedure) => trpcKey(procedure)), trpcKey('files.list', input)],
+		keys: [...filesWarmPaths(user).map((procedure) => trpcKey(procedure)), trpcKey('files.list', input)],
 	})
 }
 
