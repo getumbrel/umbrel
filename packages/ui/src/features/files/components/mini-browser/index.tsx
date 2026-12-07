@@ -435,7 +435,9 @@ function Tree({
 
 	return (
 		<div className='space-y-1'>
-			{isLoading ? (
+			{/* Only while there is nothing to show: a listing that reads again keeps its rows,
+			    and with them the folders opened under it */}
+			{isLoading && entries.length === 0 ? (
 				<div className='py-6 text-center text-white/60'>{t('files-listing.loading')}</div>
 			) : entries.length === 0 && !isNewFolderAtThisLevel ? (
 				<div className='mt-28 flex flex-col items-center justify-center gap-3 text-center'>
