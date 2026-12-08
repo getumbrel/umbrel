@@ -175,6 +175,10 @@ type StoreSchema = {
 		name?: string
 		vendor?: string
 	}[]
+	cpuThermostat?: {
+		// Unset for the default. false when the thermostat is turned off.
+		targetCelsius?: number | false
+	}
 }
 
 export type UmbreldOptions = {

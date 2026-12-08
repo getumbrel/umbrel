@@ -2,6 +2,7 @@ import {z} from 'zod'
 
 import {router, privateProcedure, publicProcedureWhenNoUserExists, publicProcedure} from '../server/trpc/trpc.ts'
 import {getGpuInfo} from './gpu.ts'
+import {MIN_TARGET_CELSIUS, MAX_TARGET_CELSIUS} from './cpu-thermostat.ts'
 
 const internalStorage = router({
 	// Get internal storage devices (NVMe, HDD, eMMC, etc.)
@@ -147,10 +148,22 @@ const umbrelPro = router({
 	clearResetBootFlag: privateProcedure.mutation(async ({ctx}) => ctx.umbreld.hardware.umbrelPro.clearResetBootFlag()),
 })
 
+const cpuThermostat = router({
+	// For debugging, with no setting in the UI: the temperature the CPU is cooled to.
+	// null means the thermostat is turned off.
+	getTarget: privateProcedure.query(({ctx}) => ctx.umbreld.hardware.cpuThermostat.getTarget()),
+	setTarget: privateProcedure
+		.input(z.object({celsius: z.number().int().min(MIN_TARGET_CELSIUS).max(MAX_TARGET_CELSIUS).nullable()}))
+		.mutation(async ({ctx, input}) => ctx.umbreld.hardware.cpuThermostat.setTarget(input.celsius)),
+	// Forget a target that was set and go back to the built-in one
+	resetTarget: privateProcedure.mutation(async ({ctx}) => ctx.umbreld.hardware.cpuThermostat.resetTarget()),
+})
+
 export default router({
 	internalStorage,
 	gpu,
 	thunderbolt,
 	raid,
 	umbrelPro,
+	cpuThermostat,
 })
