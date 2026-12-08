@@ -1,7 +1,8 @@
-import {useId, useState} from 'react'
+import {useId, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {PiFilmSlateFill} from 'react-icons/pi'
 
+import {Button} from '@/components/ui/button'
 import {useDrawerOrDialog} from '@/components/ui/drawer-or-dialog'
 import {InfoTooltip} from '@/components/ui/info-tooltip'
 import {PickList, PickListAdd, PickListHeading, PickListRow} from '@/components/ui/pick-list'
@@ -12,6 +13,7 @@ import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
 import {FolderTrail, useFolderTrail} from '@/features/files/components/shared/folder-trail'
 import {useHomePath} from '@/features/files/hooks/use-home-path'
 import {cn} from '@/lib/utils'
+import {useConfirmation} from '@/providers/confirmation'
 import {ProgressRing, SearchKindIcon, type SearchKind} from '@/routes/settings/_components/search-marks'
 import {useSettingsDialogProps} from '@/routes/settings/_components/shared'
 import {trpcReact} from '@/trpc/trpc'
@@ -75,6 +77,41 @@ export default function SearchDrawerOrDialog() {
 	// Shown as asked for while it is saved. Used until the owner says otherwise.
 	const onGpu = setOnGpu.isPending ? setOnGpu.variables.enabled : (onGpuQ.data ?? true)
 
+	// Starting over: everything worked out from the files is thrown away and worked
+	// out again. It is every account's files at once, so it is the owner's to do.
+	//
+	// TEMPORARY: remove before the public launch, with the card for it below, its
+	// strings and the search.reanalyze RPC in umbreld. It is here for beta testers
+	// to analyze again once the analysis is kept from overheating their device.
+	const confirm = useConfirmation()
+	const pageTop = useRef<HTMLDivElement>(null)
+	const reanalyze = trpcReact.search.reanalyze.useMutation({
+		onSuccess: () => {
+			// The counts start from nothing again
+			void utils.search.status.invalidate()
+			void utils.search.indexing.invalidate()
+			// Back to the top, where the analysis is seen to begin again
+			const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+			pageTop.current?.scrollIntoView({block: 'start', behavior: calm ? 'auto' : 'smooth'})
+		},
+		onError: () => toast.error(t('settings.search.reanalyze.failed'), {area: 'settings'}),
+	})
+	const askToReanalyze = async () => {
+		try {
+			const {actionValue} = await confirm({
+				title: t('settings.search.reanalyze.confirm-title'),
+				message: t('settings.search.reanalyze.confirm-message'),
+				actions: [
+					{label: t('settings.search.reanalyze.confirm'), value: 'reanalyze', variant: 'destructive'},
+					{label: t('cancel'), value: 'cancel', variant: 'default'},
+				],
+			})
+			if (actionValue === 'reanalyze') reanalyze.mutate()
+		} catch {
+			// Thought better of
+		}
+	}
+
 	const status = statusQ.data
 	const indexing = indexingQ.data
 	const excluded = excludedQ.data ?? []
@@ -126,7 +163,7 @@ export default function SearchDrawerOrDialog() {
 					<Title>{t('settings.search')}</Title>
 				</Header>
 				<Scroller>
-					<div className='flex flex-col gap-6'>
+					<div ref={pageTop} className='flex flex-col gap-6'>
 						{/* What Smart Search is. It scrolls away with the page: pinned above it,
 						    a paragraph leaves a phone little room for anything else. */}
 						<Description className='text-13 leading-snug text-white/50 contrast-more:text-white/70'>
@@ -314,6 +351,30 @@ export default function SearchDrawerOrDialog() {
 								})}
 							</PickList>
 						</section>
+
+						{/* Starting over, for when what Search finds has gone wrong. Last on the
+						    page: it is the one thing here that is seldom wanted. */}
+						{/* TEMPORARY: remove before the public launch (see `reanalyze` above) */}
+						{isOwner && status && !namesOnly && (
+							<section className='flex items-center gap-x-4 rounded-12 bg-white/6 p-4'>
+								<div className='min-w-0 flex-1'>
+									<h3 className='text-15 leading-tight font-medium -tracking-2'>
+										{t('settings.search.reanalyze.title')}
+									</h3>
+									<p className='mt-1 text-13 leading-snug text-white/50 contrast-more:text-white/70'>
+										{t('settings.search.reanalyze.description')}
+									</p>
+								</div>
+								<Button
+									size='sm'
+									className={cn(reanalyze.isPending && 'umbrel-pulse')}
+									onClick={askToReanalyze}
+									disabled={reanalyze.isPending}
+								>
+									{t('settings.search.reanalyze.action')}
+								</Button>
+							</section>
+						)}
 					</div>
 				</Scroller>
 				<MiniBrowser

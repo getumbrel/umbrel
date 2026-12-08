@@ -622,6 +622,35 @@ export default class FileIndexEnrichment {
 		for (const {look} of [...this.#modelTurnWaiting]) look()
 	}
 
+	// TEMPORARY: remove before the public launch, with everything that calls
+	// it (see Search's reanalyze).
+	//
+	// Has the models read the whole library again: everything they made of it
+	// is thrown away (see EmbeddingsStore#empty), and every content they had
+	// read, or failed to, is theirs to read once more. The previews they read
+	// photos from are thumbnails, and stay. Who the user has said each face
+	// belongs to stays too (see ../photos/people.ts): faces are found again in
+	// the same order, and stand for nobody until they are.
+	#storeEmptied = 0
+	async readEverythingAgain() {
+		const store = this.#embeddingsStore
+		if (!store) throw new Error('There is nothing the models have read to throw away')
+		this.logger.log('Throwing away what the models have read: the library is read again')
+		store.empty()
+		// What is being read right now is not put down as read (see #doNextModelWork)
+		this.#storeEmptied++
+		await this.#withDatabase((database) => {
+			database
+				.prepare(
+					`UPDATE model_work SET state = 'pending', failure_count = 0, retry_at = NULL, last_error = NULL
+					WHERE state != 'pending'`,
+				)
+				.run()
+		}, BACKGROUND_DATABASE_PRIORITY)
+		this.#noPhotosToReadUntil = 0
+		this.kick()
+	}
+
 	// The folders the models leave alone, by their virtual paths: whoever the
 	// folders belong to has had them left out (see Search's excluded folders).
 	// What is kept nowhere but in them is read by no model, and is found by
@@ -1525,6 +1554,7 @@ export default class FileIndexEnrichment {
 	async #doNextModelWork(work: ModelWork): Promise<boolean> {
 		const store = this.#embeddingsStore
 		if (Date.now() < (this.#modelWorkRetryAt.get(work) ?? 0) || !store || !this.#modelsEnabled) return false
+		const storeEmptied = this.#storeEmptied
 		// The models are fetched once a library has anything for them to read,
 		// and it is read once they are here. One they have read all of still
 		// has searches for them to answer.
@@ -1654,6 +1684,8 @@ export default class FileIndexEnrichment {
 			} else {
 				if (!(await this.#readDocument(store, content.id, hash))) return false
 			}
+			// What was read as the store was emptied may be only partly in it: it is read again
+			if (storeEmptied !== this.#storeEmptied) return true
 			await this.#withDatabase((database) => {
 				database
 					.prepare(

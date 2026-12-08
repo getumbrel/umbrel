@@ -30,13 +30,15 @@ export function useFadeScroller(direction: 'x' | 'y', debug?: boolean, fadeSize 
 		const updateFade = () => {
 			if (!el) return
 
-			// Round to avoid issues with sub-pixel scrolling
+			// Round to avoid issues with sub-pixel scrolling. The sizes are whole numbers
+			// rounded from fractions too, so the end can read as a pixel short of itself:
+			// that pixel counts as the end, or the last line stays faded for good.
 			// Using `<` and `>` to capture the edge case where the user scrolls past the end of the content (iOS bouncing)
 			const atStart = direction === 'x' ? el.scrollLeft <= 0 : el.scrollTop <= 0
 			const atEnd =
 				direction === 'x'
-					? Math.round(el.scrollLeft) + el.clientWidth >= el.scrollWidth
-					: Math.round(el.scrollTop) + el.clientHeight >= el.scrollHeight
+					? Math.round(el.scrollLeft) + el.clientWidth >= el.scrollWidth - 1
+					: Math.round(el.scrollTop) + el.clientHeight >= el.scrollHeight - 1
 
 			if (atStart && atEnd) {
 				el.style.setProperty('--distance1', `0px`)

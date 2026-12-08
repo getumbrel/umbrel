@@ -389,6 +389,9 @@ async function request(method: FileIndexRequestMethod, args: unknown[]) {
 			return index.searchCandidates(stringArg(args), stringArg(args, 1), numberArg(args, 2))
 		case 'status':
 			return index.status()
+		// TEMPORARY: remove before the public launch
+		case 'rebuildSearchIndex':
+			return index.rebuildSearchIndex()
 	}
 	throw new TypeError(`Unsupported file index request '${method}'`)
 }
