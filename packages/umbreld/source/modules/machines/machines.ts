@@ -25,6 +25,7 @@ import {
 	isLegacyPlatformProfile,
 	MACHINE_LAN_BRIDGE,
 	machineDiskTarget,
+	machineHasGuestAgent,
 	machineJoinsLan,
 	resolveAcceleration,
 	type MachineArchitecture,
@@ -41,6 +42,7 @@ import MachineStore, {MAX_MACHINE_USB_DEVICE_ALIASES} from './machine-store.ts'
 import {safeDownload} from './safe-download.ts'
 import {prepareWindowsInstallMedia, type WindowsInstaller} from './windows-image.ts'
 import {prepareOmarchySeed, probeOmarchySetup, removeOmarchySetupCredentials} from './omarchy-install.ts'
+import {unpackXzImage} from './unpack-image.ts'
 import MachineGuestApi from './guest-api.ts'
 import {encodeScreenshot, performInputAction, type MachineInputAction, type PointerTarget} from './machine-control.ts'
 import type {InputFeedback, PointerMotion} from './input-motion.ts'
@@ -230,6 +232,7 @@ type InternalOsImage = OsImage & {
 	sourceUrl?: string
 	sha256?: string
 	fileName?: string
+	compression?: 'xz'
 	diskFormat?: QemuImageFormat
 	platformProfile?: PlatformProfile
 	cloudInit?: CloudInitProvisioning
@@ -291,6 +294,9 @@ const catalogSchema = z.object({
 			requiresCredentials: z.boolean(),
 			url: z.string().url(),
 			sha256: z.string().regex(/^[0-9a-f]{64}$/i),
+			// How the file at `url` is packed, when it isn't the image itself. The
+			// checksum is of the file as downloaded.
+			compression: z.enum(['xz']).optional(),
 			diskFormat: z.enum(['qcow2', 'raw', 'vmdk', 'vdi', 'vhdx', 'vpc']).optional(),
 			platformProfile: z.enum(['modern-x86', 'windows-7-x86', 'legacy-x86', 'windows-98-x86', 'modern-arm64']),
 			fixedMemoryMb: z.number().int().min(128).max(1_048_576).optional(),
@@ -765,6 +771,43 @@ export const builtinMachinesCatalog = catalogSchema.parse({
 			platformProfile: 'modern-arm64',
 			cloudInit: {adminGroup: 'sudo', commands: [['bash', '-c', ANDROID_INSTALL]], graphical: true},
 		},
+		// Home Assistant OS is an appliance: a ready-made disk with no installer and
+		// no accounts of its own. Its owner signs up in the browser once it has
+		// started, so there is nothing to ask for here and no setup to wait on.
+		// The footprint is the amd64 disk twenty minutes after its first start,
+		// with Home Assistant itself downloaded and waiting to be set up.
+		{
+			id: 'home-assistant-os-18.4-amd64',
+			familyId: 'home-assistant',
+			name: 'Home Assistant',
+			version: 'HAOS 18.4',
+			sizeMb: 509,
+			estimatedInstalledSizeMb: 3_200,
+			arch: 'amd64',
+			platform: 'linux',
+			requiresCredentials: false,
+			url: 'https://github.com/home-assistant/operating-system/releases/download/18.4/haos_ova-18.4.qcow2.xz',
+			sha256: '756ec485b1b153099ca53e88a5eebd63a801d56b791afe5c6d63ef94a35dc02d',
+			compression: 'xz',
+			diskFormat: 'qcow2',
+			platformProfile: 'modern-x86',
+		},
+		{
+			id: 'home-assistant-os-18.4-arm64',
+			familyId: 'home-assistant',
+			name: 'Home Assistant',
+			version: 'HAOS 18.4',
+			sizeMb: 343,
+			estimatedInstalledSizeMb: 3_200,
+			arch: 'arm64',
+			platform: 'linux',
+			requiresCredentials: false,
+			url: 'https://github.com/home-assistant/operating-system/releases/download/18.4/haos_generic-aarch64-18.4.qcow2.xz',
+			sha256: '1616dd368542591f7b144fc4b21fae51c8d1d23b4545a5b3904011d11ed724a3',
+			compression: 'xz',
+			diskFormat: 'qcow2',
+			platformProfile: 'modern-arm64',
+		},
 		{
 			id: 'omarchy-4.0.4-amd64',
 			familyId: 'omarchy',
@@ -942,12 +985,12 @@ const storedImageSchema = z.object({
 	fixedMemoryMb: z.number().int().min(128).max(1_048_576).optional(),
 })
 
-// Custom disks are intentionally limited to raw images. Supporting structured
-// formats is straightforward with qemu-img, but user-controlled images must be
-// converted in a sandbox that cannot follow backing files, data files, extents,
-// parent locators, or other references into the host filesystem.
-const CUSTOM_IMAGE_EXTENSIONS = /\.(iso|img)$/i
-const CATALOG_IMAGE_EXTENSIONS = /\.(iso|qcow2|img|vmdk|vdi|vhdx|vhd)$/i
+// The disk image formats a machine can be created from, whether the image is
+// one of the catalog's or the user's own. Structured formats can name other
+// files: backing files, data files, extents, parent locators. An image is only
+// ever opened by qemu-img in a sandbox that holds the image and nothing else
+// it could name, see `convertDisk`.
+const IMAGE_EXTENSIONS = /\.(iso|qcow2|img|vmdk|vdi|vhdx|vhd)$/i
 // Reserved from ephemeral port assignment in packages/os/overlay/etc/sysctl.d/99-umbrel-machines-ports.conf
 const MACHINES_PORT_MIN = 40_000
 const MACHINES_PORT_MAX = 49_999
@@ -1195,11 +1238,14 @@ export default class Machines {
 		// Domains are deliberately transient and reconstructed from the Umbrel
 		// data directory. Ask all guests to shut down in parallel, then enforce a
 		// short upper bound so a guest that ignores ACPI cannot hold up an Umbrel
-		// reboot indefinitely.
+		// reboot indefinitely. A guest asked through its agent is known to have
+		// heard, and Home Assistant takes about twenty seconds to stop what it
+		// runs, so it gets the time a shutdown from the UI does.
 		await Promise.all(
-			(await this.#store.list()).map(async ({id}) => {
+			(await this.#store.list()).map(async (definition) => {
+				const {id} = definition
 				try {
-					await this.#libvirt.stop(id, {timeout: 10_000})
+					await this.#libvirt.stop(id, {timeout: machineHasGuestAgent(definition) ? 30_000 : 10_000})
 				} catch (error) {
 					this.logger.error(`Machine ${id} did not shut down gracefully; forcing it off`, error)
 					await this.#libvirt.stop(id, {force: true})
@@ -1346,6 +1392,7 @@ export default class Machines {
 				sourceUrl: _sourceUrl,
 				sha256: _sha256,
 				fileName: _fileName,
+				compression: _compression,
 				diskFormat: _diskFormat,
 				platformProfile: _platformProfile,
 				cloudInit: _cloudInit,
@@ -1446,8 +1493,12 @@ export default class Machines {
 		}
 		if (!image.sourceUrl) throw new Error('[os-image-source-unavailable]')
 
-		const extension = nodePath.extname(new URL(image.sourceUrl).pathname).toLowerCase()
-		if (!CATALOG_IMAGE_EXTENSIONS.test(extension)) throw new Error('[machine-image-invalid]')
+		// A packed image is kept unpacked, under the extension of the image inside
+		const sourcePath = new URL(image.sourceUrl).pathname
+		const packedExtension = image.compression ? `.${image.compression}` : ''
+		if (!sourcePath.toLowerCase().endsWith(packedExtension)) throw new Error('[machine-image-invalid]')
+		const extension = nodePath.extname(sourcePath.slice(0, sourcePath.length - packedExtension.length)).toLowerCase()
+		if (!IMAGE_EXTENSIONS.test(extension)) throw new Error('[machine-image-invalid]')
 		image.fileName = `image${extension}`
 		image.state = 'downloading'
 		image.downloadProgress = 0
@@ -1460,14 +1511,25 @@ export default class Machines {
 		let job!: ImageDownloadJob
 		const promise = (async () => {
 			try {
-				const {size, sha256} = await safeDownload({
+				const destination = nodePath.join(this.#imageDirectory(image.id), image.fileName!)
+				const download = `${destination}${packedExtension}`
+				let {size, sha256} = await safeDownload({
 					url: image.sourceUrl!,
-					destination: nodePath.join(this.#imageDirectory(image.id), image.fileName!),
+					destination: download,
 					expectedSha256: image.sha256,
 					signal: controller.signal,
 					onProgress: ({downloadedBytes, percent}) =>
 						this.#updateDownloadProgress(image, job, downloadedBytes, percent),
 				})
+				if (image.compression) {
+					// Unpacked only now that the download matches its checksum, and
+					// kept that way: what installs from it is the image inside.
+					try {
+						size = await unpackXzImage(download, destination, controller.signal)
+					} finally {
+						await fse.remove(download)
+					}
+				}
 				await this.#downloadResources(image.resources ?? [], controller.signal)
 				image.state = 'downloaded'
 				image.sizeMb = Math.round(size / 1_000_000)
@@ -2329,12 +2391,12 @@ export default class Machines {
 			sourceName = sourceImage.variantName ? `${sourceImage.name} ${sourceImage.variantName}` : sourceImage.name
 			imageSizeMb = sourceImage.sizeMb
 		} else if (imagePath) {
-			if (!CUSTOM_IMAGE_EXTENSIONS.test(imagePath)) throw new Error('[machine-image-invalid]')
+			if (!IMAGE_EXTENSIONS.test(imagePath)) throw new Error('[machine-image-invalid]')
 			const source = await this.#umbreld.files.virtualToSystemPath(imagePath, OWNER_USER_ID)
 			const stats = await fse.stat(source)
 			if (!stats.isFile()) throw new Error('[machine-image-invalid]')
 			isIso = /\.iso$/i.test(source)
-			sourceName = nodePath.basename(source).replace(CUSTOM_IMAGE_EXTENSIONS, '')
+			sourceName = nodePath.basename(source).replace(IMAGE_EXTENSIONS, '')
 			imageSizeMb = Math.ceil(stats.size / 1_000_000)
 		} else {
 			throw new Error('[machine-os-required]')

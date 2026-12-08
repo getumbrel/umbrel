@@ -1149,23 +1149,28 @@ export default class PhotosRepository {
 		// account has is not theirs to count. Content is worked on once whoever
 		// has it, and counts for everyone who does. On a device with one account
 		// that is all the work there is, and it is not gone through file by file.
+		//
+		// With more accounts, each piece of work looks for a file of theirs that
+		// has its content, by the index of files by content. Listing the content
+		// of every file they have first, to count the work against, reads the
+		// whole of their library: over a second for 50,000 files.
 		const alone = (database.prepare('SELECT COUNT(DISTINCT owner_id) FROM index_roots').pluck().get() as number) < 2
-		const mine = alone
-			? {sql: '', parameters: []}
-			: {
-					sql: `WHERE content_id IN (
-						SELECT entries.content_id FROM entries JOIN index_roots ON index_roots.id = entries.root_id
-						WHERE index_roots.owner_id = ? AND entries.content_id IS NOT NULL
-					)`,
-					parameters: [accountId],
-				}
+		const mine = (table: string) =>
+			alone
+				? {sql: '', parameters: []}
+				: {
+						sql: `WHERE EXISTS (
+							SELECT 1 FROM entries JOIN index_roots ON index_roots.id = entries.root_id
+							WHERE entries.content_id = ${table}.content_id AND index_roots.owner_id = ?
+						)`,
+						parameters: [accountId],
+					}
 		if (request.type === 'status') {
 			if (!alone) {
+				const {sql, parameters} = mine('model_work')
 				return database
-					.prepare(
-						`SELECT COUNT(*) AS total, COALESCE(SUM(state != 'pending'), 0) AS completed FROM model_work ${mine.sql}`,
-					)
-					.get(...mine.parameters) as SearchReadResult['status']
+					.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(state != 'pending'), 0) AS completed FROM model_work ${sql}`)
+					.get(...parameters) as SearchReadResult['status']
 			}
 			// What is still to do is counted from its own index
 			return database
@@ -1179,13 +1184,15 @@ export default class PhotosRepository {
 		// How far along each kind of work is: what is not waiting to be done, or
 		// done again, of all there is
 		if (request.type === 'progress') {
-			const count = (table: string) =>
-				database
+			const count = (table: string) => {
+				const {sql, parameters} = mine(table)
+				return database
 					.prepare(
 						`SELECT ${table === 'model_work' ? 'model' : "'previews'"} AS kind, COUNT(*) AS total,
-						SUM(state != 'pending') AS completed FROM ${table} ${mine.sql} GROUP BY 1`,
+						SUM(state != 'pending') AS completed FROM ${table} ${sql} GROUP BY 1`,
 					)
-					.all(...mine.parameters) as Array<{kind: IndexingKind; total: number; completed: number}>
+					.all(...parameters) as Array<{kind: IndexingKind; total: number; completed: number}>
+			}
 			const counted = new Map([...count('thumbnail_variants'), ...count('model_work')].map((row) => [row.kind, row]))
 			return Object.fromEntries(
 				INDEXING_KINDS.map((kind) => {
@@ -1616,6 +1623,8 @@ export default class PhotosRepository {
 				return dismissSuggestion(database, accountId, change.id, change.candidateId)
 			case 'merge':
 				return this.#mergePeople(database, accountId, change.into, change.ids)
+			case 'unmerge':
+				return this.#unmergePerson(database, accountId, change.id)
 			case 'removeItems':
 				this.#people.forget(accountId)
 				return removePersonContents(database, accountId, change.id, hashes(change.itemIds)) > 0
@@ -1633,6 +1642,17 @@ export default class PhotosRepository {
 		const joining = hides ? contentsOfPeople(database, accountId, ids) : []
 		if (!mergePeople(database, accountId, into, ids)) return false
 		this.#setContentsHidden(database, accountId, joining, true)
+		return true
+	}
+
+	// Whichever of their faces joins someone whose photos are hidden is hidden
+	// with them
+	#unmergePerson(database: Database, accountId: string, id: string) {
+		if (!facesAvailable(database)) return false
+		this.syncPendingChanges(database)
+		const toHide = this.#people.unmerge(database, accountId, id)
+		if (!toHide) return false
+		this.#setContentsHidden(database, accountId, toHide, true)
 		return true
 	}
 

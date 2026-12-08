@@ -17,6 +17,10 @@ const browser = (() => {
 	let css: Size = {width: 1024, height: 768}
 	let client: Size = css
 	let lists: List[] = []
+	// Reads made while a probe renders. A page from an earlier test can still read
+	// the window when its keyboard timer runs out, so reads at any other time
+	// are no business of the page under test.
+	let rendering = 0
 	let reads = 0
 	const matches = (query: string) => {
 		const minWidth = /^\(min-width: (\d+)px\)$/.exec(query)
@@ -31,7 +35,7 @@ const browser = (() => {
 		return {
 			media: query,
 			get matches() {
-				reads++
+				if (rendering) reads++
 				return list.matches
 			},
 			addEventListener: (_: 'change', listener: () => void) => list.listeners.add(listener),
@@ -53,7 +57,13 @@ const browser = (() => {
 				['clientWidth', () => client.width],
 				['clientHeight', () => client.height],
 			] as const) {
-				Object.defineProperty(document.documentElement, name, {configurable: true, get: () => (reads++, read())})
+				Object.defineProperty(document.documentElement, name, {
+					configurable: true,
+					get: () => {
+						if (rendering) reads++
+						return read()
+					},
+				})
 			}
 			onScreen(css)
 		},
@@ -81,6 +91,8 @@ const browser = (() => {
 		onScreen,
 		queries: () => lists.map((list) => list.query),
 		reads: () => reads,
+		/** A probe starts or finishes rendering */
+		rendering: (on: boolean) => void (rendering += on ? 1 : -1),
 	}
 })()
 
@@ -167,6 +179,7 @@ async function open(width: number, height: number, {strict = false} = {}) {
 		return null
 	}
 	function All() {
+		browser.rendering(true)
 		const seen: Seen = {
 			breakpoint: useBreakpoint(),
 			mobile: useIsMobile(),
@@ -175,6 +188,7 @@ async function open(width: number, height: number, {strict = false} = {}) {
 			tablet: useIsTablet(),
 			phoneNow: useIsPhoneNow(),
 		}
+		browser.rendering(false)
 		page.renders++
 		useEffect(() => {
 			page.drawn.push(seen)
@@ -197,7 +211,9 @@ async function open(width: number, height: number, {strict = false} = {}) {
 	}
 	const alone = (name: keyof Seen, useAnswer: () => unknown) =>
 		function Alone() {
+			browser.rendering(true)
 			const answer = useAnswer()
+			browser.rendering(false)
 			useEffect(() => {
 				page.alone[name].push(answer)
 			})

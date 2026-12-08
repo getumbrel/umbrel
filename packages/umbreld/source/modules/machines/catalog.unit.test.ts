@@ -55,11 +55,20 @@ describe('built-in Machines catalog', () => {
 				variantName: undefined,
 				version: 'Android 13 · Waydroid',
 			},
+			{
+				id: `home-assistant-os-18.4-${arch}`,
+				familyId: 'home-assistant',
+				variantName: undefined,
+				version: 'HAOS 18.4',
+			},
 			...(arch === 'amd64'
 				? [{id: 'omarchy-4.0.4-amd64', familyId: 'omarchy', variantName: undefined, version: 'Omarchy 4.0.4'}]
 				: []),
 		])
-		expect(images.every((image) => image.requiresCredentials)).toBe(true)
+		// Home Assistant OS is the one appliance: its account is made in the browser
+		expect(images.filter((image) => !image.requiresCredentials).map(({familyId}) => familyId)).toEqual([
+			'home-assistant',
+		])
 		expect(images.every((image) => image.platformProfile === (arch === 'amd64' ? 'modern-x86' : 'modern-arm64'))).toBe(
 			true,
 		)
@@ -86,6 +95,24 @@ describe('built-in Machines catalog', () => {
 			url: 'https://iso.omarchy.org/omarchy-4.0.4.iso',
 		})
 		expect(images[0].cloudInit).toBeUndefined()
+	})
+
+	test('ships Home Assistant OS as a packed appliance disk that asks for no credentials', () => {
+		const images = builtinMachinesCatalog.images.filter((image) => image.familyId === 'home-assistant')
+		expect(images.map(({arch, url}) => ({arch, url}))).toEqual([
+			{
+				arch: 'amd64',
+				url: 'https://github.com/home-assistant/operating-system/releases/download/18.4/haos_ova-18.4.qcow2.xz',
+			},
+			{
+				arch: 'arm64',
+				url: 'https://github.com/home-assistant/operating-system/releases/download/18.4/haos_generic-aarch64-18.4.qcow2.xz',
+			},
+		])
+		for (const image of images) {
+			expect(image).toMatchObject({compression: 'xz', diskFormat: 'qcow2', requiresCredentials: false})
+			expect(image.cloudInit).toBeUndefined()
+		}
 	})
 
 	test('ships Android as a graphical native image on both architectures', () => {
@@ -243,6 +270,7 @@ describe('built-in Machines catalog', () => {
 				'dl-cdn.alpinelinux.org',
 				'iso.omarchy.org',
 				'archive.org',
+				'github.com',
 			]).toContain(url.hostname)
 			expect(image.url).not.toMatch(/\/(current|latest|daily)\//)
 			expect(image.sha256).toMatch(/^[0-9a-f]{64}$/)
@@ -251,6 +279,11 @@ describe('built-in Machines catalog', () => {
 			if (image.familyId === 'ubuntu') expect(image.url).toMatch(/\/release-\d{8}\//)
 			if (image.familyId === 'fedora') expect(image.url).toMatch(/\/releases\/44\/.+44-1\.7\./)
 			if (image.familyId === 'debian') expect(image.url).toMatch(/\/20260706-2531\/.+-20260706-2531\.qcow2$/)
+			if (image.familyId === 'home-assistant') {
+				expect(image.url).toMatch(
+					/^https:\/\/github\.com\/home-assistant\/operating-system\/releases\/download\/18\.4\//,
+				)
+			}
 			if (image.familyId === 'alpine')
 				expect(image.url).toMatch(/\/v3\.24\/releases\/cloud\/.+3\.24\.1.+uefi-cloudinit.+\.qcow2$/)
 			if (image.familyId === 'android') expect(image.url).toContain('/release-20261108/ubuntu-26.04-server-cloudimg-')

@@ -418,7 +418,7 @@ export function createSettingsCatalog(
 			keywords: [
 				t('backups-setup'),
 				t('backups-configure'),
-				t('backups-configure.add-backup-location'),
+				t('backups-configure.add-a-backup-location'),
 				t('backups-setup-nas-or-umbrel-description'),
 				t('backups-setup-external-description'),
 				t('backups.select-backup-location'),

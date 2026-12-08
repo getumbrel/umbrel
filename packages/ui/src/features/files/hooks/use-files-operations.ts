@@ -369,11 +369,16 @@ export function useFilesOperations() {
 	// because menus can hold on to this function from an earlier render.
 	const pasteItemsFromClipboard = async ({toDirectory}: {toDirectory: string}) => {
 		const {clipboardMode, clipboardItems} = useFilesStore.getState()
+		// Checking the destination takes a moment, in which something else may have been copied
+		const isStillHeld = () => useFilesStore.getState().clipboardItems === clipboardItems
 		if (clipboardMode === 'copy') {
-			await copyItems({sourceItems: clipboardItems, toDirectory})
+			// A copy can be pasted again, so it is kept, and only its island steps down
+			if ((await copyItems({sourceItems: clipboardItems, toDirectory})) && isStillHeld()) {
+				useFilesStore.getState().markClipboardPasted()
+			}
 		} else if (clipboardMode === 'cut') {
 			const items = [...clipboardItems]
-			if (await moveItems({sourceItems: items, toDirectory})) clearClipboard()
+			if ((await moveItems({sourceItems: items, toDirectory})) && isStillHeld()) clearClipboard()
 		}
 	}
 

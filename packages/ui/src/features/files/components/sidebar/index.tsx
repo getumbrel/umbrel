@@ -137,11 +137,13 @@ export function Sidebar({className}: {className?: string}) {
 
 				{/* Network storage */}
 				{/* We don't wrap in AnimatePresence because this section is always rendered */}
-				{!isMember && <SidebarDivider />}
 				{showNetwork ? (
-					<SidebarSection>
-						<SidebarNetworkStorage />
-					</SidebarSection>
+					<>
+						<SidebarDivider />
+						<SidebarSection>
+							<SidebarNetworkStorage />
+						</SidebarSection>
+					</>
 				) : null}
 
 				{/* External Storage */}

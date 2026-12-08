@@ -295,6 +295,13 @@ export default router({
 		merge: privateProcedureWithMembers
 			.input(ids.extend({into: z.string()}))
 			.mutation(({ctx, input}) => changePeople(ctx, {type: 'merge', ...input})),
+		// Takes apart someone two people were merged into by mistake. Which faces
+		// were whose is not kept, so the person goes, with their name, and each
+		// of their faces is placed again: with whoever it resembles, or in new
+		// unnamed people to name and merge. Nobody else's faces move.
+		unmerge: privateProcedureWithMembers
+			.input(z.object({id: z.string()}))
+			.mutation(({ctx, input}) => changePeople(ctx, {type: 'unmerge', ...input})),
 		setHidden: privateProcedureWithMembers
 			.input(z.object({id: z.string(), hidden: z.boolean()}))
 			.mutation(({ctx, input}) => changePeople(ctx, {type: 'setHidden', ...input})),

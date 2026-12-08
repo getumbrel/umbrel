@@ -81,6 +81,8 @@ export function usePersonSuggestions({enabled = true}: {enabled?: boolean} = {})
 }
 
 const PEOPLE_KEY = getQueryKey(trpcReact.photos.people)
+// More of someone's faces than their cover (see usePersonFaces), which any change to who is who may change
+export const PERSON_FACES_KEY = ['photos-person-faces'] as const
 const PEOPLE_LIST_KEY = getQueryKey(trpcReact.photos.people.list)
 // Whether the change now settling is the only one still on its way (it
 // counts itself until it has settled). A read asked for while another is
@@ -120,6 +122,7 @@ export function usePeopleActions() {
 		void utils.photos.hidden.people.invalidate()
 		// A lightbox's "who is in this" carries names too
 		void utils.photos.items.get.invalidate()
+		void queryClient.invalidateQueries({queryKey: PERSON_FACES_KEY})
 	}
 	const settle = {onSettled: refresh}
 
@@ -163,6 +166,25 @@ export function usePeopleActions() {
 			// every search that was narrowed to either of them
 			void utils.photos.items.list.invalidate()
 			void utils.search.query.invalidate()
+		},
+	})
+	// Taken apart: the person goes at once, name and all. Who their faces are
+	// then (people already here, or new ones to name) only the server can say,
+	// and says in the lists read again.
+	const unmerge = trpcReact.photos.people.unmerge.useMutation({
+		onMutate: async ({id}) => {
+			await utils.photos.people.list.cancel()
+			rewrite((people) => people.filter((p) => p.id !== id))
+			// Nothing is asked about someone who is no longer anyone
+			await reask((suggestions) => suggestions.filter(({person, candidate}) => person.id !== id && candidate.id !== id))
+		},
+		onSettled: () => {
+			refresh()
+			// Their timeline is nobody's now, the photos in it are other people's,
+			// and a face placed with someone whose photos are hidden takes its photo there
+			void utils.photos.items.list.invalidate()
+			void utils.search.query.invalidate()
+			void utils.photos.hidden.status.invalidate()
 		},
 	})
 	const setHidden = trpcReact.photos.people.setHidden.useMutation({
@@ -241,6 +263,7 @@ export function usePeopleActions() {
 	return {
 		renamePerson: rename.mutateAsync,
 		mergePeople: merge.mutateAsync,
+		unmergePerson: unmerge.mutateAsync,
 		setPersonHidden: setHidden.mutateAsync,
 		setPhotosHidden: setPhotosHidden.mutateAsync,
 		setPersonCover: setCover.mutateAsync,

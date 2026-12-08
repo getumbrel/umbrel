@@ -33,9 +33,17 @@ describe('MachineNetworkModeRow', () => {
 
 	function render(
 		value: MachineNetworkMode,
-		{onChange = vi.fn(), savedMode}: {onChange?: () => void; savedMode?: MachineNetworkMode} = {},
+		{
+			onChange = vi.fn(),
+			savedMode,
+			lanFirstOs,
+		}: {onChange?: () => void; savedMode?: MachineNetworkMode; lanFirstOs?: string} = {},
 	) {
-		act(() => root.render(<MachineNetworkModeRow value={value} onChange={onChange} savedMode={savedMode} />))
+		act(() =>
+			root.render(
+				<MachineNetworkModeRow value={value} onChange={onChange} savedMode={savedMode} lanFirstOs={lanFirstOs} />,
+			),
+		)
 		const [nat, bridged] = [...container.querySelectorAll<HTMLButtonElement>('[role=radio]')]
 		return {nat, bridged, text: container.textContent ?? '', onChange}
 	}
@@ -56,6 +64,15 @@ describe('MachineNetworkModeRow', () => {
 	test("doesn't repeat the reconnect note for a machine that's already on the LAN", () => {
 		capabilities.current = {lanBridge: {available: true, interface: 'enp1s0'}}
 		expect(render('bridged', {savedMode: 'bridged'}).text).not.toContain('machines.network-lan-reconnect-note')
+	})
+
+	test('says what the LAN is for when the system only does its job there', () => {
+		capabilities.current = {lanBridge: {available: true, interface: 'enp1s0'}}
+		expect(render('nat').bridged.textContent).toContain('machines.network-lan-description')
+		expect(render('nat').bridged.textContent).not.toContain('machines.network-lan-description-for-os')
+		expect(render('nat', {lanFirstOs: 'Home Assistant'}).bridged.textContent).toContain(
+			'machines.network-lan-description-for-os',
+		)
 	})
 
 	test('says Ethernet is needed when Umbrel is on Wi-Fi or unwired', () => {

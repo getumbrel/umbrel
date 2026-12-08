@@ -6,7 +6,9 @@ import {trpcReact} from '@/trpc/trpc'
 import {signalToBars} from '@/utils/wifi'
 
 export function DesktopWifiButtonConnected({className}: {className?: string}) {
-	const wifiQ = trpcReact.wifi.connected.useQuery()
+	// The network is the owner's to see: a member is refused
+	const isOwner = trpcReact.user.get.useQuery().data?.role === 'owner'
+	const wifiQ = trpcReact.wifi.connected.useQuery(undefined, {enabled: isOwner})
 
 	if (wifiQ.isLoading || wifiQ.data?.status !== 'connected') return null
 

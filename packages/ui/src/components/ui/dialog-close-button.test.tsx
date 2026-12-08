@@ -123,6 +123,13 @@ describe('window close button', () => {
 		expect(closes()).toHaveLength(0)
 	})
 
+	// The cross is a hole in the circle, showing the window through it, with nothing behind
+	test.each(windows)('%s leaves the cross as a cut-out', async (_name, Window) => {
+		await mount(<Window />)
+		expect(closes()[0].querySelectorAll('svg')).toHaveLength(1)
+		expect(closes()[0].className).not.toContain('before:')
+	})
+
 	test('an AlertDialog never has one: its buttons decide', async () => {
 		await mount(
 			<AlertDialog open>

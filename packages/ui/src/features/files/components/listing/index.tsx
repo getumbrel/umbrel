@@ -1,4 +1,4 @@
-import {FolderLock, FolderX} from 'lucide-react'
+import {FolderClock, FolderLock, FolderX} from 'lucide-react'
 import {ComponentType, useEffect, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {TbLoader} from 'react-icons/tb'
@@ -13,11 +13,14 @@ import {useFilesKeyboardShortcuts} from '@/features/files/hooks/use-files-keyboa
 import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
 import {useNavigate} from '@/features/files/hooks/use-navigate'
 import {usePreferences} from '@/features/files/hooks/use-preferences'
-import {useIsFilesEmbedded, useIsFilesReadOnly} from '@/features/files/providers/files-capabilities-context'
+import {
+	useFilesCapabilities,
+	useIsFilesEmbedded,
+	useIsFilesReadOnly,
+} from '@/features/files/providers/files-capabilities-context'
 import {useFilesStore} from '@/features/files/store/use-files-store'
 import type {FileSystemItem} from '@/features/files/types'
 import {getFilesErrorMessage} from '@/features/files/utils/error-messages'
-import {cn} from '@/lib/utils'
 import {DockSpacer} from '@/modules/desktop/dock'
 
 export interface ListingProps {
@@ -103,7 +106,16 @@ function ListingContent({
 		)
 	})()
 
-	if (isEmbedded) return <Card className='relative min-h-0 flex-1 rounded-24 bg-white/4 !p-0 !pt-4'>{content}</Card>
+	// Rewind fades what is inside the card, never the card, when it changes whose files these are.
+	// In its stack of windows the card's panel is drawn by the window beneath (see RewindStage).
+	if (isEmbedded)
+		return (
+			<Card className='relative flex min-h-0 flex-1 flex-col rounded-24 bg-white/4 !p-0 !pt-4 in-data-rewind-stacked:bg-transparent'>
+				<div data-files-listing-content className='@container/listing flex min-h-0 flex-1 flex-col'>
+					{content}
+				</div>
+			</Card>
+		)
 	// Below the desktop layout the rows run to the sheet's edges, as a phone's lists do
 	return <div className='relative min-h-0 flex-1 max-sm:-mx-3'>{content}</div>
 }
@@ -145,7 +157,6 @@ export function Listing({
 	})
 
 	const isEmpty = !isLoading && items.length === 0
-	const isEmbedded = useIsFilesEmbedded()
 
 	// Something selected the moment it was made (a new folder) was selected as
 	// the listing first drew it, ahead of the server, with nothing yet known of
@@ -225,15 +236,9 @@ export function Listing({
 	const content = (
 		// Wrap in a flex column to ensure the context menu works. The column carries the
 		// listing's height, which Files' layout gives it, so a top banner shrinks
-		// the listing instead of pushing it past the sheet. The embedded (Rewind) explorer keeps
-		// the original height so snapshots render unchanged.
-		<div
-			ref={listingRef}
-			className={cn(
-				'flex flex-col',
-				isEmbedded ? 'h-[calc(100svh-226px-var(--safe-top))] lg:h-[calc(100vh-312px)]' : 'h-full',
-			)}
-		>
+		// the listing instead of pushing it past the sheet. The embedded (Rewind) explorer
+		// takes the room its own column has left.
+		<div ref={listingRef} className='flex h-full flex-col'>
 			{topBanner}
 			<ListingContent
 				items={items}
@@ -301,6 +306,19 @@ function ErrorView({error}: {error: unknown}) {
 	// A member following an owner's link: same calm state as a missing folder, not raw backend text
 	const isForbidden = message.includes('[forbidden]')
 	const Icon = isForbidden ? FolderLock : FolderX
+
+	// In Rewind, a folder a backup does not hold is no error: the folder is
+	// younger than the backup, or was never part of it. Rewind shows a backup
+	// by aliasing Files' roots to it.
+	const inBackup = !!useFilesCapabilities().pathAliases
+	if (inBackup && isNotFound)
+		return (
+			<StateView
+				icon={<FolderClock className='size-9 text-white/30' strokeWidth={1.5} />}
+				title={t('rewind.not-in-backup')}
+				description={t('rewind.not-in-backup-description')}
+			/>
+		)
 
 	return (
 		<StateView

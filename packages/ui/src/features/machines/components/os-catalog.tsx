@@ -15,7 +15,7 @@ import type {FileSystemItem} from '@/features/files/types'
 import {CatalogIntro} from '@/features/machines/components/os-catalog-intro'
 import {OsIcon, OsIconGlow} from '@/features/machines/components/os-icon'
 import {layoutMorphTransition, MACHINES_CONFIGURE_PATH} from '@/features/machines/constants'
-import {useOsImages} from '@/features/machines/hooks/use-machines'
+import {useMachineCapabilities, useOsImages} from '@/features/machines/hooks/use-machines'
 import type {OsImage} from '@/features/machines/types'
 import {osImageVersionLabel, prettyMb} from '@/features/machines/utils'
 import {cn} from '@/lib/utils'
@@ -27,10 +27,8 @@ const MiniBrowser = lazy(() =>
 	import('@/features/files/components/mini-browser').then((m) => ({default: m.MiniBrowser})),
 )
 
-// Custom disks are restricted to raw images until structured formats can be
-// converted in a sandbox that cannot follow references into the host filesystem.
-const DISK_IMAGE_ACCEPT = '.iso,.img'
-const isDiskImagePath = (path: string) => /\.(iso|img)$/i.test(path)
+const DISK_IMAGE_ACCEPT = '.iso,.qcow2,.img,.vmdk,.vdi,.vhdx,.vhd'
+const isDiskImagePath = (path: string) => /\.(iso|qcow2|img|vmdk|vdi|vhdx|vhd)$/i.test(path)
 
 type CatalogImage = OsImage
 
@@ -86,6 +84,9 @@ let introDismissedThisSession = false
 // and morphs into this catalog on commit via the shared icon layoutIds.
 export default function OsCatalog({intro: introRequested = false}: {intro?: boolean}) {
 	const {osImages, isLoading} = useOsImages()
+	// Asked here so the configure page opens already knowing which networks a
+	// machine can join
+	useMachineCapabilities()
 	const [searchParams] = useSearchParams()
 	const families = groupOsImages(osImages)
 	const popularFamilies = POPULAR_FAMILY_IDS.flatMap((id) => families.filter((family) => family.familyId === id))
@@ -140,11 +141,11 @@ export default function OsCatalog({intro: introRequested = false}: {intro?: bool
 			{isLoading ? (
 				<>
 					{/* Placeholder groups mirror the amd64 catalog — the fullest — with
-					    More counting its six families plus the Custom machine card. The
+					    More counting its eight families plus the Custom machine card. The
 					    catalog's arch mix isn't knowable before data arrives, so smaller
 					    (arm64) catalogs briefly over-reserve rather than jumping taller. */}
 					<SkeletonCatalogGroup count={4} />
-					<SkeletonCatalogGroup count={7} />
+					<SkeletonCatalogGroup count={9} />
 				</>
 			) : (
 				<>

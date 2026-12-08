@@ -17,7 +17,6 @@ import {
 	getGridScrollerPadding,
 	getListRowHeight,
 	GRID_GAP,
-	LISTING_FADE_BOTTOM_PX,
 	LISTING_FADE_TOP_PX,
 } from '@/features/files/utils/get-grid-column-count'
 import {getItemKey} from '@/features/files/utils/get-item-key'
@@ -277,12 +276,15 @@ const gridCellKey = ({columnIndex, rowIndex, data}: {columnIndex: number; rowInd
 // tucks its dock away as the listing scrolls, and keeps only room to clear it
 // at the very end. Embedded in Rewind there is no dock: only the card's fade.
 const DOCK_BREATHING_ROOM_PX = 12
+// What floats over the foot of an embedded listing (Rewind's restore pill) and the
+// fade that leads into it (.umbrel-files-fade-scroller.embedded in index.css)
+const EMBEDDED_BOTTOM_INSET_PX = 104
 const SCROLL_END_SPACER_UNDER_DOCK_PX = 96
 function useBottomInset() {
 	const isEmbedded = useIsFilesEmbedded()
 	const dockClearance = useDockClearance()
 	const {low} = useHomeFit()
-	if (isEmbedded) return LISTING_FADE_BOTTOM_PX
+	if (isEmbedded) return EMBEDDED_BOTTOM_INSET_PX
 	return low ? SCROLL_END_SPACER_UNDER_DOCK_PX : Math.round(dockClearance) + DOCK_BREATHING_ROOM_PX
 }
 

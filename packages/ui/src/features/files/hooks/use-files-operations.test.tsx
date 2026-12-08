@@ -92,6 +92,7 @@ beforeEach(() => {
 		draggedItems: [],
 		clipboardItems: [],
 		clipboardMode: null,
+		clipboardPasted: false,
 		incomingItems: [],
 		pendingPaths: new Map(),
 	})
@@ -140,6 +141,62 @@ describe('Files command capabilities', () => {
 
 		expect(mocks.pathOperations).toHaveBeenCalledWith({path: '/Home/Cloud'})
 		expect(mocks.enqueueServer).not.toHaveBeenCalled()
+		// Nothing was pasted, so it is still on offer
+		expect(useFilesStore.getState().clipboardPasted).toBe(false)
+	})
+
+	it('keeps a pasted copy on the clipboard, and stops offering it', async () => {
+		const copied = [item(['copy'])]
+		act(() => useFilesStore.setState({clipboardItems: copied, clipboardMode: 'copy'}))
+
+		await act(() => actions.pasteItemsFromClipboard({toDirectory: '/Home/Documents'}))
+
+		expect(mocks.enqueueServer).toHaveBeenCalledWith('copy', copied, '/Home/Documents')
+		expect(useFilesStore.getState()).toMatchObject({
+			clipboardItems: copied,
+			clipboardMode: 'copy',
+			clipboardPasted: true,
+		})
+
+		// ...and can be pasted a second time
+		await act(() => actions.pasteItemsFromClipboard({toDirectory: '/Home/Downloads'}))
+		expect(mocks.enqueueServer).toHaveBeenLastCalledWith('copy', copied, '/Home/Downloads')
+
+		// Copying again puts it back on offer
+		act(() => {
+			useFilesStore.setState({selectedItems: copied})
+			useFilesStore.getState().copyItemsToClipboard()
+		})
+		expect(useFilesStore.getState().clipboardPasted).toBe(false)
+	})
+
+	it('lets go of what was cut once it is pasted', async () => {
+		const cut = [item(['move'])]
+		act(() => useFilesStore.setState({clipboardItems: cut, clipboardMode: 'cut'}))
+
+		await act(() => actions.pasteItemsFromClipboard({toDirectory: '/Home/Documents'}))
+
+		expect(mocks.enqueueServer).toHaveBeenCalledWith('move', cut, '/Home/Documents')
+		expect(useFilesStore.getState()).toMatchObject({clipboardItems: [], clipboardMode: null})
+	})
+
+	it('leaves alone what was copied while a paste was being checked', async () => {
+		let resolveOperations!: (operations: string[]) => void
+		mocks.pathOperations.mockReturnValue(new Promise((resolve) => (resolveOperations = resolve)))
+		act(() => useFilesStore.setState({clipboardItems: [item(['copy'])], clipboardMode: 'copy'}))
+
+		let paste!: Promise<void>
+		await act(async () => {
+			paste = actions.pasteItemsFromClipboard({toDirectory: '/Home/Documents'})
+		})
+		const newer = [item(['copy'])]
+		act(() => useFilesStore.setState({clipboardItems: newer, clipboardMode: 'copy'}))
+		await act(async () => {
+			resolveOperations(['writable'])
+			await paste
+		})
+
+		expect(useFilesStore.getState()).toMatchObject({clipboardItems: newer, clipboardPasted: false})
 	})
 
 	it('rejects dragged items that lack the move capability explicitly', async () => {

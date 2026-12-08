@@ -158,9 +158,21 @@ test('a final event refreshes the status so the operation does not come back', a
 	expect(progress).toBeNull()
 })
 
-test('members never read the owner-only status', async () => {
+test('members never read the owner-only status or listen for its events', async () => {
 	role = 'member'
 	await render()
 	expect(statusReads).toBe(0)
+	expect(listeners).toEqual({})
 	expect(progress).toBeNull()
+})
+
+test('the owner listens for every kind of progress', async () => {
+	await render()
+	expect(Object.keys(listeners).sort()).toEqual([
+		'raid:expansion-progress',
+		'raid:failsafe-transition-progress',
+		'raid:rebuild-progress',
+		'raid:replace-progress',
+		'raid:scrub-progress',
+	])
 })

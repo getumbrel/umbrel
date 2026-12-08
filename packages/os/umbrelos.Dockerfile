@@ -312,7 +312,8 @@ RUN set -e; \
 #
 # NVIDIA ships nvidia-smi in nvidia-driver-cuda, which also enables
 # nvidia-persistenced. Every amd64 image carries the driver whether or not an
-# NVIDIA GPU is present, so leave the daemon disabled.
+# NVIDIA GPU is present, and the daemon fails without one, so don't start it at
+# boot. A udev rule in the overlay starts it when the driver takes a GPU.
 #
 # NVIDIA's nvidia_drm module claims the same PCI IDs as nvidia, so udev would
 # autoload it with modesetting on and give NVIDIA GPUs a /dev/dri card and render
@@ -740,6 +741,7 @@ RUN apt-get install --yes sudo nano vim less man iproute2 iputils-ping curl wget
 # QEMU's OpenGL module loads libEGL at runtime without declaring it as a hard
 # package dependency, so keep libegl1 explicit for the headless virgl display.
 # eject loads the medium of a USB drive a guest ejected before it changes hands.
+# xz unpacks catalog images that are published compressed.
 RUN apt-get install --yes --no-install-recommends \
     libvirt-daemon-system \
     libvirt-daemon-driver-qemu \
@@ -761,6 +763,7 @@ RUN apt-get install --yes --no-install-recommends \
     alsa-utils \
     cloud-image-utils \
     libarchive-tools \
+    xz-utils \
     xorriso \
     genisoimage \
     dosfstools \

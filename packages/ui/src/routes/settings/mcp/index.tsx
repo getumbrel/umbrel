@@ -11,6 +11,7 @@ import {Dialog, DialogHeader, DialogScrollableContent, DialogTitle} from '@/comp
 import {Drawer, DrawerContent, DrawerHeader, DrawerScroller, DrawerTitle} from '@/components/ui/drawer'
 import {listClass} from '@/components/ui/list'
 import {Loading} from '@/components/ui/loading'
+import {PickListAdd} from '@/components/ui/pick-list'
 import {Switch} from '@/components/ui/switch'
 import {toast} from '@/components/ui/toast'
 import {machineIconSrc} from '@/features/machines/components/os-icon'
@@ -561,15 +562,16 @@ function EnabledView({
 	return (
 		<div className='flex flex-col gap-y-5'>
 			<section className='flex flex-col gap-2'>
-				<div className='flex items-center justify-between gap-3'>
-					<SectionLabel>{t('mcp-agents')}</SectionLabel>
-					<Button size='sm' onClick={onConnectNewAgent}>
-						{t('mcp-connect-new-agent')}
-					</Button>
-				</div>
+				<SectionLabel>{t('mcp-agents')}</SectionLabel>
 				<p className='-mt-1 text-12 leading-tight text-white/50'>{t('mcp-agents-description')}</p>
+				{/* The list ends in the way to add to it, as the lists of what agents may
+				    use do. Its plus stands where the logos do, its label where the names do.
+				    With no agents, that row is the whole card. */}
 				<div className={listClass}>
 					<ConnectionStatus tokens={tokens} revoking={revoking} onRevoke={onRevokeToken} />
+					<PickListAdd className='h-14 px-3 text-13 [&>span:first-child]:size-8' onClick={onConnectNewAgent}>
+						{t('mcp-connect-an-agent')}
+					</PickListAdd>
 				</div>
 			</section>
 
@@ -814,7 +816,6 @@ function ConnectionStatus({
 	revoking: boolean
 	onRevoke: (token: McpToken) => void
 }) {
-	const {t} = useTranslation()
 	// The rows' relative times and live dots depend on the clock, which the
 	// compiler-memoized rows only see as a prop. A slow tick keeps them current,
 	// and a poll can bring timestamps newer than the last tick.
@@ -824,19 +825,11 @@ function ConnectionStatus({
 
 	return (
 		<AnimatePresence initial={false}>
-			{tokens.length > 0 ? (
-				tokens.map((token) => (
-					<AnimatedRow key={token.id} reorder>
-						<TokenConnectionRow token={token} now={now} revoking={revoking} onRevoke={() => onRevoke(token)} />
-					</AnimatedRow>
-				))
-			) : (
-				<AnimatedRow key='empty' reorder>
-					<div className='grid min-h-16 place-items-center px-4 py-5 text-center text-13 text-white/40'>
-						{t('mcp-no-agents')}
-					</div>
+			{tokens.map((token) => (
+				<AnimatedRow key={token.id} reorder>
+					<TokenConnectionRow token={token} now={now} revoking={revoking} onRevoke={() => onRevoke(token)} />
 				</AnimatedRow>
-			)}
+			))}
 		</AnimatePresence>
 	)
 }

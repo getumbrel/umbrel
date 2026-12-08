@@ -1,5 +1,5 @@
 import {ClipboardPaste, CloudDownload, FilePlus2, FolderPlus, Upload} from 'lucide-react'
-import {useEffect, useLayoutEffect, useMemo, useRef} from 'react'
+import {useEffect, useMemo, useRef} from 'react'
 import {useTranslation} from 'react-i18next'
 import {TbWorldPlus} from 'react-icons/tb'
 import {useLocation, useNavigate as useRouterNavigate} from 'react-router-dom'
@@ -34,7 +34,6 @@ export function DirectoryListing() {
 	const {t} = useTranslation()
 	const {
 		currentPath,
-		uiPath,
 		isBrowsingApps,
 		isBrowsingMachines,
 		isBrowsingExternalStorage,
@@ -42,7 +41,6 @@ export function DirectoryListing() {
 		isViewingNetworkDevices,
 		isViewingNetworkShares,
 		isBrowsingNetworkStorage,
-		navigateToDirectory,
 	} = useNavigate()
 	const isEmbedded = useIsFilesEmbedded()
 	const isReadOnly = useIsFilesReadOnly()
@@ -166,19 +164,10 @@ export function DirectoryListing() {
 
 	// Disable actions while loading or on error; only hide the path bar on error
 	const disableActions = Boolean(isLoading || error)
-	const hidePath = Boolean(error)
-
-	// In embedded contexts (e.g., Rewind), if the current directory doesn't exist in a snapshot,
-	// we automatically fall back to the nearest existing parent.
-	// We use useLayoutEffect to navigate before paint to avoid a visible flicker of the error screen ("No such file or folder").
-	useLayoutEffect(() => {
-		if (!isEmbedded || !error) return
-		// climb the logical UI path to the nearest existing parent
-		const logicalBase = uiPath.startsWith('/Apps') ? '/Apps' : '/Home'
-		const lastSlash = uiPath.lastIndexOf('/')
-		const parentUi = lastSlash > 0 ? uiPath.slice(0, lastSlash) : logicalBase
-		if (parentUi && parentUi !== uiPath) navigateToDirectory(parentUi)
-	}, [isEmbedded, error, uiPath, navigateToDirectory])
+	// Rewind keeps its place as it moves through time. A folder a backup does
+	// not hold stays named, with the listing saying so, and is there again a
+	// step later.
+	const hidePath = Boolean(error) && !isEmbedded
 
 	// What can be done to this folder. The bar draws its pills from these, a
 	// phone its + menu, and the menu on empty space its first items.

@@ -886,6 +886,8 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		// ... and so is whether the models read on a GPU
 		await expect(umbreld.client.search.indexingOnGpu.query()).rejects.toThrow('owner')
 		await expect(umbreld.client.search.setIndexingOnGpu.mutate({enabled: false})).rejects.toThrow('owner')
+		// ... and so is having everything read again (TEMPORARY: remove before the public launch)
+		await expect(umbreld.client.search.reanalyze.mutate()).rejects.toThrow('owner')
 		// ... and an agent, which is let in as the owner, does not find it
 		const asOwner = await askAgent('umbrellas')
 		expect(asOwner.files.length).toBeGreaterThan(0)
@@ -1001,6 +1003,37 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		expect(await umbreld.client.search.setFilmsExcluded.mutate({excluded: true})).toBe(true)
 		expect(await umbreld.client.search.filmsExcluded.query()).toBe(true)
 		expect((await shown()).some((path) => films.includes(path))).toBe(true)
+	})
+
+	// TEMPORARY: remove before the public launch, with search.reanalyze
+	test('reads everything again once the owner has it start over, and keeps thumbnails and people', async () => {
+		const indexing = async () => (await umbreld.client.search.indexing.query()).progress
+		const before = await indexing()
+		expect(before.embedding.completed).toBeGreaterThan(0)
+
+		expect(await umbreld.client.search.reanalyze.mutate()).toBe(true)
+
+		// What the models made is gone, and is theirs to make again. The
+		// thumbnails are as they were.
+		await pRetry(
+			async () => {
+				const progress = await indexing()
+				expect(progress.embedding.completed).toBeLessThan(before.embedding.completed)
+				expect(progress.embedding.total).toBe(before.embedding.total)
+				expect(progress.previews).toEqual(before.previews)
+			},
+			{retries: 20, factor: 1, minTimeout: 1000},
+		)
+
+		// Read again, everything is found as it was: by what it shows, by the
+		// words in it, and by who is in it, who is still who the owner said
+		await pRetry(async () => {
+			expect(await search('a red square')).toEqual(['picture-one.png'])
+			expect(await search('hovercraft')).toEqual(['sign.png'])
+			expect(await umbreld.client.photos.people.list.query({hidden: true})).toMatchObject([
+				{id: personId, name: 'Eileen', count: 2},
+			])
+		}, whenRead)
 	})
 
 	test('goes by name alone while the model cannot be asked', async () => {

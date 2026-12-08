@@ -186,6 +186,30 @@ describe('libvirt domain XML', () => {
 		}
 	})
 
+	test('gives Home Assistant OS the guest agent port it shuts down and restarts through', () => {
+		const xmlFor = (overrides: Partial<MachineDefinition>) =>
+			buildDomainXml({
+				definition: definition(overrides),
+				machineDirectory: '/data/machines/agent',
+				runtimeDirectory: '/run/umbrel-machines/agent',
+				acceleration: 'kvm',
+				firmwareCode: '/usr/share/OVMF/OVMF_CODE_4M.fd',
+			})
+		const channel = "<channel type='unix'><target type='virtio' name='org.qemu.guest_agent.0'/></channel>"
+
+		for (const xml of [
+			xmlFor({osId: 'home-assistant'}),
+			xmlFor({osId: 'home-assistant', arch: 'arm64', platformProfile: 'modern-arm64', machineType: 'virt-9.2'}),
+		]) {
+			expect(xml).toContain(channel)
+			// The port sits on the controller the clipboard channel already pins
+			expect(xml.match(/<controller type='virtio-serial'/g)).toHaveLength(1)
+		}
+		for (const xml of [xmlFor({}), xmlFor({osId: 'ubuntu'}), xmlFor({osId: 'windows-11'})]) {
+			expect(xml).not.toContain('org.qemu.guest_agent.0')
+		}
+	})
+
 	test('uses TCG maximum CPU for a cross-architecture ARM guest', () => {
 		const xml = buildDomainXml({
 			definition: definition({

@@ -206,7 +206,10 @@ export function ListViewFileItem({
 					: formatFilesystemSize(item.size ?? null)}
 			</div>
 
-			<div className={cn(cellClass, 'flex-[2]', fadedContent && 'opacity-50')} title={location}>
+			<div
+				className={cn(cellClass, 'flex-[2] @max-[620px]/listing:hidden', fadedContent && 'opacity-50')}
+				title={location}
+			>
 				{isUploading
 					? uploadingProgress !== 0
 						? t('files-state.uploading')

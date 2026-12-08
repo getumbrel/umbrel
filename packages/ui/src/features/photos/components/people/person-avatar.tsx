@@ -30,6 +30,9 @@ export function PersonAvatar({
 	size,
 	fluid = false,
 	detail = false,
+	bare = false,
+	onLoad,
+	onError,
 	className,
 	style,
 }: {
@@ -42,6 +45,14 @@ export function PersonAvatar({
 	// The face is being looked at closely (is this the same person?): it may
 	// take a larger picture than a face merely shown
 	detail?: boolean
+	// Laid over another picture of them (see FaceFlick): nothing of it shows
+	// until the face is there, which is then there at once. Whoever lays it
+	// there does the fading.
+	bare?: boolean
+	// The face is there to be seen
+	onLoad?: () => void
+	// ... or never will be
+	onError?: () => void
 	className?: string
 	style?: React.CSSProperties
 }) {
@@ -65,10 +76,14 @@ export function PersonAvatar({
 		<span
 			className={cn(
 				'relative block shrink-0 overflow-hidden rounded-full',
-				tint === undefined && 'bg-white/8',
+				tint === undefined && !bare && 'bg-white/8',
 				className,
 			)}
-			style={{backgroundColor: tintColor(tint), ...(fluid ? {} : {width: size, height: size}), ...style}}
+			style={{
+				backgroundColor: bare ? undefined : tintColor(tint),
+				...(fluid ? {} : {width: size, height: size}),
+				...style,
+			}}
 		>
 			{url && (
 				<img
@@ -77,9 +92,14 @@ export function PersonAvatar({
 					alt=''
 					draggable={false}
 					decoding='async'
-					onLoad={() => setLoadedUrl(url)}
+					onLoad={() => {
+						setLoadedUrl(url)
+						onLoad?.()
+					}}
+					onError={onError}
 					className={cn(
-						'absolute max-w-none transition-opacity duration-300 motion-reduce:transition-none',
+						'absolute max-w-none',
+						!bare && 'transition-opacity duration-300 motion-reduce:transition-none',
 						!crop && 'inset-0 size-full object-cover',
 						loadedUrl === url ? 'opacity-100' : 'opacity-0',
 					)}

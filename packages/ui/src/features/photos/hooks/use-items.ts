@@ -263,13 +263,17 @@ export function useItems(
 	)
 	const isTail = before !== undefined && tailed.data !== undefined
 	const query = isTail ? tailed : whole
-	const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data])
+	// Hidden locked again is not asked for, but the list it was read into is
+	// still what the query holds until the cache lets go of it (see
+	// PhotosHiddenProvider). None of it is shown, nor how much there was.
+	const shut = filter.hidden === true && !unlocked
+	const items = useMemo(() => (shut ? [] : (query.data?.pages.flatMap((page) => page.items) ?? [])), [shut, query.data])
 	return {
 		items,
 		// The moment the list runs back from, when it is a tail
 		before: isTail ? before : undefined,
 		// How many the filter matches in all, beyond the pages loaded so far
-		total: whole.data?.pages[0]?.total,
+		total: shut ? undefined : whole.data?.pages[0]?.total,
 		isLoading: whole.isLoading,
 		// The list from the top is still the last filter's, held up for this one's
 		held,

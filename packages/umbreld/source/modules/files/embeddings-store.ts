@@ -99,7 +99,21 @@ export default class EmbeddingsStore {
 		this.#database = new BetterSqlite3(databasePath, {timeout: 5000})
 		this.#database.pragma('journal_mode = WAL')
 		this.created = this.#database.pragma('user_version', {simple: true}) !== VERSION
-		if (this.created) {
+		this.#makeTables(this.created)
+	}
+
+	// Empties the store: everything the models made is gone, and is to be made
+	// again. Should this be cut short, the store is emptied when next opened.
+	empty() {
+		this.#database.exec(`
+			PRAGMA user_version = 0;
+			DROP TABLE IF EXISTS unembedded;
+		`)
+		this.#makeTables(true)
+	}
+
+	#makeTables(startOver: boolean) {
+		if (startOver) {
 			this.#database.exec(`
 				DROP TABLE IF EXISTS vectors;
 				CREATE TABLE vectors (

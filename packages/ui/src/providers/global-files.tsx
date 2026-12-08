@@ -18,7 +18,7 @@ interface AudioState {
 
 // ---------------- Long-running filesystem operations ----------------
 // Copy and move currently (could be extended to other operations, such as archive and unarchive)
-// Used for the operations floating island, and the rewind restore progress dialog
+// Used for the operations floating island, and the progress on Rewind's restore pill
 type OperationProgress = RouterOutput['files']['operationProgress'][number]
 export type OperationsInProgress = OperationProgress[]
 

@@ -975,6 +975,11 @@ export default class FileIndexEngine {
 		this.#enrichment.setModelsOnGpu(allowed)
 	}
 
+	// TEMPORARY: remove before the public launch (see FileIndexEnrichment#readEverythingAgain)
+	rebuildSearchIndex() {
+		return this.#enrichment.readEverythingAgain()
+	}
+
 	startBackgroundReconciliation() {
 		if (!this.#started || this.#stopping) return
 		this.#enrichment.startBackground()

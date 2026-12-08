@@ -7,9 +7,12 @@ import {trpcReact} from '@/trpc/trpc'
 // USB disks backing the running system, internal drives, and network shares.
 export function useExternalStorageDevices({enabled = true}: {enabled?: boolean} = {}) {
 	const utils = trpcReact.useUtils()
-	const userQ = trpcReact.user.get.useQuery()
-	// Also used during onboarding, before an owner account exists.
-	const canList = enabled && userQ.data?.role !== 'member'
+	// Also used during onboarding, before an owner account exists: there is
+	// nobody signed in to ask about then. Once there is, the drives are the
+	// owner's, and are not asked for until the one signed in is known to be them.
+	const noAccountYet = trpcReact.user.exists.useQuery().data === false
+	const userQ = trpcReact.user.get.useQuery(undefined, {enabled: !noAccountYet})
+	const canList = enabled && (noAccountYet || userQ.data?.role === 'owner')
 	// Held while this is in a window rendered ahead and not yet shown
 	const live = useSlotLive()
 

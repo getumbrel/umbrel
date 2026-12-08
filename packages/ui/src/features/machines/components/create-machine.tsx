@@ -1,6 +1,7 @@
 import {ChevronDown, Eye, EyeOff, Pencil} from 'lucide-react'
 import {AnimatePresence, motion} from 'motion/react'
 import {lazy, Suspense, useEffect, useId, useState} from 'react'
+import {Trans} from 'react-i18next'
 import {FaLock} from 'react-icons/fa6'
 import {Navigate, useNavigate, useSearchParams} from 'react-router-dom'
 
@@ -17,6 +18,7 @@ import {
 	getMachineSpecProfile,
 	getOsVisuals,
 	hostReservedMemoryBytes,
+	lanFirstFamily,
 	layoutMorphTransition,
 	machinePath,
 	MACHINES_ADD_PATH,
@@ -24,6 +26,7 @@ import {
 	machineSegmentButtonClass,
 	MAX_DISK_SIZE_GB,
 	MIN_MEMORY_GB,
+	prefersLanNetwork,
 	recommendedCores,
 } from '@/features/machines/constants'
 import {useMachineActions} from '@/features/machines/hooks/use-machine-actions'
@@ -57,7 +60,7 @@ export default function CreateMachine() {
 	const isoPath = searchParams.get('iso')
 
 	const {osImages, isLoading} = useOsImages()
-	const {capabilities} = useMachineCapabilities()
+	const {capabilities, isLoading: capabilitiesLoading} = useMachineCapabilities()
 	const {machines} = useMachines()
 	const {create} = useMachineActions()
 	const {threads} = useCpu()
@@ -100,11 +103,16 @@ export default function CreateMachine() {
 	const [firmware, setFirmware] = useState<'uefi' | 'bios'>('uefi')
 	const [diskBus, setDiskBus] = useState<'virtio' | 'sata'>('virtio')
 	const [diskDirectory, setDiskDirectory] = useState<string>()
-	const [networkMode, setNetworkMode] = useState<MachineNetworkMode>('nat')
+	const [networkModeChoice, setNetworkModeChoice] = useState<MachineNetworkMode | null>(null)
 	const [advancedOpen, setAdvancedOpen] = useState(false)
 	const [diskBrowserOpen, setDiskBrowserOpen] = useState(false)
 	const [isCreating, setIsCreating] = useState(false)
 	const diskMinimumErrorId = useId()
+
+	// Private unless this OS belongs on the user's network and Umbrel can put it
+	// there. Follows the answer as it loads, until the user chooses.
+	const networkMode =
+		networkModeChoice ?? (prefersLanNetwork(osImage) && capabilities?.lanBridge?.available ? 'bridged' : 'nat')
 
 	// Seed the specs from the OS profile once the catalog, thread count and host
 	// memory have loaded, clamping to what this Umbrel can actually spare
@@ -120,7 +128,10 @@ export default function CreateMachine() {
 		if (maxMemoryGb !== undefined) setMemoryGb((value) => Math.min(value, maxMemoryGb))
 	}, [maxMemoryGb])
 
-	if (isLoading) {
+	// A system that starts on the user's network waits to hear whether it can,
+	// so the choice never changes hands after the page has drawn. The catalog
+	// asks ahead, which leaves only a cold load of this page waiting here.
+	if (isLoading || (prefersLanNetwork(osImage) && capabilitiesLoading)) {
 		return (
 			<div className='grid min-h-[320px] w-full place-items-center p-12'>
 				<Spinner />
@@ -138,6 +149,7 @@ export default function CreateMachine() {
 			? `${osImage.name} ${osImage.variantName}`
 			: osImage.name
 		: stripDiskImageExtension(isoPath!.split('/').pop() ?? '')
+	const lanFirst = prefersLanNetwork(osImage) ? lanFirstFamily(osImage?.familyId) : undefined
 	const customSourceType = isoPath ? (/\.iso$/i.test(isoPath) ? 'installer' : 'disk-image') : undefined
 	const sourceVersion = osImage
 		? osImageVersionLabel(osImage)
@@ -544,7 +556,12 @@ export default function CreateMachine() {
 								</div>
 							</SpecRow>
 						)}
-						<MachineNetworkModeRow value={networkMode} onChange={setNetworkMode} disabled={isCreating} />
+						<MachineNetworkModeRow
+							value={networkMode}
+							onChange={setNetworkModeChoice}
+							disabled={isCreating}
+							lanFirstOs={lanFirst ? sourceName : undefined}
+						/>
 						{/* Custom images may target either supported guest architecture */}
 						{isCustomSource && (
 							<SpecRow label={t('machines.architecture')} wide>
@@ -698,8 +715,20 @@ export default function CreateMachine() {
 				transition={{delay: 0.2, duration: 0.35, ease: 'easeOut'}}
 				className='flex flex-col items-stretch justify-between gap-4 border-t border-white/6 pt-6 md:flex-row md:items-center'
 			>
-				<span className={`text-13 -tracking-2 text-white/35 ${requiresCredentials ? '' : 'invisible max-md:hidden'}`}>
-					{t('machines.configure-installs-itself', {os: sourceName})}
+				<span className={`text-13 -tracking-2 text-white/35 ${isCustomSource ? 'invisible max-md:hidden' : ''}`}>
+					{/* A system that is set up in the browser says where, as long as it
+					    is going on the network that address works from */}
+					{lanFirst && networkMode === 'bridged' ? (
+						<Trans
+							t={t}
+							i18nKey='machines.configure-finish-in-browser'
+							values={{os: sourceName, address: lanFirst.address}}
+							// The address is the one thing here to remember
+							components={{highlight: <span className='text-white/70' />}}
+						/>
+					) : (
+						t('machines.configure-installs-itself', {os: sourceName})
+					)}
 				</span>
 				{/* Stacked with the primary on top below md (dialog-size buttons are
 				    full-width there), a Cancel→Create row from md up */}

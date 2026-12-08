@@ -35,6 +35,7 @@ import {
 	diskStepGb,
 	getOsVisuals,
 	hostReservedMemoryBytes,
+	lanFirstFamily,
 	machinePath,
 	MACHINES_PATH,
 	machineSegmentButtonClass,
@@ -390,6 +391,7 @@ export default function MachineSettings() {
 							onChange={setNetworkModeChoice}
 							disabled={disabled}
 							savedMode={machine.networkMode}
+							lanFirstOs={lanFirstFamily(machine.osId) ? machine.osName : undefined}
 							footer={
 								// Say so before saving deletes forwards, rather than dropping them quietly
 								networkMode === 'bridged' &&

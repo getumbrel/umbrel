@@ -81,6 +81,7 @@ export type FileIndexRequestMethod =
 	| 'directorySizes'
 	| 'searchCandidates'
 	| 'status'
+	| 'rebuildSearchIndex'
 
 export type FileIndexNotificationMethod =
 	| 'noteWatcherChanges'

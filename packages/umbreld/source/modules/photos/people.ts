@@ -76,6 +76,7 @@ export type PeopleChange =
 	| {type: 'setHidden'; id: string; hidden: boolean}
 	| {type: 'setCover'; id: string; itemId?: string}
 	| {type: 'merge'; into: string; ids: string[]}
+	| {type: 'unmerge'; id: string}
 	| {type: 'removeItems'; id: string; itemIds: string[]}
 	| {type: 'dismissSuggestion'; id: string; candidateId: string}
 
@@ -276,30 +277,88 @@ export class PeopleAssigner {
 			}
 			const here = taken.get(atMs) ?? new Set()
 			taken.set(atMs, here)
-			const vector = faceEmbedding(embedding)
-			let personId: string | undefined
-			let best = 0
-			for (const [candidateId, average] of people) {
-				if (here.has(candidateId)) continue
-				const likeness = similarity(vector, average)
-				if (likeness > best && likeness >= (average.faces < MIN_FACES ? SAME_NEW_PERSON : SAME_PERSON)) {
-					best = likeness
-					personId = candidateId
-				}
-			}
-			if (personId) {
-				add(people.get(personId)!, vector)
-			} else {
-				personId = randomUUID()
-				database
-					.prepare('INSERT INTO umbrel.photos_people(id, account_id, created_at) VALUES (?, ?, ?)')
-					.run(personId, accountId, Date.now())
-				people.set(personId, {sum: vector, faces: 1})
-			}
+			const personId = this.#join(database, accountId, people, here, faceEmbedding(embedding))
 			here.add(personId)
 			place(personId)
 		}
 		return 'placed'
+	}
+
+	// Whose a face is: the person among `people` it resembles most, when it
+	// resembles them enough and they are not one of those `here` already, and
+	// otherwise someone new
+	#join(database: Database, accountId: string, people: Map<string, Average>, here: Set<string>, face: Float32Array) {
+		let personId: string | undefined
+		let best = 0
+		for (const [candidateId, average] of people) {
+			if (here.has(candidateId)) continue
+			const likeness = similarity(face, average)
+			if (likeness > best && likeness >= (average.faces < MIN_FACES ? SAME_NEW_PERSON : SAME_PERSON)) {
+				best = likeness
+				personId = candidateId
+			}
+		}
+		if (personId) {
+			add(people.get(personId)!, face)
+		} else {
+			personId = randomUUID()
+			database
+				.prepare('INSERT INTO umbrel.photos_people(id, account_id, created_at) VALUES (?, ?, ?)')
+				.run(personId, accountId, Date.now())
+			people.set(personId, {sum: face, faces: 1})
+		}
+		return personId
+	}
+
+	// Takes a person apart: someone two people were merged into by mistake.
+	// Which of their faces were whose is not kept, so each is placed again as
+	// when it was first seen, the clearest first, among everyone else and one
+	// another. The person goes, with their name, and their faces are with
+	// whoever they resemble or in new people to name and merge. Nobody else's
+	// faces move. Resolves to what was placed in front of someone whose photos
+	// are hidden, or to nothing when there is no such person.
+	unmerge(database: Database, accountId: string, id: string) {
+		const faces = database
+			.prepare(
+				`SELECT assigned.content_hash AS hash, assigned.face, assigned.at_ms AS atMs, face.embedding
+				FROM umbrel.photos_faces AS assigned
+				JOIN embeddings.faces AS face ON face.hash = assigned.content_hash AND face.face = assigned.face
+				WHERE assigned.account_id = ? AND assigned.person_id = ?
+				ORDER BY assigned.clarity DESC, assigned.content_hash, assigned.face`,
+			)
+			.all(accountId, id) as Array<{hash: Buffer; face: number; atMs: number | null; embedding: Buffer}>
+		const removed = database
+			.prepare('DELETE FROM umbrel.photos_people WHERE id = ? AND account_id = ?')
+			.run(id, accountId).changes
+		if (removed === 0) return
+		// Their faces belong to nobody from here, and the ones that are not there
+		// to be read stay that way
+		database
+			.prepare('UPDATE umbrel.photos_faces SET person_id = NULL WHERE account_id = ? AND person_id = ?')
+			.run(accountId, id)
+		// Everyone else, worked out afresh and not kept: none of this is written
+		// down until the write it is part of is
+		this.#accounts.delete(accountId)
+		const people = averages(database, accountId)
+		// Who is in the same photo, or the same frame of a video, already
+		const beside = database
+			.prepare(
+				`SELECT person_id FROM umbrel.photos_faces
+				WHERE account_id = ? AND content_hash = ? AND at_ms IS ? AND person_id IS NOT NULL`,
+			)
+			.pluck()
+		const place = database.prepare(
+			'UPDATE umbrel.photos_faces SET person_id = ? WHERE account_id = ? AND content_hash = ? AND face = ?',
+		)
+		const hides = database.prepare('SELECT hides_photos FROM umbrel.photos_people WHERE id = ?').pluck()
+		const toHide: Buffer[] = []
+		for (const {hash, face, atMs, embedding} of faces) {
+			const here = new Set(beside.all(accountId, hash, atMs) as string[])
+			const personId = this.#join(database, accountId, people, here, faceEmbedding(embedding))
+			place.run(personId, accountId, hash, face)
+			if (hides.get(personId)) toHide.push(hash)
+		}
+		return toHide
 	}
 }
 

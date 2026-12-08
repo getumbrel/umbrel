@@ -1,4 +1,4 @@
-import React, {useEffect, useId, useState} from 'react'
+import React, {useEffect, useId, useRef, useState} from 'react'
 import {useTranslation} from 'react-i18next'
 
 import {
@@ -30,6 +30,7 @@ export const GenericConfirmationDialog: React.FC<GenericConfirmationDialogProps>
 	const {t} = useTranslation()
 	const [applyToAllChecked, setApplyToAllChecked] = useState(false)
 	const checkboxId = useId()
+	const safeActionRef = useRef<HTMLButtonElement>(null)
 
 	// Reset checkbox state when dialog options change (i.e., a new confirmation opens)
 	useEffect(() => {
@@ -76,7 +77,15 @@ export const GenericConfirmationDialog: React.FC<GenericConfirmationDialogProps>
 
 	return (
 		<AlertDialog open={isOpen} onOpenChange={handleOpenChange}>
-			<AlertDialogContent>
+			<AlertDialogContent
+				// Opening would otherwise put focus on the first action, which is the
+				// destructive one: it overrides the safe action's autoFocus
+				onOpenAutoFocus={(event) => {
+					if (!safeActionRef.current) return
+					event.preventDefault()
+					safeActionRef.current.focus({preventScroll: true})
+				}}
+			>
 				<AlertDialogHeader icon={IconComponent}>
 					<AlertDialogTitle>{title}</AlertDialogTitle>
 					{message && <AlertDialogDescription>{message}</AlertDialogDescription>}
@@ -89,6 +98,7 @@ export const GenericConfirmationDialog: React.FC<GenericConfirmationDialogProps>
 							key={action.label}
 							variant={action.variant || 'default'}
 							onClick={() => handleActionClick(action.value)}
+							ref={action === safeAction ? safeActionRef : undefined}
 							autoFocus={action === safeAction}
 						>
 							{action.label}

@@ -1,4 +1,5 @@
-import fsp from 'node:fs/promises'
+import {constants} from 'node:fs'
+import fsp, {type FileHandle} from 'node:fs/promises'
 import nodePath from 'node:path'
 import {setTimeout} from 'node:timers/promises'
 
@@ -9,7 +10,7 @@ import pRetry from 'p-retry'
 import pWaitFor from 'p-wait-for'
 
 import type Umbreld from '../../index.ts'
-import {sandboxed} from '../utilities/sandbox.ts'
+import {GiB, sandboxed} from '../utilities/sandbox.ts'
 import {
 	buildDomainXml,
 	buildInterfaceXml,
@@ -193,6 +194,82 @@ export function qemuImageConvertArguments(source: string, destination: string, i
 	return ['convert', '-p', '-f', inputFormat, '-O', 'qcow2', source, destination]
 }
 
+// The most memory qemu-img may hold while it handles an image. It needs very
+// little. An image made to have it allocate without end is killed here rather
+// than taking the device's memory with it.
+const QEMU_IMG_MEMORY_LIMIT = 4 * GiB
+
+// Holds open the disk a conversion left behind, which is from then on the
+// file that is resized, checked and moved into place, whatever its name comes
+// to lead to.
+//
+// qemu-img has just parsed a file an attacker made, and one that took it over
+// decides what is left under the disk's name. A link there would have every
+// later step act on some other file of the host's, such as another machine's
+// disk. So a link is refused rather than followed, and so is anything that is
+// not a file of its own: a directory, a pipe, a second name for another file.
+export async function holdConvertedDisk(disk: string) {
+	// A pipe would otherwise wait here for someone to write to it
+	const handle = await fsp.open(disk, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => {
+		throw new Error('[machine-disk-not-standalone]')
+	})
+	const stats = await handle.stat()
+	if (!stats.isFile() || stats.nlink !== 1) {
+		await handle.close()
+		throw new Error('[machine-disk-not-standalone]')
+	}
+	return handle
+}
+
+// Refuses a qcow2 disk that names another file to read its data from: a
+// backing file or an external data file. The machine that runs from a disk
+// opens whatever it names.
+//
+// A disk converted from an untrusted image is checked with this before it is
+// used. qemu-img never writes such a disk when converting, but for the same
+// reason its output is held open above, qemu-img is not asked: these are
+// fixed fields of the header, read here.
+// A differencing VHD holds only what changed from a parent VHD. qemu-img does
+// not know the kind: it reports no parent and converts the changes alone, so
+// the machine would get a disk with most of its contents missing. A VHD says
+// what kind it is in its footer, kept at the end of the file and, for all but
+// fixed disks, copied to the start.
+export async function assertNotDifferencingVhd(image: string) {
+	const DIFFERENCING = 4
+	const handle = await fsp.open(image, constants.O_RDONLY)
+	try {
+		const {size} = await handle.stat()
+		for (const position of [0, size - 512]) {
+			if (position < 0) continue
+			const footer = Buffer.alloc(64)
+			const {bytesRead} = await handle.read(footer, 0, footer.length, position)
+			const isFooter = bytesRead === footer.length && footer.toString('latin1', 0, 8) === 'conectix'
+			if (isFooter && footer.readUInt32BE(60) === DIFFERENCING) {
+				throw new Error('[machine-image-backing-chain-not-supported]')
+			}
+		}
+	} finally {
+		await handle.close()
+	}
+}
+
+export async function assertStandaloneQcow2(disk: FileHandle) {
+	const header = Buffer.alloc(80)
+	// A file that ends before these fields do has not said what it names
+	const {bytesRead} = await disk.read(header, 0, header.length, 0)
+	const version = header.readUInt32BE(4)
+	const isQcow2 =
+		bytesRead === header.length && header.readUInt32BE(0) === 0x514649fb && (version === 2 || version === 3)
+	const backingFileOffset = header.readBigUInt64BE(8)
+	const backingFileSize = header.readUInt32BE(16)
+	// Version 2 ends before this field and has no external data files
+	const incompatibleFeatures = version === 3 ? header.readBigUInt64BE(72) : 0n
+	const EXTERNAL_DATA_FILE = 1n << 2n
+	if (!isQcow2 || backingFileOffset !== 0n || backingFileSize !== 0 || incompatibleFeatures & EXTERNAL_DATA_FILE) {
+		throw new Error('[machine-disk-not-standalone]')
+	}
+}
+
 const WINDOWS_98_PARTITION_OFFSET_SECTORS = 2_048
 
 function lbaToChs(lba: number) {
@@ -231,6 +308,16 @@ export function buildWindows98Mbr(diskSizeBytes: number) {
 export function isClipboardAgentConnected(domainXml: string) {
 	return /<target type='virtio' name='com\.redhat\.spice\.0' state='connected'\/>/.test(domainXml)
 }
+
+// Whether a guest with a guest agent port has its agent listening there.
+// Undefined for the machines that have no such port.
+export function isGuestAgentConnected(domainXml: string) {
+	const port = /<target type='virtio' name='org\.qemu\.guest_agent\.0'(?: state='([a-z]+)')?\/>/.exec(domainXml)
+	return port ? port[1] === 'connected' : undefined
+}
+
+// A guest agent is up well within this of its machine starting
+const GUEST_AGENT_WAIT_MS = 20_000
 
 export default class Libvirt {
 	#runtimeRoot: string
@@ -850,6 +937,7 @@ export default class Libvirt {
 			await this.#releaseAudio(id)
 			return
 		}
+		if (!force) await this.#waitForGuestAgent(id)
 		const action = force ? 'destroy' : 'shutdown'
 		const args = ['--connect', LIBVIRT_URI, action, this.domainName(id)]
 		await execa('virsh', args, {reject: false, timeout: 10_000})
@@ -865,6 +953,22 @@ export default class Libvirt {
 		await this.#unmountExternalDisk(id)
 		await this.#unmountStorage(id)
 		await this.#releaseAudio(id)
+	}
+
+	// libvirt asks a guest to shut down or restart through its agent when one is
+	// connected, and presses the power button when not. A guest that has an
+	// agent port because it has no power button can't be asked in its first
+	// seconds, so hold the request until its agent is listening.
+	async #waitForGuestAgent(id: string) {
+		const listening = async () => {
+			const result = await execa('virsh', ['--connect', LIBVIRT_URI, 'dumpxml', this.domainName(id)], {
+				reject: false,
+				timeout: 10_000,
+			})
+			return result.exitCode !== 0 || isGuestAgentConnected(result.stdout) !== false
+		}
+		// Past the wait the request still goes out, and fails as it always would have
+		await pWaitFor(listening, {interval: 1_000, timeout: GUEST_AGENT_WAIT_MS}).catch(() => {})
 	}
 
 	// USB devices passed through to a running machine. A device that was
@@ -907,6 +1011,7 @@ export default class Libvirt {
 
 	async restart(id: string) {
 		if ((await this.state(id)) !== 'running') throw new Error('[machine-not-running]')
+		await this.#waitForGuestAgent(id)
 		await execa('virsh', ['--connect', LIBVIRT_URI, 'reboot', this.domainName(id)], {timeout: 10_000})
 	}
 
@@ -1053,10 +1158,61 @@ export default class Libvirt {
 		// Never let qemu-img probe an untrusted image. An explicit input driver is
 		// the security boundary against a raw-looking image being interpreted as a
 		// more powerful format that can reference host files or external resources.
-		// qemu-img sees the image and the directory the machine's disk is
-		// written to. Whatever else an image names, a backing file, a data
-		// file, an extent, is not there for it to open.
-		const destinationDirectory = nodePath.dirname(destination)
+		// qemu-img sees the image and an empty directory to write the machine's
+		// disk into. Whatever else an image names, a backing file, a data file,
+		// an extent, is not there for it to open. The disk is not written
+		// straight to where it is going, because a disk kept in a folder of the
+		// user's has that folder's other files beside it.
+		// The directory is a new one under a name nothing else has, so nothing
+		// that was already there is ever written to or removed.
+		const conversionDirectory = await fsp.mkdtemp(`${destination}.converting-`)
+		const converted = nodePath.join(conversionDirectory, 'disk.qcow2')
+		try {
+			await this.#convertDiskInto(source, converted, sizeGb, inputFormat, signal, onProgress)
+			const disk = await holdConvertedDisk(converted)
+			try {
+				// The converter chose who may write to the disk and run it
+				await disk.chmod(0o644)
+				// qemu-img is shown the held file and nothing else, at the name
+				// it was converted to
+				await sandboxed(
+					'qemu-img',
+					['resize', '-f', 'qcow2', converted, `${sizeGb}G`],
+					{
+						network: false,
+						gpu: false,
+						readablePaths: [],
+						writablePaths: [{path: converted, descriptor: disk.fd}],
+						memoryLimit: QEMU_IMG_MEMORY_LIMIT,
+						user: 'root',
+					},
+					installCommandOptions(signal, MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS),
+				)
+				await assertStandaloneQcow2(disk)
+				// Only now does it leave the directory, and what arrives has to be
+				// the file that was checked
+				await fsp.rename(converted, destination)
+				const [checked, moved] = await Promise.all([disk.stat(), fsp.lstat(destination)])
+				if (moved.ino !== checked.ino || moved.dev !== checked.dev) throw new Error('[machine-disk-not-standalone]')
+			} finally {
+				await disk.close()
+			}
+		} finally {
+			// A network share can take a moment to let go of a file that was
+			// just closed, and until it does the directory is not empty
+			await fsp.rm(conversionDirectory, {recursive: true, force: true, maxRetries: 10, retryDelay: 200})
+		}
+	}
+
+	async #convertDiskInto(
+		source: string,
+		destination: string,
+		sizeGb: number,
+		inputFormat: QemuImageFormat,
+		signal: AbortSignal,
+		onProgress?: (percent: number) => void,
+	) {
+		if (inputFormat === 'vpc') await assertNotDifferencingVhd(source)
 		const infoResult = await sandboxed(
 			'qemu-img',
 			qemuImageInfoArguments(source, inputFormat),
@@ -1065,13 +1221,16 @@ export default class Libvirt {
 				gpu: false,
 				readablePaths: [source],
 				writablePaths: [],
+				memoryLimit: QEMU_IMG_MEMORY_LIMIT,
 				user: 'root',
 			},
 			installCommandOptions(signal, MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS),
 		)
 		const info = JSON.parse(infoResult.stdout) as {'virtual-size': number; 'backing-filename'?: string}
 		if (info['backing-filename']) throw new Error('[machine-image-backing-chain-not-supported]')
-		if (info['virtual-size'] > sizeGb * 1_000_000_000) throw new Error('[machine-disk-too-small]')
+		// The disk is resized to this many GiB below, so an image of exactly that
+		// size fits
+		if (info['virtual-size'] > sizeGb * QEMU_GIBIBYTE_BYTES) throw new Error('[machine-disk-too-small]')
 		const conversion = sandboxed(
 			'qemu-img',
 			qemuImageConvertArguments(source, destination, inputFormat),
@@ -1079,7 +1238,8 @@ export default class Libvirt {
 				network: false,
 				gpu: false,
 				readablePaths: [source],
-				writablePaths: [destinationDirectory],
+				writablePaths: [nodePath.dirname(destination)],
+				memoryLimit: QEMU_IMG_MEMORY_LIMIT,
 				user: 'root',
 			},
 			installCommandOptions(signal, MACHINE_INSTALL_COMMAND_TIMEOUT_MS),
@@ -1088,20 +1248,19 @@ export default class Libvirt {
 			const percent = parseQemuImgProgress(data.toString())
 			if (percent !== undefined) onProgress?.(percent)
 		})
-		await conversion
+		try {
+			await conversion
+		} catch (error) {
+			// A cancelled command is reported as failed the moment it is told
+			// to stop, while qemu-img is still writing. What it writes into is
+			// about to be removed, so wait for it to be gone first.
+			await new Promise<void>((resolve) => {
+				if (!conversion.pid || conversion.exitCode !== null || conversion.signalCode !== null) resolve()
+				else conversion.once('close', () => resolve())
+			})
+			throw error
+		}
 		onProgress?.(100)
-		await sandboxed(
-			'qemu-img',
-			['resize', '-f', 'qcow2', destination, `${sizeGb}G`],
-			{
-				network: false,
-				gpu: false,
-				readablePaths: [],
-				writablePaths: [destination],
-				user: 'root',
-			},
-			installCommandOptions(signal, MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS),
-		)
 	}
 
 	async createDisk(destination: string, sizeGb: number, signal: AbortSignal) {

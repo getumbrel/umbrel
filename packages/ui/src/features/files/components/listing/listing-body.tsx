@@ -27,7 +27,8 @@ const COLUMN_CLASS = {
 	name: 'flex-[5]',
 	modified: 'min-w-[12em] flex-[2]',
 	size: 'min-w-[6.5em] flex-1',
-	type: 'flex-[2]',
+	// In a narrow embedded listing (Rewind on a small screen) the kind gives its room to the name
+	type: 'flex-[2] @max-[620px]/listing:hidden',
 } as const
 
 export const ListingBody = ({

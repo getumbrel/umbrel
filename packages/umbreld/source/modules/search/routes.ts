@@ -85,6 +85,10 @@ export default router({
 		.input(z.object({enabled: z.boolean()}))
 		.mutation(({ctx, input}) => ctx.umbreld.search.setIndexingOnGpu(input.enabled)),
 
+	// TEMPORARY: remove before the public launch (see Search#reanalyze).
+	// Everything the models have read is thrown away and read again: the owner's to do.
+	reanalyze: privateProcedure.mutation(({ctx}) => ctx.umbreld.search.reanalyze()),
+
 	// Exactly one of `path` (a virtual Files path) or `photoId`
 	insights: privateProcedureWithMembers
 		.input(z.union([z.object({path: text}), z.object({photoId: z.string().regex(/^[a-f0-9]{64}$/)})]))

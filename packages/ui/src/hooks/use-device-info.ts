@@ -26,9 +26,16 @@ type DeviceInfoT =
 
 export function useDeviceInfo(): DeviceInfoT {
 	const osQ = trpcReact.system.version.useQuery()
-	const deviceInfoQ = trpcReact.systemNg.device.getIdentity.useQuery()
+	// What the device is is asked before there is an account (onboarding), and
+	// by the owner after: a member is refused it, so it is not asked for until
+	// the one signed in is known to be the owner
+	const existsQ = trpcReact.user.exists.useQuery()
+	const noAccountYet = existsQ.data === false
+	const userQ = trpcReact.user.get.useQuery(undefined, {enabled: !noAccountYet})
+	const canAsk = noAccountYet || userQ.data?.role === 'owner'
+	const deviceInfoQ = trpcReact.systemNg.device.getIdentity.useQuery(undefined, {enabled: canAsk})
 
-	const isLoading = osQ.isLoading || deviceInfoQ.isLoading
+	const isLoading = osQ.isLoading || existsQ.isLoading || (!noAccountYet && userQ.isLoading) || deviceInfoQ.isLoading
 	if (isLoading) {
 		return {
 			isLoading: true,

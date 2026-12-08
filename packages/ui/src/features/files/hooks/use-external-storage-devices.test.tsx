@@ -47,9 +47,12 @@ afterEach(() => {
 	vi.useRealTimers()
 })
 
-async function mount(role = 'owner') {
+// `role`: who is signed in, already known as in the signed-in app, or with
+// 'unknown' still to be asked. 'nobody': no account exists yet (onboarding).
+async function mount(role: 'owner' | 'member' | 'unknown' | 'nobody' = 'owner') {
 	// Preload identity just as the signed-in app does, to exercise member gating.
-	queryClient.setQueryData([['user', 'get'], {type: 'query'}], {role})
+	if (role === 'owner' || role === 'member') queryClient.setQueryData([['user', 'get'], {type: 'query'}], {role})
+	queryClient.setQueryData([['user', 'exists'], {type: 'query'}], role !== 'nobody')
 	const link: TRPCLink<AppRouter> =
 		() =>
 		({op}) =>
@@ -61,6 +64,8 @@ async function mount(role = 'owner') {
 					}
 				}
 				if (op.path === 'files.externalDevices') reads++
+				// Who is signed in is not answered while it is 'unknown'
+				if (op.path === 'user.get' && role === 'unknown') return
 				observer.next({result: {data: op.path === 'user.get' ? {role} : structuredClone(inventory)}})
 				observer.complete()
 			})
@@ -118,4 +123,16 @@ test('does not query or subscribe for a member account', async () => {
 	await mount('member')
 	expect(reads).toBe(0)
 	expect(notifyChange).toBeUndefined()
+})
+
+test('does not query or subscribe before it knows who is signed in', async () => {
+	await mount('unknown')
+	expect(reads).toBe(0)
+	expect(notifyChange).toBeUndefined()
+})
+
+test('queries before any account exists', async () => {
+	inventory = [{id: 'usb-backup'}]
+	await mount('nobody')
+	expect(result.data).toEqual(inventory)
 })

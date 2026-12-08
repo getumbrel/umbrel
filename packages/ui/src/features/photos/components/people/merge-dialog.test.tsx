@@ -15,6 +15,8 @@ vi.mock('react-i18next', () => ({
 }))
 // A face is a thumbnail, and needs Photos around it: nobody here has a cover
 vi.mock('@/features/photos/components/people/person-avatar', () => ({PersonAvatar: () => null}))
+// ... and their other faces are read from the library, which is not here either
+vi.mock('@/features/photos/components/people/person-faces', () => ({usePersonFaces: () => undefined}))
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true
 
 const person = (id: string, name?: string, count = 1) => ({id, name, count})

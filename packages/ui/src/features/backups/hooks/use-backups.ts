@@ -178,7 +178,10 @@ export function useBackupProgress(refetchIntervalMs = 1000) {
 	const utils = trpcReact.useUtils()
 	const previousProgressRef = useRef<Array<{repositoryId: string; percent: number}>>([])
 
+	// Backups are the owner's: a member is refused, and would be at every poll
+	const isOwner = trpcReact.user.get.useQuery().data?.role === 'owner'
 	const query = trpcReact.backups.backupProgress.useQuery(undefined, {
+		enabled: isOwner,
 		// The event bus keeps this current (see useBackupProgressLiveUpdates), but
 		// events can be missed, so keep polling: every second while a backup is in
 		// flight, and a slow check while idle so a missed start still surfaces

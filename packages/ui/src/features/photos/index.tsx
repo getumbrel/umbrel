@@ -144,6 +144,9 @@ const MergeDialog = lazyWithPreload(() =>
 const RenameAlbumDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/albums/rename-album-dialog').then((m) => ({default: m.RenameAlbumDialog})),
 )
+const UnmergeDialog = lazyWithPreload(() =>
+	import('@/features/photos/components/people/unmerge-dialog').then((m) => ({default: m.UnmergeDialog})),
+)
 const ShareAlbumDialog = lazyWithPreload(() =>
 	import('@/features/photos/components/sharing/share-dialog').then((m) => ({default: m.ShareAlbumDialog})),
 )
@@ -254,6 +257,10 @@ function PhotosLayout() {
 						{/* Asked through confirmHidePhotos */}
 						<Suspense>
 							<HidePhotosDialog />
+						</Suspense>
+						{/* Asked through confirmUnmerge */}
+						<Suspense>
+							<UnmergeDialog />
 						</Suspense>
 						<Viewer />
 					</ErrorBoundary>

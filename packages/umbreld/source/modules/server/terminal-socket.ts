@@ -19,6 +19,26 @@ const DEFAULT_SHELL_CONTAINERS: Record<string, string> = {
 	photoprism: 'web',
 }
 
+// PTY sizes come from the browser: bounded integers only
+function isDimension(value: unknown): value is number {
+	return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 1000
+}
+
+// Control messages arrive as binary frames. Only the resize message exists so far.
+function parseResize(message: string) {
+	try {
+		const {type, cols, rows} = JSON.parse(message)
+		if (type === 'resize' && isDimension(cols) && isDimension(rows)) return {cols, rows}
+	} catch {
+		// Not JSON: ignored
+	}
+}
+
+// Control messages to the client are binary frames too, so shell output can never be mistaken for one
+function sendControl(ws: WebSocket, message: {type: 'ready'; resize: true} | {type: 'exit'}) {
+	if (ws.readyState === WebSocket.OPEN) ws.send(Buffer.from(JSON.stringify(message)), {binary: true})
+}
+
 export default function createTerminalWebSocketHandler({
 	umbreld,
 	logger,
@@ -37,9 +57,11 @@ export default function createTerminalWebSocketHandler({
 		})
 
 		try {
-			const appId = new URL(`https://localhost/${request.url}`).searchParams.get('appId')
-			const cols = Number(new URL(`https://localhost/${request.url}`).searchParams.get('cols'))
-			const rows = Number(new URL(`https://localhost/${request.url}`).searchParams.get('rows'))
+			const {searchParams} = new URL(`https://localhost/${request.url}`)
+			const appId = searchParams.get('appId')
+			const cols = Number(searchParams.get('cols'))
+			const rows = Number(searchParams.get('rows'))
+			const size = {cols: isDimension(cols) ? cols : 80, rows: isDimension(rows) ? rows : 24}
 
 			if (appId) {
 				const app = await umbreld.apps.getApp(appId)
@@ -85,11 +107,7 @@ export default function createTerminalWebSocketHandler({
 						fi
 						`,
 					],
-					{
-						name: 'xterm-color',
-						cols,
-						rows,
-					},
+					{name: 'xterm-color', ...size},
 				)
 			} else {
 				// Get username of first non-root user on the system
@@ -99,11 +117,7 @@ export default function createTerminalWebSocketHandler({
 				ptyProcess = pty.spawn(
 					'sudo',
 					['--user', username, '--login', 'bash', '-c', 'if [ -f /etc/motd ]; then cat /etc/motd; fi; exec bash'],
-					{
-						name: 'xterm-color',
-						cols,
-						rows,
-					},
+					{name: 'xterm-color', ...size},
 				)
 			}
 			// Stream output from the shell to the WebSocket
@@ -111,11 +125,35 @@ export default function createTerminalWebSocketHandler({
 				if (ws.readyState === WebSocket.OPEN) ws.send(data)
 			})
 
+			// Once the shell exits there is nothing left to talk to: drop the PTY so late frames
+			// are ignored, tell the client the session ended by itself, and close the socket.
+			ptyProcess.onExit(() => {
+				ptyProcess = undefined
+				sendControl(ws, {type: 'exit'})
+				if (ws.readyState === WebSocket.OPEN) ws.close()
+			})
+
 			// A hostile peer can continue delivering buffered frames after a graceful
 			// close begins. Never write terminal input unless the socket is fully open.
-			ws.on('message', (data) => {
-				if (ws.readyState === WebSocket.OPEN) ptyProcess?.write(data.toString())
+			ws.on('message', (data, isBinary) => {
+				if (ws.readyState !== WebSocket.OPEN) return
+				// Text frames are raw keystrokes. Control messages travel as binary frames so
+				// pasted JSON is never mistaken for a command and older clients keep working.
+				if (!isBinary) return ptyProcess?.write(data.toString())
+				const resize = parseResize(data.toString())
+				if (!resize) return
+				// A PTY closes before it reports its exit, and resizing a closed one throws. Nothing
+				// catches a throw in this listener, so a late resize must never be allowed to escape.
+				try {
+					ptyProcess?.resize(resize.cols, resize.rows)
+				} catch {
+					// The shell is on its way out: there is nothing left to resize
+				}
 			})
+
+			// Tells the client it may send resize messages. One that never hears this keeps
+			// its terminal at the size it connected with.
+			sendControl(ws, {type: 'ready', resize: true})
 		} catch (error) {
 			logger.error(`Terminal socket`, error)
 			if (ws.readyState === WebSocket.OPEN) ws.close()

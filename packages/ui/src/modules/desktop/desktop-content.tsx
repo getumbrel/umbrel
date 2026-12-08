@@ -102,7 +102,7 @@ export function DesktopContent({onSearchClick}: {onSearchClick?: () => void}) {
 
 	const {userApps, isLoading} = useApps()
 	const widgets = useWidgets()
-	const {shortcuts} = useShortcuts()
+	const {shortcuts, isLoading: isLoadingShortcuts} = useShortcuts()
 
 	// Machines pinned to the homescreen consume the owner-only global cache.
 	const {machines} = useMachines({enabled: getQuery.data?.role === 'owner'})
@@ -144,7 +144,8 @@ export function DesktopContent({onSearchClick}: {onSearchClick?: () => void}) {
 		return items
 	}, [userApps, shortcuts, pinnedMachines])
 
-	if (isLoading || widgets.isLoading) return null
+	// Shortcuts sit among the apps in name order: drawn later, they would push icons along
+	if (isLoading || widgets.isLoading || isLoadingShortcuts) return null
 	if (!userApps) return null
 	if (!name) return null
 
