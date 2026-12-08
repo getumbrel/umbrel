@@ -1,6 +1,7 @@
 import {useTranslation} from 'react-i18next'
 
 import {toast} from '@/components/ui/toast'
+import {confirmUnmerge} from '@/features/photos/components/people/unmerge-confirm'
 import {useHidePhotos} from '@/features/photos/components/people/use-hide-photos'
 import {usePhotosSelection} from '@/features/photos/components/selection-context'
 import {usePeopleActions, type Person} from '@/features/photos/hooks/use-people'
@@ -17,15 +18,22 @@ export type PersonMenuItem = {key: string; label: string; onSelect: () => void; 
 // else, so it happens at once. "Hide all photos of Anna…" takes her out of
 // the library, so it names her and asks first (see HidePhotosDialog). They
 // stand together under a line, the lighter one first.
+//
+// "Unmerge…" stands with "Merge…", which it is the way back from: different
+// people who ended up as one are taken apart again. It asks first (see
+// UnmergeDialog), since it takes their name with it.
 export function usePersonMenu(person: Person, {onRename}: {onRename: () => void}): PersonMenuItem[] {
 	const {t} = useTranslation()
 	const selection = usePhotosSelection()
-	const {setPersonHidden} = usePeopleActions()
+	const {setPersonHidden, unmergePerson} = usePeopleActions()
 	const {hidePhotos} = useHidePhotos()
 	const failed = () => toast.error(t('photos-selection.failed'), {area: 'photos'})
 	// While photos are being gathered for an album the selection is theirs:
 	// merging and choosing a cover would each take it over
 	const gathering = selection.pickingFor !== undefined
+	const unmerge = async () => {
+		if (await confirmUnmerge({person})) await unmergePerson({id: person.id}).catch(failed)
+	}
 
 	const hideTheirPhotos = {
 		key: 'hide-photos',
@@ -52,6 +60,10 @@ export function usePersonMenu(person: Person, {onRename}: {onRename: () => void}
 			: [
 					// Merging is choosing who else this is: the grid's selection, begun with this person
 					{key: 'merge', label: t('photos-people.merge-ellipsis'), onSelect: () => selection.set([person.id])},
+					// (Someone in one photo is one face: there is nothing of them to take apart)
+					...(person.count > 1
+						? [{key: 'unmerge', label: t('photos-people.unmerge-ellipsis'), onSelect: () => void unmerge()}]
+						: []),
 					{
 						key: 'cover',
 						label: t('photos-album.change-cover'),

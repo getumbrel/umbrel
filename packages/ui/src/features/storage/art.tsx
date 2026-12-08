@@ -113,9 +113,18 @@ const arrive = {type: 'spring', duration: 0.7, bounce: 0.14} as const
 
 // The pill every drive carries in today's UI: it says there is more to see. A drive in
 // trouble gets the same pinging dot.
-function InfoPill({alert, className}: {alert?: 'attention' | 'critical'; className?: string}) {
+function InfoPill({
+	alert,
+	className,
+	style,
+}: {
+	alert?: 'attention' | 'critical'
+	className?: string
+	style?: React.CSSProperties
+}) {
 	return (
 		<span
+			style={style}
 			className={cn(
 				'relative flex items-center justify-center rounded-full border border-white/[0.16] bg-white/[0.08] transition-colors group-hover:bg-white/[0.16]',
 				className,
@@ -151,9 +160,10 @@ function Hinted({hint, children}: {hint?: string; children: React.ReactElement})
 }
 
 // Chosen or not, the way a photo is ticked
-function Tick({on, className}: {on: boolean; className?: string}) {
+function Tick({on, className, style}: {on: boolean; className?: string; style?: React.CSSProperties}) {
 	return (
 		<span
+			style={style}
 			className={cn(
 				'flex items-center justify-center rounded-full border transition-colors duration-200',
 				on ? 'border-white bg-white' : 'border-white/35 bg-black/20',
@@ -187,9 +197,64 @@ function useDriveLabel() {
 
 type TraySlot = DriveView | null
 
-// A word on an SSD in the tray has a slot's width to fit in, which is under a fifth of the
-// tray's: it follows the tray down in size so that "responding" or "unusable" stays inside
+// What is said about an SSD in the tray is printed up the SSD, the way its size is: a slot is
+// under a fifth of the tray's width, which no language's "not responding" or "2TB unusable" fits
+// across, and four times that from end to end. The words follow the tray down in size.
 const trayNoteSize = 'clamp(9.5px, 2.9cqi, 11px)'
+const trayMarkSize = 'clamp(16px, 5.4cqi, 26px)'
+const trayGap = 'clamp(3px, 1.4cqi, 7px)'
+
+// A slot is outlined from 13% to 66% of the photo's height. The SSD's label, the plain area its
+// words are printed on, ends at 60.5%: the mark at its foot stands on that.
+const SLOT_TOP = 13
+const SLOT_HEIGHT = 53
+const LABEL_END = 60.5
+// The photo is 686 tall for 511 wide, so 1% of its height is this many hundredths of its width
+const PHOTO_CQI = 686 / 511
+
+// Text printed up the SSD, read from its foot to its head like the spine of a book. Chinese,
+// Japanese and Korean are set the way they always are in a column: upright, from the top down.
+// Korean breaks between words, as it does on a line. Words that wrap into a second column all
+// start from the foot, beside the mark.
+const uprightScript = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/
+const hangul = /[\uac00-\ud7af]/
+const printedUp = (text?: string): React.CSSProperties =>
+	text && uprightScript.test(text)
+		? {writingMode: 'vertical-rl', textAlign: 'end', wordBreak: hangul.test(text) ? 'keep-all' : undefined}
+		: {writingMode: 'vertical-rl', textOrientation: 'sideways', transform: 'rotate(180deg)', textAlign: 'start'}
+
+// The cross on a drive that has failed, set in the line of its words
+function FailedCross({className}: {className?: string}) {
+	return (
+		<TbX
+			aria-hidden
+			strokeWidth={3}
+			className={cn('inline-block align-middle text-[#FF6B6B]', className)}
+			style={{width: 'clamp(12px, 4.4cqi, 20px)', height: 'clamp(12px, 4.4cqi, 20px)'}}
+		/>
+	)
+}
+
+// Small words on a photo: a soft edge in the label's own colour keeps the lines of unusable space,
+// and the line a rebuild climbs to, from running through the letters
+const printHalo = '0 0 2px #19191b, 0 0 4px #19191b, 0 0 6px #19191b'
+
+// The line a rebuild has climbed to: solid at the slot's edges, gone across the middle where the
+// words are printed
+const levelGap = 'linear-gradient(90deg, #000 12%, transparent 30%, transparent 70%, #000 88%)'
+
+// Where the line between the space the storage uses and the space it can't reach is drawn, as a
+// share of the slot from its top. It is the SSD's true share, except where that would run the
+// line through the slot's name or through the mark at its foot: a sliver is drawn deep enough to
+// hold the name, and a line that would cut the mark goes under it.
+function unusedLine(part: number) {
+	if (part <= 0 || part >= 100) return part
+	const name = 10
+	const mark = {from: 80, to: 91.5}
+	if (part < name) return name
+	if (part > mark.from && part < mark.to) return mark.to
+	return part
+}
 
 // The tray's four slots are 18% of its width each and 19% apart, from 17.5% in: together they
 // run from 17.5% to 92.5%. What sums the SSDs up underneath, the bar of space above all, is made
@@ -262,13 +327,15 @@ export function ProTray({
 					const working = view?.progress !== undefined
 					const total = view?.drive.size || 1
 					// The part of the SSD the storage reaches is tinted, from its foot up
-					const unusedPart = !working && view?.unusable ? (view.unusable / total) * 100 : 0
+					const unusedPart = !working && view?.unusable ? unusedLine((view.unusable / total) * 100) : 0
 					const reach = working ? view!.progress! : 100 - unusedPart
-					// The word about unusable space sits in the part it describes when that part reaches
-					// well below the size, which is printed across the SSD's upper third. Otherwise, and
-					// for a whole SSD that is left out, it is where every other word is: above the mark.
-					const noteInHatch = unusedPart >= 58 && unusedPart < 100
 					const note = view?.note
+					const upright = Boolean(note && uprightScript.test(note))
+					// The words stand at the foot of the label, on the mark. Where most of the SSD is out
+					// of reach the line would cross them there, so they stand on the line instead, inside
+					// the part they describe.
+					const lineAt = SLOT_TOP + (SLOT_HEIGHT * unusedPart) / 100
+					const onLine = unusedPart >= 62 && unusedPart <= 80
 					return (
 						<div key={index}>
 							{/* The slot's name, as printed on the tray */}
@@ -327,30 +394,6 @@ export function ProTray({
 										/>
 									)}
 
-									{/* The size, printed up the SSD like its label */}
-									{!gone && (
-										<div
-											className='absolute grid place-items-center'
-											style={{left: `${left - 4.5}%`, top: '-2%', width: '27.2%', height: '60%'}}
-										>
-											<span
-												className='font-bold whitespace-nowrap transition-opacity duration-500'
-												style={{
-													fontSize: 'clamp(12px, 6cqi, 24px)',
-													writingMode: 'vertical-rl',
-													transform: 'rotate(180deg)',
-													background: 'linear-gradient(180deg, #FFFFFF 0%, #999999 100%)',
-													WebkitBackgroundClip: 'text',
-													backgroundClip: 'text',
-													WebkitTextFillColor: 'transparent',
-													opacity: dim ? 0.5 : tone === 'failed' ? 0.7 : 1,
-												}}
-											>
-												{formatSize(view.drive.size)}
-											</span>
-										</div>
-									)}
-
 									{/* The outline: one pixel of colour and a little tint */}
 									<div
 										className={cn(
@@ -367,68 +410,102 @@ export function ProTray({
 										{unusedPart > 0 && (
 											<div
 												className={cn(
-													'absolute inset-x-0 top-0 flex items-end justify-center',
+													'absolute inset-x-0 top-0 transition-[height] duration-700 ease-out',
 													unusedPart < 100 && 'border-b border-dashed border-white/30',
 												)}
 												style={{height: `${unusedPart}%`}}
 											>
 												<span className='absolute inset-0' style={{backgroundImage: hatch, opacity: 0.42}} />
-												{noteInHatch && note && (
-													<span
-														className='relative px-[3%] pb-[8%] text-center leading-[1.15] font-semibold text-balance text-white/85'
-														style={{fontSize: trayNoteSize}}
-													>
-														{note}
-													</span>
-												)}
 											</div>
 										)}
 										{working && (
 											<div
-												className='absolute inset-x-0 bottom-0 border-t border-white/70 transition-[height] duration-300 ease-linear'
+												className='absolute inset-x-0 bottom-0 transition-[height] duration-300 ease-linear'
 												style={{height: `${reach}%`, backgroundColor: 'rgba(255, 255, 255, 0.1)'}}
-											/>
+											>
+												{/* The level is drawn in from both edges and fades out before the middle, so on its
+												    way up it never strikes through the words printed there */}
+												<span
+													className='absolute inset-x-0 top-0 h-px bg-white/70'
+													style={{maskImage: levelGap, WebkitMaskImage: levelGap}}
+												/>
+											</div>
 										)}
 									</div>
 
-									{/* Below the size: a word about the drive, then the mark that says what a tap does */}
+									{/* One column down the SSD's label, all of it printed the same way up: the size, what
+									    there is to say about the SSD, then the mark that says what a tap does. The size
+									    starts at the same height on every SSD, and the words get all the room between it
+									    and the mark: where one line isn't enough they wrap into a second beside it. */}
 									<div
-										className='absolute flex flex-col items-center justify-end'
-										style={{
-											left: `${left}%`,
-											top: '13%',
-											width: '18%',
-											height: '47.5%',
-											gap: 'clamp(3px, 1.4cqi, 7px)',
-										}}
+										className='absolute flex flex-col items-center'
+										style={{left: `${left}%`, top: '23.7%', width: '18%', bottom: `${100 - LABEL_END}%`}}
 									>
-										{tone === 'failed' && (
-											<TbX
-												className='text-[#FF6B6B]'
-												strokeWidth={3}
-												style={{width: 'clamp(12px, 4.4cqi, 20px)', height: 'clamp(12px, 4.4cqi, 20px)'}}
-											/>
-										)}
-										{((note && !noteInHatch) || working) && (
+										{!gone && (
 											<span
-												className={cn('px-[3%] text-center leading-[1.15] font-semibold text-balance', look.text)}
-												style={{fontSize: trayNoteSize}}
+												className='shrink-0 leading-none font-bold whitespace-nowrap transition-opacity duration-500'
+												style={{
+													...printedUp(),
+													fontSize: 'clamp(12px, 6cqi, 24px)',
+													background: 'linear-gradient(180deg, #FFFFFF 0%, #999999 100%)',
+													WebkitBackgroundClip: 'text',
+													backgroundClip: 'text',
+													WebkitTextFillColor: 'transparent',
+													opacity: dim ? 0.5 : tone === 'failed' ? 0.7 : 1,
+												}}
 											>
-												{working && (
-													<span className='block text-white tabular-nums'>{Math.floor(view.progress!)}%</span>
-												)}
-												{note}
+												{formatSize(view.drive.size)}
 											</span>
 										)}
+										<div
+											className='flex min-h-0 w-full flex-1 flex-col items-center justify-end'
+											style={{
+												paddingTop: 'clamp(5px, 2cqi, 9px)',
+												paddingBottom: onLine
+													? `calc(${((LABEL_END - lineAt) * PHOTO_CQI).toFixed(2)}cqi - ${trayMarkSize} + 4px)`
+													: trayGap,
+												gap: 'clamp(2px, 1cqi, 5px)',
+											}}
+										>
+											{(note || working || tone === 'failed') && (
+												<span
+													// Never past the label: a word longer than the room there is breaks
+													className={cn(
+														'min-h-0 max-w-[78%] leading-[1.15] font-semibold text-balance wrap-anywhere hyphens-auto',
+														look.text,
+													)}
+													style={{...printedUp(note), fontSize: trayNoteSize, textShadow: printHalo}}
+												>
+													{/* A drive that has failed is crossed at the head of its words, and the cross is set
+													    in the line with them: words that wrap into a second column keep it beside them */}
+													{tone === 'failed' && upright && <FailedCross className='mb-[0.3em]' />}
+													{note}
+													{working && (
+														<span className='text-white tabular-nums'>
+															{note ? ' ' : ''}
+															{Math.floor(view.progress!)}%
+														</span>
+													)}
+													{tone === 'failed' && !upright && (
+														<>
+															{/* (Never a column of its own: it stays with the last word) */}
+															{note && '\u2060'}
+															<FailedCross className={note ? 'mt-[0.45em]' : undefined} />
+														</>
+													)}
+												</span>
+											)}
+										</div>
 										{mode === 'select' ? (
-											<Tick on={picked} className='size-[clamp(16px,5.4cqi,26px)]' />
+											<Tick on={picked} className='shrink-0' style={{width: trayMarkSize, height: trayMarkSize}} />
 										) : mode === 'info' ? (
 											<InfoPill
 												alert={alertOf(view)}
-												className='size-[clamp(16px,5.4cqi,26px)] p-[clamp(1px,0.7cqi,3px)]'
+												className='shrink-0 p-[clamp(1px,0.7cqi,3px)]'
+												style={{width: trayMarkSize, height: trayMarkSize}}
 											/>
 										) : (
-											<span className='size-[clamp(16px,5.4cqi,26px)]' />
+											<span className='shrink-0' style={{width: trayMarkSize, height: trayMarkSize}} />
 										)}
 									</div>
 
@@ -517,6 +594,12 @@ const HDD_ROW = 64
 // and 38 below, all of which follow the row's height.
 const SSD_ROW = 80
 const ssdLabel = {left: 88 / 253, top: 37 / 253, bottom: 38 / 253}
+// Where part of a drive is lined as out of reach, the lines and the edge of that part pass behind
+// the row's words. A soft edge in the row's own colour keeps them out of the letters, so a serial
+// number reads as well over the lines as beside them.
+const rowHalo = '0 0 2px #1b1d22, 0 0 4px #1b1d22, 0 0 7px #1b1d22'
+// The faint glow a row's size has when its drive is in use
+const sizeGlow = '0 0 8px rgba(255, 255, 255, 0.2)'
 
 // One drive as a row. An SSD is the artwork the health dialog's card uses, a hard drive is its
 // render, and both carry the same plate: an outline and a wash in the colour of the drive's
@@ -623,13 +706,16 @@ export function DriveSlab({
 						className={cn('transition-opacity duration-300', tone === 'missing' && 'opacity-40')}
 					/>
 				)}
-				<div className='@container flex min-w-0 flex-1 flex-col'>
+				<div
+					className='@container flex min-w-0 flex-1 flex-col'
+					style={unusedPart > 0 ? {textShadow: rowHalo} : undefined}
+				>
 					<span
 						className={cn(
 							'flex items-baseline gap-1.5 text-[16px] leading-tight font-bold',
 							faded ? 'text-white/60' : 'text-white',
 						)}
-						style={{textShadow: faded ? undefined : '0 0 8px rgba(255, 255, 255, 0.2)'}}
+						style={{textShadow: faded ? undefined : unusedPart > 0 ? `${rowHalo}, ${sizeGlow}` : sizeGlow}}
 					>
 						{/* A drive the machine can no longer see may have left nothing but its name behind */}
 						{view.drive.size > 0 ? formatSize(view.drive.size) : driveOfSize(t, view.drive)}

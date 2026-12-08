@@ -1,5 +1,5 @@
 import {Check, MoreHorizontal} from 'lucide-react'
-import {Fragment, memo, useRef, useState} from 'react'
+import {Fragment, memo, useEffect, useRef, useState, type PointerEvent} from 'react'
 import {useTranslation} from 'react-i18next'
 
 import {
@@ -18,6 +18,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {useIsTouchDevice} from '@/features/files/hooks/use-is-touch-device'
+import {FaceFlick} from '@/features/photos/components/people/face-flick'
 import {flightSource, flightTarget} from '@/features/photos/components/people/merge-flight'
 import {PersonAvatar} from '@/features/photos/components/people/person-avatar'
 import {PersonName} from '@/features/photos/components/people/person-name'
@@ -25,6 +26,11 @@ import {usePersonMenu} from '@/features/photos/components/people/use-person-menu
 import type {Person} from '@/features/photos/hooks/use-people'
 import {cn} from '@/lib/utils'
 import {formatNumberI18n} from '@/utils/number'
+
+// How many px a circle in the grid is expected to cover (see PersonAvatar)
+const AVATAR = 180
+// How long the pointer stays on someone before it has come to rest there
+const REST_MS = 140
 
 // One person in the People grid: their face in a circle, their name beneath
 // — edited in place — and how many photos they are in. A click opens their
@@ -41,6 +47,12 @@ import {formatNumberI18n} from '@/utils/number'
 // here is empty and their name goes with it; the card keeps its place until
 // the faces have landed. Receiving, their circle is what the faces fly to,
 // and each is their face for a beat as it lands.
+//
+// Someone with no name yet shows more of themselves when looked at: while
+// the pointer rests on them, and while a name is being typed under them,
+// their circle goes through other photos of them (see FaceFlick), so it is
+// known who is being named. Someone named is known already, and stays as
+// they are.
 //
 // Drawn again only when something of its own changes: a grid of a couple of
 // hundred people is otherwise all drawn again for each one found.
@@ -81,12 +93,32 @@ export const PersonCard = memo(function PersonCard({
 	const formattedCount = formatNumberI18n({n: person.count, showDecimals: false, locale: i18n.language})
 	const count = t('photos-collections.count', {count: person.count, formattedCount})
 	const leaving = merging === 'leaving'
+	// Only a stranger with more than their cover to show
+	const looksCloser = !person.name && !person.isHidden && person.count > 1
+	// Whether the pointer has come to rest here: one on its way across the
+	// grid passes over a face in less time than this, and asks for nothing
+	const [rested, setRested] = useState(false)
+	const resting = useRef<ReturnType<typeof setTimeout>>(undefined)
+	useEffect(() => () => clearTimeout(resting.current), [])
+	const arrive = (event: PointerEvent) => {
+		if (!approached) setApproached(true)
+		// (A finger does not rest over a face: it presses one)
+		if (!looksCloser || event.pointerType !== 'mouse') return
+		clearTimeout(resting.current)
+		resting.current = setTimeout(() => setRested(true), REST_MS)
+	}
+	const depart = () => {
+		clearTimeout(resting.current)
+		setRested(false)
+	}
+	const looking = looksCloser && !leaving && (rested || editing)
 
 	return (
 		<div
 			className={cn('group relative flex min-w-0 flex-col items-center gap-2', leaving && 'pointer-events-none')}
 			inert={leaving || undefined}
-			onPointerEnter={approached ? undefined : () => setApproached(true)}
+			onPointerEnter={approached && !looksCloser ? undefined : arrive}
+			onPointerLeave={looksCloser ? depart : undefined}
 			onFocus={approached ? undefined : () => setApproached(true)}
 		>
 			<ContextMenu>
@@ -109,8 +141,10 @@ export const PersonCard = memo(function PersonCard({
 							leaving && 'after:hidden',
 						)}
 					>
-						<span {...flightSource(person.id)} className={cn('block rounded-full', leaving && 'invisible')}>
-							<PersonAvatar person={person} size={180} fluid className='aspect-square w-full shadow-lg' />
+						<span {...flightSource(person.id)} className={cn('relative block rounded-full', leaving && 'invisible')}>
+							<PersonAvatar person={person} size={AVATAR} fluid className='aspect-square w-full shadow-lg' />
+							{/* (Made once they have been come to, as their menu is) */}
+							{looksCloser && approached && <FaceFlick person={person} active={looking} size={AVATAR} />}
 						</span>
 						{/* The tiles' selection mark, centred on the circle's edge where its
 						    top-left diagonal meets it, whatever the circle's size (14.64% in

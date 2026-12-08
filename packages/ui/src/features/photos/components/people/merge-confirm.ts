@@ -41,8 +41,9 @@ export function confirmMerge(question: MergeQuestion) {
 	})
 }
 
-export function answerMerge(question: MergeQuestion, into: string | null) {
-	if (asked !== question) return
+// (`null` for the question: whichever is being asked, if one is)
+export function answerMerge(question: MergeQuestion | null, into: string | null) {
+	if (!asked || (question && asked !== question)) return
 	const {answer} = asked
 	asked = null
 	answer(into)
