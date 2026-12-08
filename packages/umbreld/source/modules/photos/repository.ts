@@ -1623,6 +1623,8 @@ export default class PhotosRepository {
 				return dismissSuggestion(database, accountId, change.id, change.candidateId)
 			case 'merge':
 				return this.#mergePeople(database, accountId, change.into, change.ids)
+			case 'unmerge':
+				return this.#unmergePerson(database, accountId, change.id)
 			case 'removeItems':
 				this.#people.forget(accountId)
 				return removePersonContents(database, accountId, change.id, hashes(change.itemIds)) > 0
@@ -1640,6 +1642,17 @@ export default class PhotosRepository {
 		const joining = hides ? contentsOfPeople(database, accountId, ids) : []
 		if (!mergePeople(database, accountId, into, ids)) return false
 		this.#setContentsHidden(database, accountId, joining, true)
+		return true
+	}
+
+	// Whichever of their faces joins someone whose photos are hidden is hidden
+	// with them
+	#unmergePerson(database: Database, accountId: string, id: string) {
+		if (!facesAvailable(database)) return false
+		this.syncPendingChanges(database)
+		const toHide = this.#people.unmerge(database, accountId, id)
+		if (!toHide) return false
+		this.#setContentsHidden(database, accountId, toHide, true)
 		return true
 	}
 

@@ -6,7 +6,7 @@ import {afterEach, expect, test} from 'vitest'
 import EmbeddingsStore from '../files/embeddings-store.ts'
 import temporaryDirectory from '../utilities/temporary-directory.ts'
 import {migratePhotos} from './migrations.ts'
-import {listPeople, PeopleAssigner, renamePerson, setPersonCover, suggestions} from './people.ts'
+import {listPeople, mergePeople, PeopleAssigner, renamePerson, setPersonCover, suggestions} from './people.ts'
 
 const temporary = temporaryDirectory()
 const cleanup: Array<() => void> = []
@@ -246,4 +246,79 @@ test('suggests that someone unnamed is someone named, unless the two are seen to
 	// ... and so is whoever the user says is not them
 	elsewhere("INSERT INTO photos_people_dismissed(person_id, candidate_id) VALUES ('anna', 'before')")
 	expect(suggested()).toEqual([])
+})
+
+test('takes apart someone merged by mistake, placing only their faces again', async () => {
+	const {database} = await library({
+		// Anna, with Carl beside her in three
+		1: [face(0, 0.9, 0.3), face(2, 0.9, 0.2)],
+		2: [face(0, 0.9, 0.3), face(2, 0.9, 0.2)],
+		3: [face(0, 0.9, 0.3), face(2, 0.9, 0.2)],
+		4: [face(0, 0.9, 0.3)],
+		// Ben
+		5: [face(1, 0.9, 0.3)],
+		6: [face(1, 0.9, 0.3)],
+		7: [face(1, 0.9, 0.3)],
+		// Carl beside his reflection, which was someone else from the start
+		8: [face(2, 0.9, 0.3), face(2, 0.9, 0.1)],
+		// Ben again, not seen until later
+		9: [face(1, 0.9, 0.3)],
+	})
+	const assigner = new PeopleAssigner()
+	assigner.assign(database, [1, 2, 3, 4, 5, 6, 7, 8].map(hash))
+	const people = () =>
+		database
+			.prepare(
+				`SELECT person.id, person.name, COUNT(*) AS faces FROM umbrel.photos_people AS person
+				JOIN umbrel.photos_faces AS assigned ON assigned.person_id = person.id
+				GROUP BY person.id ORDER BY faces DESC, person.created_at`,
+			)
+			.all() as Array<{id: string; name: string | null; faces: number}>
+	const whose = (content: number, face = 0) =>
+		database
+			.prepare('SELECT person_id FROM umbrel.photos_faces WHERE content_hash = ? AND face = ?')
+			.pluck()
+			.get(hash(content), face) as string
+	const [anna, carl, ben, reflection] = [whose(4), whose(8), whose(5), whose(8, 1)]
+	expect(people().map(({faces}) => faces)).toEqual([4, 4, 3, 1])
+	renamePerson(database, 'owner', anna, 'Anna')
+	renamePerson(database, 'owner', carl, 'Carl')
+	mergePeople(database, 'owner', anna, [ben, reflection])
+	assigner.forget('owner')
+	expect(people()).toEqual([
+		{id: anna, name: 'Anna', faces: 8},
+		{id: carl, name: 'Carl', faces: 4},
+	])
+
+	// Nobody of that account to take apart
+	expect(assigner.unmerge(database, 'owner', 'nobody')).toBeUndefined()
+	expect(assigner.unmerge(database, 'someone-else', anna)).toBeUndefined()
+	expect(people()).toHaveLength(2)
+
+	// She is gone, with her name. Her faces are who they look like again: two
+	// new people, and the reflection, who is not Carl a second time in a
+	// picture he is in. Carl is as he was.
+	expect(assigner.unmerge(database, 'owner', anna)).toEqual([])
+	expect(people().map(({id, ...person}) => ({...person, same: id === carl}))).toEqual([
+		{name: 'Carl', faces: 4, same: true},
+		{name: null, faces: 4, same: false},
+		{name: null, faces: 3, same: false},
+		{name: null, faces: 1, same: false},
+	])
+	expect(database.prepare('SELECT COUNT(*) FROM umbrel.photos_faces WHERE person_id IS NULL').pluck().get()).toBe(0)
+
+	// What is seen next joins the people her faces became
+	assigner.assign(database, [hash(9)])
+	expect(people().map(({faces}) => faces)).toEqual([4, 4, 4, 1])
+
+	// Someone joining a person whose photos are hidden is to be hidden too
+	const [first, second] = people().flatMap(({id, faces}) => (id !== carl && faces === 4 ? [id] : []))
+	mergePeople(database, 'owner', first, [second])
+	assigner.forget('owner')
+	database.prepare('UPDATE umbrel.photos_people SET hides_photos = 1 WHERE id = ?').run(carl)
+	database
+		.prepare('UPDATE umbrel.photos_faces SET person_id = ? WHERE content_hash = ? AND face = 1')
+		.run(first, hash(1))
+	const hidden = assigner.unmerge(database, 'owner', first)!
+	expect(hidden.map((hash) => hash.toString('hex'))).toEqual([id(1)])
 })
