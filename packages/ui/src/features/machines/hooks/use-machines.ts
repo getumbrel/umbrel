@@ -3,7 +3,7 @@ import {useNavigate} from 'react-router-dom'
 
 import {toast} from '@/components/ui/toast'
 import {machineIconSrc} from '@/features/machines/components/os-icon'
-import {machinePath} from '@/features/machines/constants'
+import {lanFirstFamily, machinePath} from '@/features/machines/constants'
 import type {Machine, MachineAgentControl, OsImage} from '@/features/machines/types'
 import {trpcReact} from '@/trpc/trpc'
 import {t} from '@/utils/i18n'
@@ -173,11 +173,13 @@ export function useMachineInstallToasts({enabled = true}: {enabled?: boolean} = 
 			if (machine.state === 'error') continue
 			// A non-running terminal state is not a completed install.
 			if (machine.installationState !== 'ready-for-setup' && machine.state !== 'running') continue
-			const message =
-				machine.installationState === 'ready-for-setup'
-					? t('machines.machine-ready-for-setup', {name: machine.name})
-					: t('machines.machine-ready', {name: machine.name})
-			const notify = machine.installationState === 'ready-for-setup' ? toast.info : toast.success
+			// A system that is set up in the browser has only started, with its
+			// setup still ahead
+			const setupAhead = machine.installationState === 'ready-for-setup' || !!lanFirstFamily(machine.osId)
+			const message = setupAhead
+				? t('machines.machine-ready-for-setup', {name: machine.name})
+				: t('machines.machine-ready', {name: machine.name})
+			const notify = setupAhead ? toast.info : toast.success
 			notify(message, {
 				// The installed OS's own monitor artwork instead of the area icon
 				// (createElement: this hooks file is .ts, not .tsx)

@@ -232,6 +232,16 @@ export function isClipboardAgentConnected(domainXml: string) {
 	return /<target type='virtio' name='com\.redhat\.spice\.0' state='connected'\/>/.test(domainXml)
 }
 
+// Whether a guest with a guest agent port has its agent listening there.
+// Undefined for the machines that have no such port.
+export function isGuestAgentConnected(domainXml: string) {
+	const port = /<target type='virtio' name='org\.qemu\.guest_agent\.0'(?: state='([a-z]+)')?\/>/.exec(domainXml)
+	return port ? port[1] === 'connected' : undefined
+}
+
+// A guest agent is up well within this of its machine starting
+const GUEST_AGENT_WAIT_MS = 20_000
+
 export default class Libvirt {
 	#runtimeRoot: string
 	#audioQueue = new PQueue({concurrency: 1})
@@ -850,6 +860,7 @@ export default class Libvirt {
 			await this.#releaseAudio(id)
 			return
 		}
+		if (!force) await this.#waitForGuestAgent(id)
 		const action = force ? 'destroy' : 'shutdown'
 		const args = ['--connect', LIBVIRT_URI, action, this.domainName(id)]
 		await execa('virsh', args, {reject: false, timeout: 10_000})
@@ -865,6 +876,22 @@ export default class Libvirt {
 		await this.#unmountExternalDisk(id)
 		await this.#unmountStorage(id)
 		await this.#releaseAudio(id)
+	}
+
+	// libvirt asks a guest to shut down or restart through its agent when one is
+	// connected, and presses the power button when not. A guest that has an
+	// agent port because it has no power button can't be asked in its first
+	// seconds, so hold the request until its agent is listening.
+	async #waitForGuestAgent(id: string) {
+		const listening = async () => {
+			const result = await execa('virsh', ['--connect', LIBVIRT_URI, 'dumpxml', this.domainName(id)], {
+				reject: false,
+				timeout: 10_000,
+			})
+			return result.exitCode !== 0 || isGuestAgentConnected(result.stdout) !== false
+		}
+		// Past the wait the request still goes out, and fails as it always would have
+		await pWaitFor(listening, {interval: 1_000, timeout: GUEST_AGENT_WAIT_MS}).catch(() => {})
 	}
 
 	// USB devices passed through to a running machine. A device that was
@@ -907,6 +934,7 @@ export default class Libvirt {
 
 	async restart(id: string) {
 		if ((await this.state(id)) !== 'running') throw new Error('[machine-not-running]')
+		await this.#waitForGuestAgent(id)
 		await execa('virsh', ['--connect', LIBVIRT_URI, 'reboot', this.domainName(id)], {timeout: 10_000})
 	}
 
@@ -1071,7 +1099,9 @@ export default class Libvirt {
 		)
 		const info = JSON.parse(infoResult.stdout) as {'virtual-size': number; 'backing-filename'?: string}
 		if (info['backing-filename']) throw new Error('[machine-image-backing-chain-not-supported]')
-		if (info['virtual-size'] > sizeGb * 1_000_000_000) throw new Error('[machine-disk-too-small]')
+		// The disk is resized to this many GiB below, so an image of exactly that
+		// size fits
+		if (info['virtual-size'] > sizeGb * QEMU_GIBIBYTE_BYTES) throw new Error('[machine-disk-too-small]')
 		const conversion = sandboxed(
 			'qemu-img',
 			qemuImageConvertArguments(source, destination, inputFormat),

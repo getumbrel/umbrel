@@ -61,6 +61,10 @@ export const coreOptions = (threads: number | undefined) =>
 //                   the ~16 GB Android system/vendor images
 //   Omarchy 4       Conservative VM budgets for the full desktop; upstream does
 //                   not publish installation minimums (omarchy.org).
+//   Home Assistant  2 vCPU / 2 GB / 32 GB is the minimum Home Assistant recommends
+//                   for a virtual machine. Its disk image is 32 GB and can only
+//                   grow. 4 GB of memory leaves room for add-ons.
+//                   home-assistant.io/installation/linux
 //   Windows 11      2 vCPU / 4 GB / 64 GB, incl. an explicit VM section. We
 //                   default to 96 GB because a feature update on a 64 GB disk
 //                   runs out of servicing headroom
@@ -116,6 +120,7 @@ const machineSpecProfiles: Record<string, MachineSpecProfile> = {
 	'debian:Server': specProfile(2, 2, 15, 1, 1, 4),
 	alpine: specProfile(2, 1, 8, 1, 1, 2),
 	android: specProfile(4, 8, 40, 2, 4, 25),
+	'home-assistant': specProfile(2, 4, 32, 2, 2, 32),
 	omarchy: specProfile(4, 8, 40, 2, 4, 25),
 	'windows-11': specProfile(4, 8, 96, 2, 4, 64),
 	'windows-server': specProfile(4, 8, 80, 2, 4, 32),
@@ -132,6 +137,20 @@ export const getMachineSpecProfile = (osImage?: {familyId?: string; variantName?
 		fallbackSpecProfile
 	)
 }
+
+// Systems that only do their job as a device on the home network: they find
+// other devices by listening for them, and are set up and opened from a
+// browser at their own address. Create starts these on the user's network
+// when it can.
+// `address` is where each one answers there once it has started.
+const lanFirstFamilies: Record<string, {address: string}> = {
+	'home-assistant': {address: 'homeassistant.local'},
+}
+
+export const lanFirstFamily = (familyId?: string) => (familyId ? lanFirstFamilies[familyId] : undefined)
+
+export const prefersLanNetwork = (osImage?: {familyId?: string; custom?: boolean}) =>
+	!!osImage && !osImage.custom && !!lanFirstFamily(osImage.familyId)
 
 // Preserve the existing Machines UI ceiling: reserve the larger of 2 GB or
 // whatever the host is currently using.
@@ -161,6 +180,7 @@ export const osVisuals: Record<string, OsVisuals> = {
 	debian: {color: '#D70A53'},
 	alpine: {color: '#0D597F'},
 	android: {color: '#3DDC84'},
+	'home-assistant': {color: '#18BCF2'},
 	omarchy: {color: '#9ECE6A'},
 	'windows-11': {color: '#0078D4'},
 	'windows-server': {color: '#0078D4'},

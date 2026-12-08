@@ -97,6 +97,7 @@ command -v dnsmasq
 command -v nft
 command -v arecord
 command -v bsdtar
+command -v xz
 command -v xorriso
 command -v genisoimage
 command -v mformat
@@ -239,6 +240,14 @@ curl --silent --output /dev/null --write-out '%{http_code}' http://10.203.0.1:22
 				state: 'available',
 			},
 			{
+				id: 'home-assistant-os-18.4-amd64',
+				familyId: 'home-assistant',
+				variantName: undefined,
+				arch: 'amd64',
+				requiresCredentials: false,
+				state: 'available',
+			},
+			{
 				id: 'omarchy-4.0.4-amd64',
 				familyId: 'omarchy',
 				variantName: undefined,
@@ -247,6 +256,7 @@ curl --silent --output /dev/null --write-out '%{http_code}' http://10.203.0.1:22
 				state: 'available',
 			},
 		])
+		expect(images.every((image) => !('compression' in image))).toBe(true)
 		expect(images.every((image) => !('cloudInit' in image) && !('sourceUrl' in image) && !('sha256' in image))).toBe(
 			true,
 		)

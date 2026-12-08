@@ -181,6 +181,13 @@ function escapeXml(value: string | number) {
 		.replace(/'/g, '&apos;')
 }
 
+// Home Assistant OS has no power button to press: it shuts down and restarts
+// only when its guest agent is asked to, and holds up its own boot waiting for
+// the agent's port. libvirt goes through a connected agent by itself.
+export function machineHasGuestAgent(definition: Pick<MachineDefinition, 'osId'>) {
+	return definition.osId === 'home-assistant'
+}
+
 export function buildDomainXml({
 	definition,
 	machineDirectory,
@@ -311,6 +318,10 @@ export function buildDomainXml({
 			? "<controller type='virtio-serial' index='0'><address type='pci' domain='0x0000' bus='0x00' slot='0x0a' function='0x0'/></controller><channel type='qemu-vdagent'><source><clipboard copypaste='yes'/><mouse mode='server'/></source><target type='virtio' name='com.redhat.spice.0'/></channel>"
 			: ''
 
+	const guestAgentChannel = machineHasGuestAgent(definition)
+		? "<channel type='unix'><target type='virtio' name='org.qemu.guest_agent.0'/></channel>"
+		: ''
+
 	// Present every vCPU as a core on one socket. Without a topology libvirt
 	// gives each vCPU its own socket, and Windows client editions use at most two.
 	const topology = `<topology sockets='1' cores='${definition.cores}' threads='1'/>`
@@ -351,6 +362,7 @@ export function buildDomainXml({
     ${modern && !windows98 ? modernInputs : "<input type='mouse' bus='ps2'/><input type='keyboard' bus='ps2'/>"}
     ${usbHostdevs}
     ${clipboardChannel}
+    ${guestAgentChannel}
     <serial type='file'><source path='${escapeXml(qemuLog)}'/><target port='0'/></serial>
     <console type='file'><source path='${escapeXml(qemuLog)}'/><target type='serial' port='0'/></console>
     <memballoon model='virtio' freePageReporting='on'/>

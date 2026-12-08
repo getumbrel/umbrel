@@ -29,11 +29,13 @@ const JITTER = [
 	{r: 7, y: -5},
 	{r: -5, y: 7},
 	{r: 6, y: -4},
+	{r: -4, y: 6},
+	{r: 5, y: -7},
 ]
 
 // Monitors wake scattered across the wall rather than left-to-right, like a
 // shop of old machines coming alive one switch at a time
-const WAKE_RANK = [0, 7, 3, 9, 1, 5, 8, 2, 6, 4, 10, 11]
+const WAKE_RANK = [0, 7, 3, 9, 1, 5, 8, 2, 12, 6, 4, 10, 13, 11]
 
 const CASCADE_START_MS = 500
 const CASCADE_STEP_MS = 150

@@ -90,8 +90,9 @@ describe('Machines cloud-init seed', () => {
 			fedora: 'wheel',
 			alpine: 'wheel',
 		}
+		// Home Assistant OS has no accounts of its own, so no user is added to it
 		const images = builtinMachinesCatalog.images.filter(
-			({platform, familyId}) => platform === 'linux' && familyId !== 'omarchy',
+			({platform, familyId}) => platform === 'linux' && familyId !== 'omarchy' && familyId !== 'home-assistant',
 		)
 
 		expect(new Set(images.map(({familyId}) => familyId))).toEqual(new Set(Object.keys(adminGroups)))

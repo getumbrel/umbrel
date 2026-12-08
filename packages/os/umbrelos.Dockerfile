@@ -741,6 +741,7 @@ RUN apt-get install --yes sudo nano vim less man iproute2 iputils-ping curl wget
 # QEMU's OpenGL module loads libEGL at runtime without declaring it as a hard
 # package dependency, so keep libegl1 explicit for the headless virgl display.
 # eject loads the medium of a USB drive a guest ejected before it changes hands.
+# xz unpacks catalog images that are published compressed.
 RUN apt-get install --yes --no-install-recommends \
     libvirt-daemon-system \
     libvirt-daemon-driver-qemu \
@@ -762,6 +763,7 @@ RUN apt-get install --yes --no-install-recommends \
     alsa-utils \
     cloud-image-utils \
     libarchive-tools \
+    xz-utils \
     xorriso \
     genisoimage \
     dosfstools \

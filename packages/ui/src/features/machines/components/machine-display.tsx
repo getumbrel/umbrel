@@ -77,7 +77,7 @@ function ConsoleScreen({machine}: {machine: Machine}) {
 	// graphical guests can still follow the browser at native resolution.
 	// Android is fixed too: Cage keeps the mode it booted with and Waydroid
 	// cannot resize Android's display afterwards.
-	const isTextConsole = machine.osVariant === 'Server' || machine.osId === 'alpine'
+	const isTextConsole = machine.osVariant === 'Server' || machine.osId === 'alpine' || machine.osId === 'home-assistant'
 	const followsBrowserSize = !isTextConsole && machine.osId !== 'android'
 	const setupDelayed = machine.installationState === 'setup-delayed'
 	// Settled when the console opens: swapping consoles would drop the connection
@@ -217,7 +217,9 @@ function InstallingScreen({machine}: {machine: Machine}) {
 	// from (machine.osId is only the family, which cannot disambiguate variants
 	// or custom images)
 	const image = machine.installOsId ? osImages.find((image) => image.id === machine.installOsId) : undefined
-	const downloading = image?.state === 'downloading'
+	// A download that has all arrived is being unpacked or joined by its extras,
+	// which reads as preparing rather than a count stuck at the end
+	const downloading = image?.state === 'downloading' && image.downloadProgress !== 100
 	const rateMbPerSec = useDownloadRate(downloading ? image?.downloadedMb : undefined)
 
 	// Install phases: image download maps to 0–70% of installProgress, disk

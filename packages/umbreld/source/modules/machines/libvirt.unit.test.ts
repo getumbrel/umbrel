@@ -15,6 +15,7 @@ import Libvirt, {
 	createWithGraphicsFallback,
 	findGpuRenderNode,
 	isClipboardAgentConnected,
+	isGuestAgentConnected,
 	isMissingDomainError,
 	parseQemuImgProgress,
 	parseDomainResourceStats,
@@ -141,6 +142,83 @@ describe('clipboard agent', () => {
 		expect(isClipboardAgentConnected(`<devices>${channel('connected')}</devices>`)).toBe(true)
 		expect(isClipboardAgentConnected(`<devices>${channel('disconnected')}${guestAgent}</devices>`)).toBe(false)
 		expect(isClipboardAgentConnected('<devices></devices>')).toBe(false)
+	})
+})
+
+describe('guest agent', () => {
+	const port = (state?: string) =>
+		`<channel type='unix'><source mode='bind' path='/run/libvirt/qemu/channel/3-umbrel-machine-ha/org.qemu.guest_agent.0'/><target type='virtio' name='org.qemu.guest_agent.0'${state ? ` state='${state}'` : ''}/><alias name='channel1'/></channel>`
+	const clipboard =
+		"<channel type='qemu-vdagent'><target type='virtio' name='com.redhat.spice.0' state='connected'/></channel>"
+	const libvirt = () =>
+		new Libvirt({logger: {createChildLogger: () => ({log: vi.fn(), error: vi.fn()})}} as unknown as Umbreld)
+
+	test('reads whether the agent is listening, and tells a machine without the port apart', () => {
+		expect(isGuestAgentConnected(`<devices>${port('connected')}</devices>`)).toBe(true)
+		expect(isGuestAgentConnected(`<devices>${clipboard}${port('disconnected')}</devices>`)).toBe(false)
+		expect(isGuestAgentConnected(`<devices>${port()}</devices>`)).toBe(false)
+		expect(isGuestAgentConnected(`<devices>${clipboard}</devices>`)).toBeUndefined()
+	})
+
+	test.each(['shutdown', 'reboot'] as const)('holds a %s until the agent is listening', async (action) => {
+		vi.useFakeTimers()
+		try {
+			let dumps = 0
+			let asked = false
+			execaMock.mockImplementation(async (command?: string, args?: string[]) => {
+				if (args?.includes('domstate'))
+					return {stdout: asked && action === 'shutdown' ? 'shut off' : 'running', stderr: '', exitCode: 0}
+				if (args?.includes('dumpxml')) {
+					// Asking before the agent is up would press a power button the guest doesn't have
+					expect(asked).toBe(false)
+					return {stdout: port(++dumps < 3 ? 'disconnected' : 'connected'), stderr: '', exitCode: 0}
+				}
+				if (args?.includes(action)) asked = true
+				return {stdout: '', stderr: '', exitCode: 0}
+			})
+
+			const done = action === 'shutdown' ? libvirt().stop('ha') : libvirt().restart('ha')
+			await vi.advanceTimersByTimeAsync(5_000)
+			await done
+			expect(dumps).toBe(3)
+			expect(asked).toBe(true)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	test('asks a machine without the port straight away', async () => {
+		const calls: string[] = []
+		execaMock.mockImplementation(async (_command?: string, args?: string[]) => {
+			calls.push(args![2])
+			if (args?.includes('domstate'))
+				return {stdout: calls.includes('shutdown') ? 'shut off' : 'running', stderr: '', exitCode: 0}
+			if (args?.includes('dumpxml')) return {stdout: `<devices>${clipboard}</devices>`, stderr: '', exitCode: 0}
+			return {stdout: '', stderr: '', exitCode: 0}
+		})
+
+		await libvirt().stop('ubuntu')
+		expect(calls.slice(0, 3)).toEqual(['domstate', 'dumpxml', 'shutdown'])
+	})
+
+	test('still asks a guest whose agent never comes up', async () => {
+		vi.useFakeTimers()
+		try {
+			let asked = false
+			execaMock.mockImplementation(async (_command?: string, args?: string[]) => {
+				if (args?.includes('domstate')) return {stdout: asked ? 'shut off' : 'running', stderr: '', exitCode: 0}
+				if (args?.includes('dumpxml')) return {stdout: port('disconnected'), stderr: '', exitCode: 0}
+				if (args?.includes('shutdown')) asked = true
+				return {stdout: '', stderr: '', exitCode: 0}
+			})
+
+			const done = libvirt().stop('ha')
+			await vi.advanceTimersByTimeAsync(25_000)
+			await done
+			expect(asked).toBe(true)
+		} finally {
+			vi.useRealTimers()
+		}
 	})
 })
 

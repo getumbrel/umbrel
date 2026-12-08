@@ -21,6 +21,7 @@ export function MachineNetworkModeRow({
 	onChange,
 	disabled,
 	savedMode,
+	lanFirstOs,
 	footer,
 }: {
 	value: MachineNetworkMode
@@ -28,6 +29,8 @@ export function MachineNetworkModeRow({
 	disabled?: boolean
 	// The mode the machine already has, in settings. Left out on the create form.
 	savedMode?: MachineNetworkMode
+	// The system's name, when it is one that only does its job on the user's network
+	lanFirstOs?: string
 	// Anything the screen needs to add about the choice, under the note
 	footer?: React.ReactNode
 }) {
@@ -68,7 +71,11 @@ export function MachineNetworkModeRow({
 					<NetworkModeCard
 						icon={TbRouter}
 						title={t('machines.network-lan')}
-						description={t('machines.network-lan-description')}
+						description={
+							lanFirstOs
+								? t('machines.network-lan-description-for-os', {os: lanFirstOs})
+								: t('machines.network-lan-description')
+						}
 						selected={value === 'bridged'}
 						// A machine that's already on the LAN can always be switched back,
 						// so its card stays selectable even when bridging isn't possible
