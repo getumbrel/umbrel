@@ -3717,7 +3717,6 @@
   "terminal.app": "Εφαρμογή",
   "terminal.app-description": "Εκτέλεση προσαρμοσμένων εντολών μέσα σε συγκεκριμένη εφαρμογή",
   "terminal.connection-failed": "Η σύνδεση του τερματικού διακόπηκε.",
-  "terminal.paste-placeholder": "Επικόλλησε την εντολή εδώ",
   "terminal.umbrelos-description": "Εκτέλεση προσαρμοσμένων εντολών στο umbrelOS",
   "thunderbolt-settings.action-error": "Σφάλμα: {{message}}",
   "thunderbolt-settings.allow": "Να επιτρέπεται",

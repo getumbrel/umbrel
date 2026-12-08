@@ -3717,7 +3717,6 @@
   "terminal.app": "App",
   "terminal.app-description": "Kør brugerdefinerede kommandoer i en bestemt app",
   "terminal.connection-failed": "Forbindelsen til terminalen blev afbrudt.",
-  "terminal.paste-placeholder": "Indsæt kommando her",
   "terminal.umbrelos-description": "Kør brugerdefinerede kommandoer i umbrelOS",
   "thunderbolt-settings.action-error": "Fejl: {{message}}",
   "thunderbolt-settings.allow": "Tillad",

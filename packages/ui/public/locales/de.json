@@ -3717,7 +3717,6 @@
   "terminal.app": "App",
   "terminal.app-description": "Führe benutzerdefinierte Befehle innerhalb einer spezifischen App aus",
   "terminal.connection-failed": "Die Terminalverbindung wurde unterbrochen.",
-  "terminal.paste-placeholder": "Befehl hier einfügen",
   "terminal.umbrelos-description": "Führe benutzerdefinierte Befehle in umbrelOS aus",
   "thunderbolt-settings.action-error": "Fehler: {{message}}",
   "thunderbolt-settings.allow": "Erlauben",

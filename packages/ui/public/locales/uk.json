@@ -4039,7 +4039,6 @@
   "terminal.app": "Програма",
   "terminal.app-description": "Виконуйте власні команди в межах певної програми",
   "terminal.connection-failed": "З’єднання з терміналом перервано.",
-  "terminal.paste-placeholder": "Вставте команду тут",
   "terminal.umbrelos-description": "Виконуйте власні команди в umbrelOS",
   "thunderbolt-settings.action-error": "Помилка: {{message}}",
   "thunderbolt-settings.allow": "Дозволити",

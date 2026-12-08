@@ -3556,7 +3556,6 @@
   "terminal.app": "應用程式",
   "terminal.app-description": "在特定應用程式內執行自訂指令",
   "terminal.connection-failed": "終端機連線已中斷。",
-  "terminal.paste-placeholder": "在此貼上指令",
   "terminal.umbrelos-description": "在 umbrelOS 中執行自訂指令",
   "thunderbolt-settings.action-error": "錯誤：{{message}}",
   "thunderbolt-settings.allow": "允許",

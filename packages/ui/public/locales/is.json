@@ -3717,7 +3717,6 @@
   "terminal.app": "Forrit",
   "terminal.app-description": "Keyrðu sérsniðnar skipanir inni í tilteknu forriti",
   "terminal.connection-failed": "Tengingin við útstöðina rofnaði.",
-  "terminal.paste-placeholder": "Límdu skipun hér",
   "terminal.umbrelos-description": "Keyrðu sérsniðnar skipanir í umbrelOS",
   "thunderbolt-settings.action-error": "Villa: {{message}}",
   "thunderbolt-settings.allow": "Leyfa",

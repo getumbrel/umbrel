@@ -3717,7 +3717,6 @@
   "terminal.app": "Alkalmazás",
   "terminal.app-description": "Egyedi parancsok futtatása egy adott alkalmazáson belül",
   "terminal.connection-failed": "A terminálkapcsolat megszakadt.",
-  "terminal.paste-placeholder": "Illeszd be ide a parancsot",
   "terminal.umbrelos-description": "Egyedi parancsok futtatása az umbrelOS-ben",
   "thunderbolt-settings.action-error": "Hiba: {{message}}",
   "thunderbolt-settings.allow": "Engedélyezés",

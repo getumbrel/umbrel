@@ -3717,7 +3717,6 @@
   "terminal.app": "App",
   "terminal.app-description": "Voer aangepaste commando's uit binnen een specifieke app",
   "terminal.connection-failed": "De terminalverbinding is onderbroken.",
-  "terminal.paste-placeholder": "Plak hier een commando",
   "terminal.umbrelos-description": "Voer aangepaste commando's uit in umbrelOS",
   "thunderbolt-settings.action-error": "Fout: {{message}}",
   "thunderbolt-settings.allow": "Toestaan",

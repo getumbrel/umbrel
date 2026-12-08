@@ -3878,7 +3878,6 @@
   "terminal.app": "Aplikacija",
   "terminal.app-description": "Pokreni prilagođene naredbe unutar određene aplikacije",
   "terminal.connection-failed": "Veza s terminalom je prekinuta.",
-  "terminal.paste-placeholder": "Ovdje zalijepi naredbu",
   "terminal.umbrelos-description": "Pokreni prilagođene naredbe u umbrelOS",
   "thunderbolt-settings.action-error": "Pogreška: {{message}}",
   "thunderbolt-settings.allow": "Dopusti",

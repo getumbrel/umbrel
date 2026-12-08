@@ -3717,7 +3717,6 @@
   "terminal.app": "Uygulama",
   "terminal.app-description": "Belirli bir uygulama içinde özel komutlar çalıştırın",
   "terminal.connection-failed": "Terminal bağlantısı kesildi.",
-  "terminal.paste-placeholder": "Komutu buraya yapıştır",
   "terminal.umbrelos-description": "umbrelOS'ta özel komutlar çalıştırın",
   "thunderbolt-settings.action-error": "Hata: {{message}}",
   "thunderbolt-settings.allow": "İzin ver",

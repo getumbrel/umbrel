@@ -78,9 +78,15 @@ export function BackLink({to, children}: {to: To; children: React.ReactNode}) {
 	)
 }
 
-export function ImmersivePickerDialogContent({children}: {children: React.ReactNode}) {
+export function ImmersivePickerDialogContent({
+	children,
+	onEscapeKeyDown,
+}: {
+	children: React.ReactNode
+	onEscapeKeyDown?: (event: KeyboardEvent) => void
+}) {
 	return (
-		<ImmersiveDialogContent size='xl'>
+		<ImmersiveDialogContent size='xl' onEscapeKeyDown={onEscapeKeyDown}>
 			<div className='flex max-h-full flex-1 flex-col items-start gap-4'>{children}</div>
 		</ImmersiveDialogContent>
 	)

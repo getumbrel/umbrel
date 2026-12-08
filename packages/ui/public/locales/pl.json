@@ -4039,7 +4039,6 @@
   "terminal.app": "Aplikacja",
   "terminal.app-description": "Uruchamiaj własne polecenia w konkretnej aplikacji",
   "terminal.connection-failed": "Połączenie z terminalem zostało przerwane.",
-  "terminal.paste-placeholder": "Wklej tutaj polecenie",
   "terminal.umbrelos-description": "Uruchamiaj własne polecenia w umbrelOS",
   "thunderbolt-settings.action-error": "Błąd: {{message}}",
   "thunderbolt-settings.allow": "Zezwól",

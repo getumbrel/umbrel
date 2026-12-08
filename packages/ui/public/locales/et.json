@@ -3717,7 +3717,6 @@
   "terminal.app": "Rakendus",
   "terminal.app-description": "Käivita kohandatud käske kindla rakenduse sees",
   "terminal.connection-failed": "Terminali ühendus katkes.",
-  "terminal.paste-placeholder": "Kleebi käsk siia",
   "terminal.umbrelos-description": "Käivita kohandatud käske umbrelOS-is",
   "thunderbolt-settings.action-error": "Viga: {{message}}",
   "thunderbolt-settings.allow": "Luba",

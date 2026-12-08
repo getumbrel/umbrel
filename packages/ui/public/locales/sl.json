@@ -4039,7 +4039,6 @@
   "terminal.app": "Aplikacija",
   "terminal.app-description": "Zaženi ukaze po meri znotraj določene aplikacije",
   "terminal.connection-failed": "Povezava s terminalom je bila prekinjena.",
-  "terminal.paste-placeholder": "Prilepi ukaz sem",
   "terminal.umbrelos-description": "Zaženi ukaze po meri v umbrelOS",
   "thunderbolt-settings.action-error": "Napaka: {{message}}",
   "thunderbolt-settings.allow": "Dovoli",

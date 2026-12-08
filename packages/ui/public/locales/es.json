@@ -3878,7 +3878,6 @@
   "terminal.app": "App",
   "terminal.app-description": "Ejecuta comandos personalizados dentro de una app específica",
   "terminal.connection-failed": "Se ha interrumpido la conexión del terminal.",
-  "terminal.paste-placeholder": "Pega el comando aquí",
   "terminal.umbrelos-description": "Ejecuta comandos personalizados en umbrelOS",
   "thunderbolt-settings.action-error": "Error: {{message}}",
   "thunderbolt-settings.allow": "Permitir",

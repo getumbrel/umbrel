@@ -3717,7 +3717,6 @@
   "terminal.app": "Приложение",
   "terminal.app-description": "Изпълнявай персонализирани команди в конкретно приложение",
   "terminal.connection-failed": "Връзката с терминала беше прекъсната.",
-  "terminal.paste-placeholder": "Постави команда тук",
   "terminal.umbrelos-description": "Изпълнявай персонализирани команди в umbrelOS",
   "thunderbolt-settings.action-error": "Грешка: {{message}}",
   "thunderbolt-settings.allow": "Разреши",

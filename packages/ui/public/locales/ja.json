@@ -3556,7 +3556,6 @@
   "terminal.app": "アプリ",
   "terminal.app-description": "特定のアプリ内でカスタムコマンドを実行",
   "terminal.connection-failed": "ターミナルへの接続が中断されました。",
-  "terminal.paste-placeholder": "ここにコマンドを貼り付け",
   "terminal.umbrelos-description": "umbrelOSでカスタムコマンドを実行",
   "thunderbolt-settings.action-error": "エラー：{{message}}",
   "thunderbolt-settings.allow": "許可",

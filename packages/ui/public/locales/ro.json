@@ -3878,7 +3878,6 @@
   "terminal.app": "Aplicație",
   "terminal.app-description": "Rulează comenzi personalizate într-o aplicație anume",
   "terminal.connection-failed": "Conexiunea la terminal a fost întreruptă.",
-  "terminal.paste-placeholder": "Lipește comanda aici",
   "terminal.umbrelos-description": "Rulează comenzi personalizate în umbrelOS",
   "thunderbolt-settings.action-error": "Eroare: {{message}}",
   "thunderbolt-settings.allow": "Permite",

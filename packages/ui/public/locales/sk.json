@@ -4039,7 +4039,6 @@
   "terminal.app": "Aplikácia",
   "terminal.app-description": "Spúšťaj vlastné príkazy v konkrétnej aplikácii",
   "terminal.connection-failed": "Pripojenie k terminálu bolo prerušené.",
-  "terminal.paste-placeholder": "Sem vlož príkaz",
   "terminal.umbrelos-description": "Spúšťaj vlastné príkazy v umbrelOS",
   "thunderbolt-settings.action-error": "Chyba: {{message}}",
   "thunderbolt-settings.allow": "Povoliť",

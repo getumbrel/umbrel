@@ -1,0 +1,66 @@
+/* The terminal carries the panel's padding itself, so its scroller reaches the
+   panel's edges. Its height is its rows' and nothing else: xterm's scroller
+   measures itself only when the grid changes, and one that changed height with
+   the panel, as the on-screen keyboard came and went, would be left scrolled to
+   the wrong row. */
+.umbrel-terminal .xterm {
+	box-sizing: border-box;
+	padding: var(--terminal-padding-y) var(--terminal-padding-x);
+}
+
+/* The panel shows through: the terminal paints no background of its own. */
+.umbrel-terminal .xterm .xterm-viewport {
+	background-color: transparent !important;
+}
+
+/* xterm keeps its input field on the cursor. On a touch screen that puts the
+   focused field wherever the cursor is, often where the keyboard is about to
+   be, and iOS slides the whole page up to uncover it before the terminal has
+   made room. Held at the terminal's top edge, it is never under the keyboard. */
+.umbrel-terminal[data-touch] .xterm .xterm-helper-textarea {
+	top: var(--terminal-shift, 0px) !important;
+	left: 0 !important;
+}
+
+/* The text of the terminal again, unseen, in a text field laid over it row for
+   row. On a touch screen it is what a finger meets, so holding a word selects
+   it with the system's own handles and brings up the system's own Copy and
+   Paste. See terminal-touch-layer.ts. */
+.umbrel-terminal-touch-layer {
+	position: absolute;
+	appearance: none;
+	z-index: 10;
+	box-sizing: border-box;
+	margin: 0;
+	outline: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	padding: 0;
+	resize: none;
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: none;
+	/* Safari draws the selection and its handles in the caret's color: with none, no handles */
+	caret-color: #fff;
+	letter-spacing: 0;
+	white-space: pre;
+	word-break: normal;
+	overflow-wrap: normal;
+	-webkit-tap-highlight-color: transparent;
+	/* A selection must not be drawn by the app's own selection colors */
+	user-select: text;
+	-webkit-user-select: text;
+}
+
+.umbrel-terminal-touch-layer::-webkit-scrollbar {
+	display: none;
+}
+
+.umbrel-terminal-touch-layer::selection {
+	background: rgb(255 255 255 / 0.28);
+	color: transparent;
+}
