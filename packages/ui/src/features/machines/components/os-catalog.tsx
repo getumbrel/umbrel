@@ -27,10 +27,8 @@ const MiniBrowser = lazy(() =>
 	import('@/features/files/components/mini-browser').then((m) => ({default: m.MiniBrowser})),
 )
 
-// Custom disks are restricted to raw images until structured formats can be
-// converted in a sandbox that cannot follow references into the host filesystem.
-const DISK_IMAGE_ACCEPT = '.iso,.img'
-const isDiskImagePath = (path: string) => /\.(iso|img)$/i.test(path)
+const DISK_IMAGE_ACCEPT = '.iso,.qcow2,.img,.vmdk,.vdi,.vhdx,.vhd'
+const isDiskImagePath = (path: string) => /\.(iso|qcow2|img|vmdk|vdi|vhdx|vhd)$/i.test(path)
 
 type CatalogImage = OsImage
 

@@ -985,12 +985,12 @@ const storedImageSchema = z.object({
 	fixedMemoryMb: z.number().int().min(128).max(1_048_576).optional(),
 })
 
-// Custom disks are intentionally limited to raw images. Supporting structured
-// formats is straightforward with qemu-img, but user-controlled images must be
-// converted in a sandbox that cannot follow backing files, data files, extents,
-// parent locators, or other references into the host filesystem.
-const CUSTOM_IMAGE_EXTENSIONS = /\.(iso|img)$/i
-const CATALOG_IMAGE_EXTENSIONS = /\.(iso|qcow2|img|vmdk|vdi|vhdx|vhd)$/i
+// The disk image formats a machine can be created from, whether the image is
+// one of the catalog's or the user's own. Structured formats can name other
+// files: backing files, data files, extents, parent locators. An image is only
+// ever opened by qemu-img in a sandbox that holds the image and nothing else
+// it could name, see `convertDisk`.
+const IMAGE_EXTENSIONS = /\.(iso|qcow2|img|vmdk|vdi|vhdx|vhd)$/i
 // Reserved from ephemeral port assignment in packages/os/overlay/etc/sysctl.d/99-umbrel-machines-ports.conf
 const MACHINES_PORT_MIN = 40_000
 const MACHINES_PORT_MAX = 49_999
@@ -1498,7 +1498,7 @@ export default class Machines {
 		const packedExtension = image.compression ? `.${image.compression}` : ''
 		if (!sourcePath.toLowerCase().endsWith(packedExtension)) throw new Error('[machine-image-invalid]')
 		const extension = nodePath.extname(sourcePath.slice(0, sourcePath.length - packedExtension.length)).toLowerCase()
-		if (!CATALOG_IMAGE_EXTENSIONS.test(extension)) throw new Error('[machine-image-invalid]')
+		if (!IMAGE_EXTENSIONS.test(extension)) throw new Error('[machine-image-invalid]')
 		image.fileName = `image${extension}`
 		image.state = 'downloading'
 		image.downloadProgress = 0
@@ -2391,12 +2391,12 @@ export default class Machines {
 			sourceName = sourceImage.variantName ? `${sourceImage.name} ${sourceImage.variantName}` : sourceImage.name
 			imageSizeMb = sourceImage.sizeMb
 		} else if (imagePath) {
-			if (!CUSTOM_IMAGE_EXTENSIONS.test(imagePath)) throw new Error('[machine-image-invalid]')
+			if (!IMAGE_EXTENSIONS.test(imagePath)) throw new Error('[machine-image-invalid]')
 			const source = await this.#umbreld.files.virtualToSystemPath(imagePath, OWNER_USER_ID)
 			const stats = await fse.stat(source)
 			if (!stats.isFile()) throw new Error('[machine-image-invalid]')
 			isIso = /\.iso$/i.test(source)
-			sourceName = nodePath.basename(source).replace(CUSTOM_IMAGE_EXTENSIONS, '')
+			sourceName = nodePath.basename(source).replace(IMAGE_EXTENSIONS, '')
 			imageSizeMb = Math.ceil(stats.size / 1_000_000)
 		} else {
 			throw new Error('[machine-os-required]')

@@ -826,12 +826,12 @@ describe('background machine installation', () => {
 		})
 	})
 
-	test('accepts ISOs and raw disk images but rejects structured custom images', async () => {
+	test('accepts ISOs and disk images in every supported format and rejects anything else', async () => {
 		const {machines, filesRoot} = await createMachines()
 		const imports = nodePath.join(filesRoot, 'External', 'imports')
 		await fse.ensureDir(imports)
 
-		for (const extension of ['iso', 'img']) {
+		for (const extension of ['iso', 'img', 'qcow2', 'vmdk', 'vdi', 'vhdx', 'vhd']) {
 			const imagePath = `/External/imports/source.${extension}`
 			await fsp.writeFile(nodePath.join(imports, `source.${extension}`), extension)
 			const machine = await machines.create({
@@ -850,7 +850,7 @@ describe('background machine installation', () => {
 			})
 		}
 
-		for (const extension of ['qcow2', 'vmdk', 'vdi', 'vhdx', 'vhd', 'ova']) {
+		for (const extension of ['ova', 'ovf', 'qed', 'raw']) {
 			await expect(
 				machines.create({
 					name: `Rejected ${extension}`,

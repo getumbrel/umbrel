@@ -10,6 +10,9 @@ import type Umbreld from '../../index.ts'
 import type {MachineDefinition} from './domain.ts'
 import {MACHINE_INSTALL_COMMAND_TIMEOUT_MS, MACHINE_INSTALL_SHORT_COMMAND_TIMEOUT_MS} from './install-command.ts'
 import Libvirt, {
+	assertNotDifferencingVhd,
+	assertStandaloneQcow2,
+	holdConvertedDisk,
 	audioDevicesForSlot,
 	buildWindows98Mbr,
 	createWithGraphicsFallback,
@@ -34,13 +37,21 @@ const execaMock = vi.hoisted(() =>
 	})),
 )
 
+const {execa: realExeca} = await vi.importActual<typeof import('execa')>('execa')
 vi.mock('execa', () => ({execa: execaMock}))
 
 // Sandboxed commands land in the same mock, with what each was allowed
 // recorded beside it
-const sandboxes = vi.hoisted(() => [] as Array<{readablePaths: string[]; writablePaths: string[]; user?: unknown}>)
+type RecordedSandbox = {
+	readablePaths: string[]
+	writablePaths: Array<string | {path: string; descriptor: number}>
+	memoryLimit?: number
+	user?: unknown
+}
+const sandboxes = vi.hoisted(() => [] as RecordedSandbox[])
 vi.mock('../utilities/sandbox.ts', () => ({
-	sandboxed: (command: string, arguments_: string[], sandbox: (typeof sandboxes)[number], options?: any) => {
+	GiB: 1024 ** 3,
+	sandboxed: (command: string, arguments_: string[], sandbox: RecordedSandbox, options?: any) => {
 		sandboxes.push(sandbox)
 		return execaMock(command, arguments_, options)
 	},
@@ -289,34 +300,242 @@ describe('qemu-img input format', () => {
 		])
 	})
 
+	// The start of a qcow2 file as qemu-img writes it, with fields set on top
+	function qcow2Header(fields: {version?: number; backingFile?: boolean; incompatibleFeatures?: bigint} = {}) {
+		const header = Buffer.alloc(112)
+		header.writeUInt32BE(0x514649fb, 0)
+		header.writeUInt32BE(fields.version ?? 3, 4)
+		if (fields.backingFile) {
+			header.writeBigUInt64BE(112n, 8)
+			header.writeUInt32BE(16, 16)
+		}
+		header.writeBigUInt64BE(fields.incompatibleFeatures ?? 0n, 72)
+		return header
+	}
+
+	async function diskWith(contents: Buffer) {
+		const directory = await fsp.mkdtemp(nodePath.join(os.tmpdir(), 'umbrel-qcow2-header-'))
+		temporaryDirectories.push(directory)
+		const disk = nodePath.join(directory, 'disk.qcow2')
+		await fsp.writeFile(disk, contents)
+		return disk
+	}
+
+	async function checkHeader(contents: Buffer) {
+		const handle = await fsp.open(await diskWith(contents), 'r')
+		try {
+			await assertStandaloneQcow2(handle)
+		} finally {
+			await handle.close()
+		}
+	}
+
 	test.each([
-		['raw', '/input/disk.img', ['/input/disk.img']],
-		['qcow2', '/input/disk.qcow2', ['/input/disk.qcow2']],
-		// A VMDK descriptor can name other files as its extents: it sees none
-		['vmdk', '/input/disk.vmdk', ['/input/disk.vmdk']],
-	] as const)('shows qemu-img a %s image and nothing else it could name', async (format, source, readable) => {
+		['as qemu-img writes it', qcow2Header()],
+		['in the older version 2', qcow2Header({version: 2})],
+		// Bits that say how the disk itself is laid out, not where its data is
+		['with other incompatible features', qcow2Header({incompatibleFeatures: 0b11011n})],
+	])('accepts a converted disk %s', async (_name, contents) => {
+		await expect(checkHeader(contents)).resolves.toBeUndefined()
+	})
+
+	test.each([
+		['names a backing file', qcow2Header({backingFile: true})],
+		['keeps its data in another file', qcow2Header({incompatibleFeatures: 0b100n})],
+		['is not qcow2', Buffer.from('KDMV'.padEnd(112, '\0'))],
+		['is a version this does not know', qcow2Header({version: 4})],
+		['is too short to be one', Buffer.from('QFI')],
+		// What is missing is not taken to be zero, which would read as naming nothing
+		['ends after its version', qcow2Header().subarray(0, 8)],
+		['ends before its features', qcow2Header().subarray(0, 79)],
+	])('refuses a converted disk that %s', async (_name, contents) => {
+		await expect(checkHeader(contents)).rejects.toThrow('[machine-disk-not-standalone]')
+	})
+
+	test.each(['a link to another disk', 'a second name for another disk', 'a directory', 'a pipe', 'nothing'])(
+		'refuses %s where the converted disk should be, and never touches what it leads to',
+		async (kind) => {
+			const output = await fsp.mkdtemp(nodePath.join(os.tmpdir(), 'umbrel-convert-disk-'))
+			temporaryDirectories.push(output)
+			// Another machine's disk, which passes every check on its own
+			const other = nodePath.join(output, 'other-machine.qcow2')
+			await fsp.writeFile(other, qcow2Header())
+			execaMock.mockImplementation(async (command, arguments_ = []) => {
+				const disk = arguments_.at(-1)!
+				if (arguments_[0] === 'convert') {
+					if (kind === 'a link to another disk') await fsp.symlink(other, disk)
+					if (kind === 'a second name for another disk') await fsp.link(other, disk)
+					if (kind === 'a directory') await fsp.mkdir(disk)
+					if (kind === 'a pipe') await realExeca('mkfifo', [disk])
+				}
+				return {stdout: JSON.stringify({'virtual-size': 1}), stderr: '', exitCode: 0}
+			})
+			const libvirt = new Libvirt({
+				logger: {createChildLogger: () => ({log: vi.fn(), error: vi.fn()})},
+			} as unknown as Umbreld)
+
+			const destination = nodePath.join(output, 'disk.qcow2')
+			await expect(
+				libvirt.convertDisk('/input/disk.vmdk', destination, 1, 'vmdk', new AbortController().signal),
+			).rejects.toThrow('[machine-disk-not-standalone]')
+			// It is refused before the resize, which would have written to the other disk
+			expect(execaMock.mock.calls.map(([, arguments_]) => arguments_?.[0])).toEqual(['info', 'convert'])
+			expect(await fsp.readdir(output)).toEqual(['other-machine.qcow2'])
+			expect(await fsp.readFile(other)).toEqual(qcow2Header())
+		},
+	)
+
+	test('holds the converted disk, so the resize and the check act on that file whatever its name leads to', async () => {
+		const disk = await diskWith(qcow2Header())
+		const handle = await holdConvertedDisk(disk)
+		try {
+			// Its name is given to a disk that names a backing file
+			await fsp.rename(disk, `${disk}.moved`)
+			await fsp.writeFile(disk, qcow2Header({backingFile: true}))
+			await expect(assertStandaloneQcow2(handle)).resolves.toBeUndefined()
+			expect((await handle.stat()).ino).toBe((await fsp.stat(`${disk}.moved`)).ino)
+		} finally {
+			await handle.close()
+		}
+	})
+
+	test('refuses what a taken-over conversion wrote, and qemu-img is not asked', async () => {
+		const output = await fsp.mkdtemp(nodePath.join(os.tmpdir(), 'umbrel-convert-disk-'))
+		temporaryDirectories.push(output)
+		execaMock.mockImplementation(async (_command, arguments_ = []) => {
+			if (arguments_[0] === 'convert') await fsp.writeFile(arguments_.at(-1)!, qcow2Header({backingFile: true}))
+			return {stdout: JSON.stringify({'virtual-size': 1}), stderr: '', exitCode: 0}
+		})
 		const libvirt = new Libvirt({
 			logger: {createChildLogger: () => ({log: vi.fn(), error: vi.fn()})},
 		} as unknown as Umbreld)
-		execaMock.mockClear()
-		execaMock.mockResolvedValueOnce({stdout: JSON.stringify({'virtual-size': 1}), stderr: '', exitCode: 0})
 
-		await libvirt.convertDisk(source, '/output/disk.qcow2', 1, format, new AbortController().signal)
+		await expect(
+			libvirt.convertDisk(
+				'/input/disk.vmdk',
+				nodePath.join(output, 'disk.qcow2'),
+				1,
+				'vmdk',
+				new AbortController().signal,
+			),
+		).rejects.toThrow('[machine-disk-not-standalone]')
+		// Inspecting, converting and resizing: nothing after that runs qemu-img
+		expect(execaMock.mock.calls.map(([, arguments_]) => arguments_?.[0])).toEqual(['info', 'convert', 'resize'])
+		// It never left the directory it was converted in
+		expect(await fsp.readdir(output)).toEqual([])
+	})
+
+	// Stands in for qemu-img: inspection reports a size, conversion writes the disk
+	async function convertDiskWithMockedQemuImg(source: string, format: 'raw' | 'qcow2' | 'vmdk', signal: AbortSignal) {
+		const output = await fsp.mkdtemp(nodePath.join(os.tmpdir(), 'umbrel-convert-disk-'))
+		temporaryDirectories.push(output)
+		// A disk kept in a folder of the user's has that folder's files beside it
+		await fsp.writeFile(nodePath.join(output, 'neighbour.txt'), 'neighbour')
+		const destination = nodePath.join(output, 'disk.qcow2')
+		execaMock.mockImplementation(async (_command, arguments_ = []) => {
+			if (arguments_[0] === 'convert') await fsp.writeFile(arguments_.at(-1)!, qcow2Header(), {mode: 0o6777})
+			return {stdout: JSON.stringify({'virtual-size': 1}), stderr: '', exitCode: 0}
+		})
+		const libvirt = new Libvirt({
+			logger: {createChildLogger: () => ({log: vi.fn(), error: vi.fn()})},
+		} as unknown as Umbreld)
+		await libvirt.convertDisk(source, destination, 1, format, signal)
+		return {output, destination}
+	}
+
+	test.each([
+		['raw', '/input/disk.img'],
+		['qcow2', '/input/disk.qcow2'],
+		// A VMDK descriptor can name other files as its extents: it sees none
+		['vmdk', '/input/disk.vmdk'],
+	] as const)('shows qemu-img a %s image and nothing else it could name', async (format, source) => {
+		const {output, destination} = await convertDiskWithMockedQemuImg(source, format, new AbortController().signal)
 
 		// Inspecting, converting, then resizing what was converted
-		expect(sandboxes.map(({readablePaths}) => readablePaths)).toEqual([readable, readable, []])
-		expect(sandboxes.map(({writablePaths}) => writablePaths)).toEqual([[], ['/output'], ['/output/disk.qcow2']])
+		expect(sandboxes.map(({readablePaths}) => readablePaths)).toEqual([[source], [source], []])
+		// The conversion writes into a directory of its own, never the one the
+		// disk ends up in, which can hold other files an image could name
+		const conversionDirectory = sandboxes[1].writablePaths[0] as string
+		expect(conversionDirectory).toMatch(/^.+\/disk\.qcow2\.converting-\w{6}$/)
+		expect(nodePath.dirname(conversionDirectory)).toBe(output)
+		// The resize is given the converted disk as a file held open, still in
+		// that directory, and not a name to look up
+		const converted = nodePath.join(conversionDirectory, 'disk.qcow2')
+		expect(sandboxes.map(({writablePaths}) => writablePaths)).toEqual([
+			[],
+			[conversionDirectory],
+			[{path: converted, descriptor: expect.any(Number)}],
+		])
 		expect(sandboxes.every(({user}) => user === 'root')).toBe(true)
+		expect(sandboxes.every(({memoryLimit}) => memoryLimit === 4 * 1024 ** 3)).toBe(true)
+		const calls = execaMock.mock.calls as unknown as Array<[string, string[]]>
+		expect(calls[1][1].at(-1)).toBe(converted)
+		expect(calls[2][1]).toEqual(['resize', '-f', 'qcow2', converted, '1G'])
+		expect(destination).toBe(nodePath.join(output, 'disk.qcow2'))
+		// The disk is moved into place with the mode umbreld gives it, and the directory is gone
+		expect((await fsp.stat(destination)).mode & 0o7777).toBe(0o644)
+		expect((await fsp.readdir(output)).sort()).toEqual(['disk.qcow2', 'neighbour.txt'])
+	})
+
+	test.each(['succeeds', 'fails'])(
+		'leaves what is already beside the disk alone when the conversion %s',
+		async (outcome) => {
+			const output = await fsp.mkdtemp(nodePath.join(os.tmpdir(), 'umbrel-convert-disk-'))
+			temporaryDirectories.push(output)
+			const destination = nodePath.join(output, 'disk.qcow2')
+			// Folders of the user's own, named as close to the conversion's as they can be
+			const existing = [`${destination}.converting`, `${destination}.converting-`, `${destination}.converting-abcdef`]
+			for (const directory of existing) await fse.outputFile(nodePath.join(directory, 'disk.qcow2'), 'mine')
+			execaMock.mockImplementation(async (_command, arguments_ = []) => {
+				if (arguments_[0] === 'convert') {
+					if (outcome === 'fails') throw new Error('conversion failed')
+					await fsp.writeFile(arguments_.at(-1)!, qcow2Header())
+				}
+				return {stdout: JSON.stringify({'virtual-size': 1}), stderr: '', exitCode: 0}
+			})
+			const libvirt = new Libvirt({
+				logger: {createChildLogger: () => ({log: vi.fn(), error: vi.fn()})},
+			} as unknown as Umbreld)
+
+			const conversion = libvirt.convertDisk('/input/disk.qcow2', destination, 1, 'qcow2', new AbortController().signal)
+			if (outcome === 'fails') await expect(conversion).rejects.toThrow('conversion failed')
+			else await conversion
+
+			for (const directory of existing) {
+				expect(await fsp.readFile(nodePath.join(directory, 'disk.qcow2'), 'utf8')).toBe('mine')
+			}
+			const expected = existing.map((directory) => nodePath.basename(directory))
+			if (outcome === 'succeeds') expected.push('disk.qcow2')
+			expect((await fsp.readdir(output)).sort()).toEqual(expected.sort())
+		},
+	)
+
+	test('leaves nothing behind when the conversion fails', async () => {
+		const output = await fsp.mkdtemp(nodePath.join(os.tmpdir(), 'umbrel-convert-disk-'))
+		temporaryDirectories.push(output)
+		execaMock.mockImplementation(async (_command, arguments_ = []) => {
+			if (arguments_[0] === 'convert') throw new Error('conversion failed')
+			return {stdout: JSON.stringify({'virtual-size': 1}), stderr: '', exitCode: 0}
+		})
+		const libvirt = new Libvirt({
+			logger: {createChildLogger: () => ({log: vi.fn(), error: vi.fn()})},
+		} as unknown as Umbreld)
+
+		await expect(
+			libvirt.convertDisk(
+				'/input/disk.qcow2',
+				nodePath.join(output, 'disk.qcow2'),
+				1,
+				'qcow2',
+				new AbortController().signal,
+			),
+		).rejects.toThrow('conversion failed')
+		expect(await fsp.readdir(output)).toEqual([])
 	})
 
 	test('cancels and bounds inspection, conversion, and resize commands', async () => {
 		const controller = new AbortController()
-		const libvirt = new Libvirt({
-			logger: {createChildLogger: () => ({log: vi.fn(), error: vi.fn()})},
-		} as unknown as Umbreld)
-		execaMock.mockResolvedValueOnce({stdout: JSON.stringify({'virtual-size': 1}), stderr: '', exitCode: 0})
-
-		await libvirt.convertDisk('/input/disk.img', '/output/disk.qcow2', 1, 'raw', controller.signal)
+		await convertDiskWithMockedQemuImg('/input/disk.img', 'raw', controller.signal)
 
 		const calls = execaMock.mock.calls as unknown as Array<[string, string[], Record<string, unknown>]>
 		expect(calls.map(([, , options]) => options)).toEqual([
@@ -916,5 +1135,49 @@ describe('Windows 98 disk initialization', () => {
 
 	test('rejects disks beyond the MBR sector-count limit', () => {
 		expect(() => buildWindows98Mbr(3_000_000_000_000)).toThrow('[machine-windows-98-disk-size-unsupported]')
+	})
+})
+
+describe('differencing VHDs', () => {
+	const FIXED = 2
+	const DYNAMIC = 3
+	const DIFFERENCING = 4
+
+	function vhdFooter(type: number) {
+		const footer = Buffer.alloc(512)
+		footer.write('conectix', 0, 'latin1')
+		footer.writeUInt32BE(type, 60)
+		return footer
+	}
+
+	async function check(contents: Buffer) {
+		const directory = await fsp.mkdtemp(nodePath.join(os.tmpdir(), 'umbrel-vhd-'))
+		try {
+			const image = nodePath.join(directory, 'image.vhd')
+			await fsp.writeFile(image, contents)
+			await assertNotDifferencingVhd(image)
+		} finally {
+			await fsp.rm(directory, {recursive: true})
+		}
+	}
+
+	const data = Buffer.alloc(4096, 1)
+
+	test('accepts fixed and dynamic VHDs, and files with no footer', async () => {
+		await check(Buffer.concat([data, vhdFooter(FIXED)]))
+		await check(Buffer.concat([vhdFooter(DYNAMIC), data, vhdFooter(DYNAMIC)]))
+		await check(data)
+		await check(Buffer.alloc(0))
+		await check(Buffer.from('conectix'))
+	})
+
+	test('refuses a VHD marked differencing at either end', async () => {
+		const refused = '[machine-image-backing-chain-not-supported]'
+		await expect(check(Buffer.concat([vhdFooter(DIFFERENCING), data, vhdFooter(DIFFERENCING)]))).rejects.toThrow(
+			refused,
+		)
+		await expect(check(Buffer.concat([vhdFooter(DIFFERENCING), data, vhdFooter(DYNAMIC)]))).rejects.toThrow(refused)
+		await expect(check(Buffer.concat([vhdFooter(DYNAMIC), data, vhdFooter(DIFFERENCING)]))).rejects.toThrow(refused)
+		await expect(check(vhdFooter(DIFFERENCING))).rejects.toThrow(refused)
 	})
 })

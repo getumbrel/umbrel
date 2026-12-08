@@ -1764,7 +1764,7 @@
   "machines.create-virtual-machine": "Create machine",
   "machines.creating": "Creating…",
   "machines.custom-disk-image": "Preinstalled disk image",
-  "machines.custom-disk-image-description": "This preinstalled raw disk image will be imported and expanded to the virtual disk size below.",
+  "machines.custom-disk-image-description": "This preinstalled disk image will be imported and expanded to the virtual disk size below.",
   "machines.custom-image-title": "Use your own OS image",
   "machines.custom-installer-description": "A new empty virtual disk will be created at the size below. The ISO will be attached as installation media so you can install the OS in the machine console.",
   "machines.custom-installer-iso": "Installer ISO",
