@@ -1030,6 +1030,10 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		await pRetry(async () => {
 			expect(await search('a red square')).toEqual(['picture-one.png'])
 			expect(await search('hovercraft')).toEqual(['sign.png'])
+			// The sign may be found by how it looks before its words are read
+			// again: it is the words the next test finds it by
+			const {results} = await umbreld.client.search.query.query({query: 'hovercraft', scope: 'photos'})
+			expect(results).toMatchObject([{match: 'text'}])
 			expect(await umbreld.client.photos.people.list.query({hidden: true})).toMatchObject([
 				{id: personId, name: 'Eileen', count: 2},
 			])
