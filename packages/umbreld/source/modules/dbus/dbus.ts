@@ -2,6 +2,7 @@
 // cleaned up system module
 
 import dbus from '@homebridge/dbus-native'
+import process from 'node:process'
 import {throttle} from 'es-toolkit'
 import type Umbreld from '../../index.ts'
 
@@ -18,6 +19,10 @@ export default class Dbus {
 
 	async start() {
 		this.logger.log('Starting dbus')
+		if (process.env.UMBREL_ANDROID_TERMUX === '1') {
+			this.logger.log('Skipping host systemd D-Bus monitor: unavailable in Android/Termux')
+			return
+		}
 
 		await this.addDiskEventListeners().catch((error) => {
 			this.logger.error(`Failed to add disk event listeners`, error)
