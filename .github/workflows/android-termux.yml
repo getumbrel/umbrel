@@ -1,0 +1,98 @@
+name: Android Termux compatibility
+
+on:
+  push:
+    paths:
+      - "platforms/android-termux/**"
+      - "packages/ui/**"
+      - ".github/workflows/android-termux.yml"
+  pull_request:
+    paths:
+      - "platforms/android-termux/**"
+      - "packages/ui/**"
+      - ".github/workflows/android-termux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Termux runtime
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check shell syntax
+        run: |
+          bash -n platforms/android-termux/install.sh
+          bash -n platforms/android-termux/doctor.sh
+          bash -n platforms/android-termux/runtime/full-diagnostics.sh
+          bash -n platforms/android-termux/ui-dev.sh
+
+      - name: Check runtime JavaScript
+        run: |
+          node --check platforms/android-termux/runtime/runtime.mjs
+          node --check platforms/android-termux/runtime/platform.mjs
+
+      - name: Validate service example
+        run: node -e "JSON.parse(require('node:fs').readFileSync('platforms/android-termux/runtime/examples/hello.json', 'utf8'))"
+
+      - name: Smoke-test capability report
+        run: node platforms/android-termux/runtime/platform.mjs --json > /tmp/platform-report.json
+
+      - name: Check required platform files
+        run: |
+          test -s platforms/android-termux/README.md
+          test -s platforms/android-termux/COMPATIBILITY.md
+          test -s platforms/android-termux/runtime/README.md
+          test -s platforms/android-termux/runtime/platform.mjs
+          test -s platforms/android-termux/runtime/full-diagnostics.sh
+          test -s platforms/android-termux/runtime/examples/hello.json
+          grep -q "aarch64" platforms/android-termux/README.md
+          grep -q "Termux nativo" platforms/android-termux/README.md
+
+  build-umbrel-ui:
+    name: Build original Umbrel web interface
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: packages/ui/package-lock.json
+
+      - name: Install UI dependencies
+        run: npm ci --prefix packages/ui
+
+      # The UI imports TypeScript files from packages/umbreld. Vite follows
+      # that package's tsconfig.json, so its extends dependency must be resolvable
+      # from the repository root as well as from packages/ui.
+      - name: Install Umbreld TypeScript config dependency
+        run: npm install --no-save --package-lock=false --ignore-scripts @tsconfig/node22@^22.0.0
+
+      - name: Build original Umbrel UI
+        run: npm run build --prefix packages/ui
+
+      - name: Verify build output
+        run: |
+          test -s packages/ui/dist/index.html
+          find packages/ui/dist -type f | head -40
+
+      - name: Upload UI build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: umbrel-ui-dist
+          path: packages/ui/dist/
+          if-no-files-found: error
+          retention-days: 7

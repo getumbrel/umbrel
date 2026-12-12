@@ -3,11 +3,20 @@ import path from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import {defineConfig} from 'vite'
-import {imagetools} from 'vite-imagetools'
 
 import {acknowledgements} from './acknowledgements/plugin'
 
 // https://vitejs.dev/config/
+
+// Termux uses Android/Bionic, where sharp's native libvips binary is unavailable.
+// The Android preview does not need SVG thumbnail conversion; desktop builds keep it.
+const imageToolsPlugin =
+	process.env.UMBREL_TERMUX_UI === '1'
+		? undefined
+		: (await import('vite-imagetools')).imagetools({
+				include: /src\/features\/files\/assets\/file-items-thumbnails\/[^?]+\.svg(\?.*)?$/,
+			})
+
 
 export default defineConfig({
 	plugins: [
@@ -21,10 +30,7 @@ export default defineConfig({
 				plugins: ['babel-plugin-react-compiler'],
 			},
 		}),
-		imagetools({
-			// Currently we only convert SVGs in features/files/assets/file-items-thumbnails
-			include: /src\/features\/files\/assets\/file-items-thumbnails\/[^?]+\.svg(\?.*)?$/,
-		}),
+		...(imageToolsPlugin ? [imageToolsPlugin] : []),
 		// The Tabler icons reach the build as a copy in public/ (see copy-tabler-icons)
 		acknowledgements({extra: ['@tabler/icons']}),
 	],
@@ -34,6 +40,16 @@ export default defineConfig({
 	// This only affects the dev server, not production builds.
 	server: {
 		allowedHosts: true,
+		// In Android/Termux the UI can run as a separate Vite process while
+		// the compatibility backend listens on localhost:3001. Keep the same
+		// origin for tRPC and forward WebSocket upgrades as well.
+		proxy: {
+			'/trpc': {
+				target: process.env.UMBREL_API_ORIGIN || 'http://127.0.0.1:3001',
+				changeOrigin: true,
+				ws: true,
+			},
+		},
 	},
 	resolve: {
 		alias: {

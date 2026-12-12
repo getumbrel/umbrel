@@ -1,0 +1,66 @@
+name: Android Termux signed release
+
+# Every push to android-termux is tested; only a version that passes becomes a
+# signed release that phones are allowed to install. No signature = no install.
+on:
+  workflow_dispatch:
+  push:
+    branches: [android-termux, claude-patches-review-2026-11-29]
+    paths:
+      - 'platforms/android-termux/**'
+      - 'packages/**'
+      - '.github/workflows/android-termux-release.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-termux-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Policy check (no script may be able to damage user data)
+        run: bash platforms/android-termux/safe-update/policy-check.sh
+      - name: Safe-update tests (Linux host, not a device test)
+        run: |
+          sudo apt-get update && sudo apt-get install -y openssh-client
+          bash platforms/android-termux/safe-update/tests/run.sh
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require signing key and public key
+        env:
+          KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          test -n "$KEY" || { echo "::error::Secret UPDATE_SIGNING_KEY ausente: não publico versão sem assinar"; exit 1; }
+          grep -qvE '^[[:space:]]*(#|$)' platforms/android-termux/safe-update/allowed_signers \
+            || { echo "::error::allowed_signers sem chave pública"; exit 1; }
+      - name: Build and sign
+        env:
+          KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/signing-key"
+          bash platforms/android-termux/safe-update/sign-release.sh "$RUNNER_TEMP/signing-key" "${{ github.run_number }}" dist-release
+          rm -f "$RUNNER_TEMP/signing-key"
+      - name: Verify exactly like the phone does (public key from the repo)
+        run: |
+          ssh-keygen -Y verify -f platforms/android-termux/safe-update/allowed_signers \
+            -I umbrel-android-release -n umbrel-android-release \
+            -s dist-release/release.txt.sig < dist-release/release.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "android-build-${{ github.run_number }}" dist-release/* \
+            --title "Android build ${{ github.run_number }}" \
+            --notes "Assinada e aprovada pelos testes. Commit ${{ github.sha }}." --latest
