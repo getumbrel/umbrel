@@ -174,15 +174,12 @@ export default class Search {
 		return enabled
 	}
 
-	// TEMPORARY: remove before the public launch, with the button for it in
-	// the UI's Search settings and everything under it in the file index.
-	//
 	// Throws away everything the models have made of the library (what photos
 	// and videos show, the faces in them, the words in pictures and documents,
 	// what is said in recordings) and has them read all of it again. The
-	// thumbnails stay, as do the people the user has named. It is for the
-	// testers of a beta whose libraries were read before the models were kept
-	// from overheating the device, to have them read again once they are.
+	// thumbnails stay, as do the people the user has named. Nothing in the UI
+	// asks for it: it is there to be called on a device whose library is to
+	// be read afresh.
 	async reanalyze() {
 		await this.#umbreld.files.fileIndex.rebuildSearchIndex()
 		return true
