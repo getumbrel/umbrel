@@ -421,7 +421,7 @@ export default class FileIndex {
 		if (this.#workerReady) this.#notify('setModelsOnGpu', [allowed])
 	}
 
-	// TEMPORARY: remove before the public launch (see Search#reanalyze)
+	// Has the models read the whole library again (see Search#reanalyze)
 	async rebuildSearchIndex() {
 		await this.#request('rebuildSearchIndex', [])
 	}

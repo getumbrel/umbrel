@@ -10,14 +10,14 @@ import failsafePoster from '@/assets/whats-new/failsafe.webp'
 import filesVideo from '@/assets/whats-new/files.mp4'
 import filesPoster from '@/assets/whats-new/files.webp'
 import machinesImage from '@/assets/whats-new/machines.webp'
-import mapVideo from '@/assets/whats-new/map.mp4'
-import mapPoster from '@/assets/whats-new/map.webp'
 import murmurVideo from '@/assets/whats-new/murmur.mp4'
 import murmurPoster from '@/assets/whats-new/murmur.webp'
-import peopleVideo from '@/assets/whats-new/people.mp4'
-import peoplePoster from '@/assets/whats-new/people.webp'
+import photosVideo from '@/assets/whats-new/photos.mp4'
+import photosPoster from '@/assets/whats-new/photos.webp'
 import searchVideo from '@/assets/whats-new/search.mp4'
 import searchPoster from '@/assets/whats-new/search.webp'
+import sharingHiddenVideo from '@/assets/whats-new/sharing-hidden.mp4'
+import sharingHiddenPoster from '@/assets/whats-new/sharing-hidden.webp'
 import transcriptionVideo from '@/assets/whats-new/transcription.mp4'
 import transcriptionPoster from '@/assets/whats-new/transcription.webp'
 import welcomeVideo from '@/assets/whats-new/welcome.mp4'
@@ -125,7 +125,6 @@ function MurmurIcon({className}: {className?: string}) {
 	)
 }
 
-// TODO: Replace the 2.0 media standing in for each slide with footage of what it describes
 const FEATURES: Feature[] = [
 	{
 		id: 'welcome',
@@ -151,19 +150,19 @@ const FEATURES: Feature[] = [
 		needsSmartSearch: {unsupportedNoteTKey: 'whats-new-umbrelos-2-1.smart-search-unsupported'},
 	},
 	{
-		id: 'people',
-		video: peopleVideo,
-		poster: peoplePoster,
-		titleTKey: 'whats-new-umbrelos-2-1.people-heading',
-		descriptionTKey: 'whats-new-umbrelos-2-1.people-description',
-		needsSmartSearch: {unsupportedNoteTKey: 'whats-new-umbrelos-2-1.people-unsupported'},
+		id: 'photos',
+		video: photosVideo,
+		poster: photosPoster,
+		titleTKey: 'whats-new-umbrelos-2-1.photos-heading',
+		descriptionTKey: 'whats-new-umbrelos-2-1.photos-description',
+		needsSmartSearch: {unsupportedNoteTKey: 'whats-new-umbrelos-2-1.photos-unsupported'},
 	},
 	{
-		id: 'map',
-		video: mapVideo,
-		poster: mapPoster,
-		titleTKey: 'whats-new-umbrelos-2-1.map-heading',
-		descriptionTKey: 'whats-new-umbrelos-2-1.map-description',
+		id: 'sharing-hidden',
+		video: sharingHiddenVideo,
+		poster: sharingHiddenPoster,
+		titleTKey: 'whats-new-umbrelos-2-1.sharing-hidden-heading',
+		descriptionTKey: 'whats-new-umbrelos-2-1.sharing-hidden-description',
 	},
 	{
 		id: 'transcription',
@@ -193,7 +192,6 @@ const FEATURES: Feature[] = [
 		image: machinesImage,
 		titleTKey: 'whats-new-umbrelos-2-1.machines-heading',
 		descriptionTKey: 'whats-new-umbrelos-2-1.machines-description',
-		noteTKey: 'whats-new-umbrelos-2-1.machines-note',
 	},
 	{
 		id: 'apps',

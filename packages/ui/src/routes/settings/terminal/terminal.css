@@ -64,3 +64,63 @@
 	background: rgb(255 255 255 / 0.28);
 	color: transparent;
 }
+
+/* With the keyboard up, a tap on blank space asks Safari for the clipboard, and
+   Safari shows its own Paste button. For text copied on this page it shows
+   none and hands the text straight over, so this one is shown in its place,
+   made to look and sit the same. See `offerPaste` in terminal-touch-layer.ts. */
+.umbrel-terminal-paste-offer {
+	position: absolute;
+	transform-origin: 50% 100%;
+	appearance: none;
+	z-index: 11;
+	backdrop-filter: blur(20px) saturate(1.6);
+	-webkit-backdrop-filter: blur(20px) saturate(1.6);
+	animation: umbrel-terminal-paste-offer-in 160ms cubic-bezier(0.23, 1, 0.32, 1);
+	transition: transform 120ms ease-out;
+	box-sizing: border-box;
+	margin: 0;
+	box-shadow:
+		inset 0 0 0 1px rgb(255 255 255 / 0.4),
+		0 8px 24px rgb(0 0 0 / 0.3);
+	border: 0;
+	border-radius: 22px;
+	background: rgb(208 208 212 / 0.82);
+	padding: 0 20px;
+	height: 44px;
+	touch-action: manipulation;
+	color: #000;
+	font:
+		17px/1 -apple-system,
+		system-ui,
+		sans-serif;
+	letter-spacing: normal;
+	user-select: none;
+	-webkit-user-select: none;
+	white-space: nowrap;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.umbrel-terminal-paste-offer:active {
+	transform: scale(0.96);
+}
+
+@keyframes umbrel-terminal-paste-offer-in {
+	from {
+		transform: scale(0.9);
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.umbrel-terminal-paste-offer {
+		animation-name: umbrel-terminal-paste-offer-fade;
+		transition: none;
+	}
+
+	@keyframes umbrel-terminal-paste-offer-fade {
+		from {
+			opacity: 0;
+		}
+	}
+}

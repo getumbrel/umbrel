@@ -975,7 +975,7 @@ export default class FileIndexEngine {
 		this.#enrichment.setModelsOnGpu(allowed)
 	}
 
-	// TEMPORARY: remove before the public launch (see FileIndexEnrichment#readEverythingAgain)
+	// Has the models read the whole library again (see FileIndexEnrichment#readEverythingAgain)
 	rebuildSearchIndex() {
 		return this.#enrichment.readEverythingAgain()
 	}

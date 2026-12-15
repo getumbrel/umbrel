@@ -886,7 +886,7 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		// ... and so is whether the models read on a GPU
 		await expect(umbreld.client.search.indexingOnGpu.query()).rejects.toThrow('owner')
 		await expect(umbreld.client.search.setIndexingOnGpu.mutate({enabled: false})).rejects.toThrow('owner')
-		// ... and so is having everything read again (TEMPORARY: remove before the public launch)
+		// ... and so is having everything read again
 		await expect(umbreld.client.search.reanalyze.mutate()).rejects.toThrow('owner')
 		// ... and an agent, which is let in as the owner, does not find it
 		const asOwner = await askAgent('umbrellas')
@@ -1005,7 +1005,6 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		expect((await shown()).some((path) => films.includes(path))).toBe(true)
 	})
 
-	// TEMPORARY: remove before the public launch, with search.reanalyze
 	test('reads everything again once the owner has it start over, and keeps thumbnails and people', async () => {
 		const indexing = async () => (await umbreld.client.search.indexing.query()).progress
 		const before = await indexing()
@@ -1030,6 +1029,10 @@ with zipfile.ZipFile('minutes.docx', 'w') as docx:
 		await pRetry(async () => {
 			expect(await search('a red square')).toEqual(['picture-one.png'])
 			expect(await search('hovercraft')).toEqual(['sign.png'])
+			// The sign may be found by how it looks before its words are read
+			// again: it is the words the next test finds it by
+			const {results} = await umbreld.client.search.query.query({query: 'hovercraft', scope: 'photos'})
+			expect(results).toMatchObject([{match: 'text'}])
 			expect(await umbreld.client.photos.people.list.query({hidden: true})).toMatchObject([
 				{id: personId, name: 'Eileen', count: 2},
 			])

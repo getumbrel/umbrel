@@ -622,9 +622,6 @@ export default class FileIndexEnrichment {
 		for (const {look} of [...this.#modelTurnWaiting]) look()
 	}
 
-	// TEMPORARY: remove before the public launch, with everything that calls
-	// it (see Search's reanalyze).
-	//
 	// Has the models read the whole library again: everything they made of it
 	// is thrown away (see EmbeddingsStore#empty), and every content they had
 	// read, or failed to, is theirs to read once more. The previews they read

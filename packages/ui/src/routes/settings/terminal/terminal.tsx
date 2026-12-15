@@ -9,12 +9,13 @@ import {useLargerText} from '@/hooks/use-accessibility'
 import {useIsMobile, useIsSmallMobile} from '@/hooks/use-is-mobile'
 import {cn} from '@/lib/utils'
 import {trpcClient} from '@/trpc/trpc'
+import {IS_IPHONE_BROWSER} from '@/utils/misc'
 
 import {createBannerFilter} from './terminal-banner'
 import {createAuthenticatedTerminalSocket, encodeResize, parseServerMessage} from './terminal-connection'
 import {TerminalKeyBar} from './terminal-key-bar'
 import {controlCharacter, keySequence, type TerminalKey} from './terminal-keys'
-import {createTouchLayer, type TouchLayer} from './terminal-touch-layer'
+import {createTouchLayer, isIOS, type TouchLayer} from './terminal-touch-layer'
 
 import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
@@ -75,10 +76,21 @@ function cellSize(terminal: Terminal) {
 // With the keyboard up, a terminal left less room than this takes the window's title bar as well
 const CRAMPED = 150
 
+// From iOS 26, Safari on an iPhone held upright floats its address bar over the foot of the page while the
+// keyboard is up, and takes every touch in a band this tall above what it reports as visible, more than the
+// bar is seen to cover. A key pressed there never reaches the page, and the keyboard closes. The terminal
+// ends above it. Safari says nothing of the band, in the visual viewport or the safe area, so it is known
+// by the browser's name. Other browsers on an iPhone, and the Umbrel app, have no such bar.
+const BROWSER_BAR = 28
+const hasFloatingBrowserBar =
+	IS_IPHONE_BROWSER &&
+	!/CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent) &&
+	Number(/Version\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 26
+
 /**
- * The room the on-screen keyboard leaves `ref`: how far `ref` reaches under the keyboard, and how far up it
- * should move to have room to work in. The keyboard leaves the page its full height and shrinks only what is
- * seen of it, the visual viewport.
+ * The room the on-screen keyboard leaves `ref`: how far `ref` reaches under the keyboard, and under the bar a
+ * browser floats above it, and how far up it should move to have room to work in. The keyboard leaves the
+ * page its full height and shrinks only what is seen of it, the visual viewport.
  */
 function useKeyboardRoom(ref: React.RefObject<HTMLElement | null>) {
 	const [room, setRoom] = useState({overlap: 0, lift: 0})
@@ -106,12 +118,16 @@ function useKeyboardRoom(ref: React.RefObject<HTMLElement | null>) {
 			if (viewport.scale !== 1) return set(0, 0)
 			// Measured as if the page had not moved, which `putPageBack` sees to
 			const bounds = element.getBoundingClientRect()
-			const overlap = Math.max(0, Math.round(bounds.bottom - viewport.height))
+			const underKeyboard = Math.max(0, Math.round(bounds.bottom - viewport.height))
+			// On its side Safari shows no bar there
+			const isUpright = window.matchMedia('(orientation: portrait)').matches
+			const bar = hasFloatingBrowserBar && underKeyboard > 0 && isUpright ? BROWSER_BAR : 0
+			const overlap = underKeyboard + bar
 			// On a phone held sideways the keyboard leaves a strip, most of it under the window's title bar. The
 			// terminal moves up over the bar for as long as the keyboard is there.
 			const top = bounds.top - (parseFloat(element.style.marginTop) || 0)
 			const windowTop = element.closest('[role="dialog"]')?.getBoundingClientRect().top ?? top
-			const isCramped = overlap > 0 && viewport.height - top < CRAMPED
+			const isCramped = overlap > 0 && viewport.height - bar - top < CRAMPED
 			set(overlap, isCramped ? Math.max(0, Math.round(top - windowTop)) : 0)
 			putPageBack()
 			// iOS can move the page again once its keyboard has finished arriving, and says nothing when it does
@@ -411,6 +427,7 @@ export function XTermTerminal({appId}: {appId?: string}) {
 		if (!isTouchDevice || !terminal || !host) return
 		const touchLayer = createTouchLayer(terminal, host, {
 			label: t('terminal.output'),
+			pasteLabel: t('paste'),
 			// A finished session takes no typing, so a tap on it does not raise the keyboard
 			isLive: () => statusRef.current !== 'ended' && statusRef.current !== 'failed',
 		})
@@ -461,6 +478,28 @@ export function XTermTerminal({appId}: {appId?: string}) {
 		touchLayerRef.current?.releaseSelection()
 		endKeyboardWord()
 		terminalRef.current?.input(text)
+	}
+	// The key bar's paste, where there is a way to the clipboard: on iOS Safari's own Paste button, which
+	// works over plain HTTP too, and elsewhere the clipboard API, which only a secure page has. Android
+	// over plain HTTP has neither, and there a hold on the terminal brings the system's menu with Paste.
+	const canReadClipboard = window.isSecureContext && typeof navigator.clipboard?.readText === 'function'
+	const paste = () => {
+		// Ctrl is for the next typed character, not for pasted text
+		if (ctrlRef.current) setCtrl(false)
+		endKeyboardWord()
+		const touchLayer = touchLayerRef.current
+		if (isIOS && touchLayer) return touchLayer.paste()
+		if (!canReadClipboard) return
+		touchLayer?.releaseSelection()
+		navigator.clipboard.readText().then(
+			(text) => {
+				if (text) terminalRef.current?.paste(text)
+				// What was pasted is usually run or edited next
+				terminalRef.current?.focus()
+			},
+			// Refused: there is nothing to paste
+			() => {},
+		)
 	}
 
 	return (
@@ -518,6 +557,7 @@ export function XTermTerminal({appId}: {appId?: string}) {
 							onCtrl={() => setCtrl(!ctrlRef.current)}
 							onKey={pressKey}
 							onText={typeText}
+							onPaste={isIOS || canReadClipboard ? paste : undefined}
 						/>
 					)
 				)}
