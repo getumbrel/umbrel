@@ -1,0 +1,15 @@
+--- umbrelOS Manifest ---
+Schema: 1
+Version: 2.1.0
+Name: umbrelOS 2.1
+Date: 2026-12-15T12:27:14Z
+Commit: 4ce7ac3076ef35852a868f8c2cf065e6ddcebff8
+Docker-Image: ghcr.io/getumbrel/umbrelos@sha256:ce968a0877d49e58ad3fc87fa9d4ce38ad7930cc4957c635c7f28046419b1a47
+File: umbrelos-amd64-legacy.update sha256:8fd8b1da77f2543837e1f966e6744babe2fcbfb5b7a02c0969989be5f55049e6 bundle:sha512-256:9dc7fb26ba2a74db35db39128ebfd9a4ecc106c91d46cb058f20640884effc8e boot-flow:mender-grub arch:amd64
+File: umbrelos-amd64-usb-installer.iso sha256:1f975a388bca5c858325d1a74f9470d25a60faeb1c0d7afabe932cb75fae7280
+File: umbrelos-amd64.img sha256:c4298a418d3fdb15f2b96fd6c1d25a63a6176ec5c30daf054c3cf54562a015df
+File: umbrelos-amd64.img.xz sha256:1cb86804ebf6e68d87624f6dcc800f1ab3e380d24f70f4d7f0b02f8e875a6c89
+File: umbrelos-amd64.update sha256:00a0d1a2d5e448c320f120e3ca532b0987779dc5cfd5302dbaadd4f8a2af3a19 bundle:sha512-256:59c13a288a7cc41e38519e4399d70cbf88e7f32e94a08a44e8ef7754976d3171 boot-flow:grub arch:amd64
+File: umbrelos-pi.img sha256:a9c9af2253f40771a7591634743c0192984a59d7eafa43402f520ae36bf42f96
+File: umbrelos-pi.img.zip sha256:497131c3c2fce41142500082700cbc05f13f510bc10266e0bc60931c0999c4e1
+File: umbrelos-pi.update sha256:7efeecd2ec90f49e0029823a894bfde65f8e1a5a14afd0f827ec9b1b53795f23 bundle:sha512-256:1d58fa5756faeddc4e967195fe823c84a9e460d04ba1d907bc5b5267bbb009be boot-flow:rpi-tryboot arch:arm64
