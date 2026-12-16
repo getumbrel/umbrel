@@ -314,6 +314,32 @@ test('a search of Photos finds a photo by its name where nothing the models made
 		expect(paths('at beach')).toEqual(['/Home/beach.jpg'])
 		// With nothing typed, everything in the view as Photos lists it
 		expect(paths('')).toEqual(['/Home/forest.jpg', '/Home/beach.jpg'])
+
+		// What was found is read by its hash, however large the library around
+		// it is, and not by walking the timeline
+		const reads: Array<{sql: string; parameters: unknown[]}> = []
+		const prepare = database.prepare.bind(database)
+		database.prepare = ((sql: string) => {
+			const statement = prepare(sql)
+			if (!/FROM logical_items\s+WHERE content_hash IN \(SELECT unhex/.test(sql)) return statement
+			const all = statement.all.bind(statement)
+			statement.all = (...parameters: unknown[]) => {
+				reads.push({sql, parameters})
+				return all(...parameters)
+			}
+			return statement
+		}) as typeof database.prepare
+		for (const scope of ['photos', 'everything'] as const) {
+			repository.search(database, 'owner', {type: 'query', text: 'beach', scope, limit: 10})
+		}
+		database.prepare = prepare
+		expect(reads).toHaveLength(2)
+		for (const {sql, parameters} of reads) {
+			const plan = database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...parameters) as Array<{detail: string}>
+			expect(plan[0]!.detail).toMatch(
+				/^SEARCH item USING INDEX photos_library_items_key \(account_id=\? AND content_hash=\?/,
+			)
+		}
 	} finally {
 		durable.close()
 		database.close()
