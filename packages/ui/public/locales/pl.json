@@ -990,6 +990,8 @@
   "files-cloud.oauth-failed": "Nie udało się dokończyć łączenia z {{provider}}.",
   "files-cloud.oauth-finish": "Dokończ łączenie",
   "files-cloud.oauth-popup-blocked": "Twoja przeglądarka zablokowała stronę logowania. Otwórz ją, aby kontynuować.",
+  "files-cloud.opencloud-hint": "Wpisz adres serwera dla plików osobistych lub wklej adres WebDAV przestrzeni. Utwórz token aplikacji w ustawieniach konta OpenCloud i wklej go wraz ze spacjami.",
+  "files-cloud.opencloud-token": "Token aplikacji OpenCloud",
   "files-cloud.pause": "Wstrzymaj",
   "files-cloud.picker-description": "Połącz konto, aby rozpocząć pobieranie. W każdej chwili możesz dodać kolejne konta.",
   "files-cloud.picker-title": "Wybierz swoją chmurę",

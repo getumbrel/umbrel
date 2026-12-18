@@ -966,6 +966,8 @@
   "files-cloud.oauth-failed": "Dovršavanje povezivanja s uslugom {{provider}} nije uspjelo.",
   "files-cloud.oauth-finish": "Dovrši povezivanje",
   "files-cloud.oauth-popup-blocked": "Tvoj je preglednik blokirao stranicu za prijavu. Otvori je za nastavak.",
+  "files-cloud.opencloud-hint": "Za osobne datoteke unesi adresu poslužitelja ili zalijepi WebDAV adresu prostora. Izradi token aplikacije u postavkama računa za OpenCloud i zalijepi ga sa svim razmacima.",
+  "files-cloud.opencloud-token": "Token aplikacije OpenCloud",
   "files-cloud.pause": "Pauziraj",
   "files-cloud.picker-description": "Poveži račun za početak preuzimanja. U bilo kojem trenutku možeš dodati još računa.",
   "files-cloud.picker-title": "Odaberi svoj oblak",

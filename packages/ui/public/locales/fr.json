@@ -966,6 +966,8 @@
   "files-cloud.oauth-failed": "Impossible de terminer la connexion à {{provider}}.",
   "files-cloud.oauth-finish": "Terminer la connexion",
   "files-cloud.oauth-popup-blocked": "Votre navigateur a bloqué la page de connexion. Ouvrez-la pour continuer.",
+  "files-cloud.opencloud-hint": "Saisis l’adresse du serveur pour tes fichiers personnels ou colle l’URL WebDAV d’un espace. Crée un jeton d’application dans les paramètres de ton compte OpenCloud et colle-le en conservant les espaces.",
+  "files-cloud.opencloud-token": "Jeton d’application OpenCloud",
   "files-cloud.pause": "Mettre en pause",
   "files-cloud.picker-description": "Connectez un compte pour commencer le téléchargement. Vous pouvez ajouter d’autres comptes à tout moment.",
   "files-cloud.picker-title": "Choisissez votre cloud",

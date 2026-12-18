@@ -942,6 +942,8 @@
   "files-cloud.oauth-failed": "{{provider}} bağlantısı tamamlanamadı.",
   "files-cloud.oauth-finish": "Bağlantıyı tamamla",
   "files-cloud.oauth-popup-blocked": "Tarayıcınız oturum açma sayfasını engelledi. Devam etmek için sayfayı açın.",
+  "files-cloud.opencloud-hint": "Kişisel dosyaların için sunucu adresini gir veya bir alanın WebDAV URL’sini yapıştır. OpenCloud hesap ayarlarında bir uygulama belirteci oluştur ve boşlukları koruyarak yapıştır.",
+  "files-cloud.opencloud-token": "OpenCloud uygulama belirteci",
   "files-cloud.pause": "Duraklat",
   "files-cloud.picker-description": "İndirmeye başlamak için bir hesap bağla. İstediğin zaman daha fazla hesap ekleyebilirsin.",
   "files-cloud.picker-title": "Bulutunuzu seçin",

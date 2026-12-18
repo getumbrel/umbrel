@@ -383,7 +383,7 @@ function WebDavConnect({
 			<FieldRow label={t('files-cloud.webdav-username')}>
 				<Input value={username} onValueChange={setUsername} autoComplete='off' spellCheck={false} />
 			</FieldRow>
-			<FieldRow label={t('files-cloud.webdav-password')}>
+			<FieldRow label={flavor === 'opencloud' ? t('files-cloud.opencloud-token') : t('files-cloud.webdav-password')}>
 				<PasswordInput value={password} onValueChange={setPassword} />
 			</FieldRow>
 			<DialogFooter className='justify-center gap-2 pt-2'>
@@ -407,9 +407,7 @@ function WebDavConnect({
 	)
 }
 
-// Nextcloud/ownCloud presented on their own terms: the user types the address
-// they know ("cloud.example.com") and the WebDAV endpoint is constructed for
-// them. Under the hood this is the ordinary webdav connect route.
+// Named WebDAV services accept a server address or an explicit WebDAV endpoint.
 function WebDavFlavorConnect({
 	flavor,
 	onConnected,
@@ -429,13 +427,15 @@ function WebDavFlavorConnect({
 	const flavorMeta = CLOUD_WEBDAV_FLAVORS.find(({id}) => id === flavor)
 	const flavorName = flavorMeta?.displayName ?? flavor
 	const urlParams = {provider: flavorName, example: flavorMeta?.exampleUrl, local: flavorMeta?.exampleLocalUrl}
+	const url = buildWebDavFlavorUrl(server, username, flavor)
+	const isOpenCloud = flavor === 'opencloud'
 
 	const canSubmit = Boolean(server.trim() && username.trim() && password) && !isConnectingWebDav
 	const submit = async (tlsMode: 'default' | 'insecure' = 'default') => {
 		try {
 			const result = await connectWebDav({
 				flavor,
-				url: buildWebDavFlavorUrl(server, username),
+				url,
 				username: username.trim(),
 				password,
 				tlsMode,
@@ -448,15 +448,16 @@ function WebDavFlavorConnect({
 
 	return (
 		<div className='space-y-4 py-2'>
+			{isOpenCloud && <p className='text-12 leading-relaxed text-white/60'>{t('files-cloud.opencloud-hint')}</p>}
 			<FieldRow
 				label={t('files-cloud.flavor-url', {provider: flavorName})}
-				info={t('files-cloud.flavor-url-tooltip', urlParams)}
+				info={isOpenCloud ? undefined : t('files-cloud.flavor-url-tooltip', urlParams)}
 			>
 				<Input
 					autoFocus
 					value={server}
 					onValueChange={setServer}
-					placeholder={t('files-cloud.flavor-url-placeholder', urlParams)}
+					placeholder={isOpenCloud ? flavorMeta?.exampleLocalUrl : t('files-cloud.flavor-url-placeholder', urlParams)}
 					autoComplete='off'
 					spellCheck={false}
 				/>
@@ -468,11 +469,15 @@ function WebDavFlavorConnect({
 				<Input value={username} onValueChange={setUsername} autoComplete='off' spellCheck={false} />
 			</FieldRow>
 			<FieldRow
-				label={t('files-cloud.flavor-password', {provider: flavorName})}
+				label={
+					isOpenCloud ? t('files-cloud.opencloud-token') : t('files-cloud.flavor-password', {provider: flavorName})
+				}
 				info={
 					flavor === 'nextcloud'
 						? t('files-cloud.flavor-password-tooltip-nextcloud')
-						: t('files-cloud.flavor-password-tooltip-owncloud')
+						: flavor === 'owncloud'
+							? t('files-cloud.flavor-password-tooltip-owncloud')
+							: undefined
 				}
 			>
 				<PasswordInput value={password} onValueChange={setPassword} />
@@ -486,7 +491,7 @@ function WebDavFlavorConnect({
 				</Button>
 			</DialogFooter>
 			<UntrustedCertificateDialog
-				host={hostOf(buildWebDavFlavorUrl(server, username))}
+				host={hostOf(url)}
 				open={confirmingCert}
 				onConfirm={() => {
 					setConfirmingCert(false)

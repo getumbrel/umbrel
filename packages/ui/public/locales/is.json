@@ -942,6 +942,8 @@
   "files-cloud.oauth-failed": "Ekki tókst að ljúka tengingu við {{provider}}.",
   "files-cloud.oauth-finish": "Ljúka tengingu",
   "files-cloud.oauth-popup-blocked": "Vafrinn þinn lokaði á innskráningarsíðuna. Opnaðu hana til að halda áfram.",
+  "files-cloud.opencloud-hint": "Sláðu inn vistfang þjónsins fyrir einkaskrár eða límdu inn WebDAV-slóð svæðis. Búðu til aðgangslykil fyrir forrit í reikningsstillingum OpenCloud og límdu hann inn með öllum bilum.",
+  "files-cloud.opencloud-token": "Aðgangslykill OpenCloud-forrits",
   "files-cloud.pause": "Gera hlé",
   "files-cloud.picker-description": "Tengdu reikning til að byrja að sækja. Þú getur bætt við fleiri reikningum hvenær sem er.",
   "files-cloud.picker-title": "Veldu skýið þitt",

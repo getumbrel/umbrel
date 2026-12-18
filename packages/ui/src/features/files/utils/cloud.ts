@@ -5,11 +5,9 @@ import type {CloudAccount, CloudProvider, CloudSync} from '@/features/files/hook
 // Connecting through a flavor constructs the server's WebDAV endpoint from a
 // plain host and flows through the ordinary webdav connect route; the backend
 // stores the flavor on the account so the UI can keep branding it.
-export type CloudWebDavFlavorId = 'nextcloud' | 'owncloud'
+export type CloudWebDavFlavorId = 'nextcloud' | 'owncloud' | 'opencloud'
 
-// The example URLs feed the connect form's placeholder and tooltip, so users
-// paste the address they already use in the browser rather than hunting for
-// the WebDAV endpoint Nextcloud/ownCloud advertise
+// Example server addresses for the connect form.
 export const CLOUD_WEBDAV_FLAVORS: {
 	id: CloudWebDavFlavorId
 	displayName: string
@@ -28,16 +26,21 @@ export const CLOUD_WEBDAV_FLAVORS: {
 		exampleUrl: 'https://owncloud.example.com',
 		exampleLocalUrl: 'http://umbrel.local:8666',
 	},
+	{
+		id: 'opencloud',
+		displayName: 'OpenCloud',
+		exampleUrl: 'https://cloud.example.com',
+		exampleLocalUrl: 'https://umbrel.local:8845',
+	},
 ]
 
 // Brands whose logos are full app-icon squares with their own baked corner
 // rounding; they render edge to edge (picker tiles, folder badges) while
 // other marks sit on a backing chip
-export const CLOUD_SELF_TILE_BRANDS = new Set(['webdav', 'nextcloud', 'owncloud'])
+export const CLOUD_SELF_TILE_BRANDS = new Set(['webdav', ...CLOUD_WEBDAV_FLAVORS.map(({id}) => id)])
 
 // The brand an account presents across the UI (sidebar, banners, listings,
-// badges): WebDAV accounts show the server product they were connected as
-// (Nextcloud, ownCloud) rather than the protocol underneath
+// badges): WebDAV accounts show the server product they were connected as.
 export function cloudAccountBrand(account: Pick<CloudAccount, 'provider' | 'connection'>): string {
 	if (account.connection.kind === 'webdav') return account.connection.flavor
 	return account.provider
@@ -56,13 +59,16 @@ export function soleRootCloudDestination(clouds: CloudSync[]): string | undefine
 	return cloud?.remote.path.split('/').filter(Boolean).length === 0 ? cloud.destination.path : undefined
 }
 
-// Builds the WebDAV endpoint for a Nextcloud/ownCloud server from the address
+// Builds the WebDAV endpoint for a self-hosted server from the address
 // a user would naturally type ("cloud.example.com"). A pasted URL that already
 // carries the WebDAV path is respected, and plain http is kept for LAN servers.
-export function buildWebDavFlavorUrl(server: string, username: string): string {
+export function buildWebDavFlavorUrl(server: string, username: string, flavor: CloudWebDavFlavorId): string {
 	let base = server.trim().replace(/\/+$/, '')
 	if (!/^https?:\/\//i.test(base)) base = `https://${base}`
 	if (/remote\.php\//i.test(base)) return base
+	// OpenCloud also publishes Space and folder URLs without the remote.php prefix.
+	// The personal endpoint resolves the signed-in user without a username in the path.
+	if (flavor === 'opencloud') return /\/dav\/spaces\//i.test(base) ? base : `${base}/remote.php/webdav`
 	return `${base}/remote.php/dav/files/${encodeURIComponent(username.trim())}`
 }
 

@@ -78,10 +78,11 @@ const SATELLITE_SLOTS: SatelliteSlot[] = [
 	{ring: 'inner', angle: 300, size: 62},
 	{ring: 'inner', angle: 35, size: 68},
 	{ring: 'inner', angle: 115, size: 73},
-	{ring: 'outer', angle: 265, size: 49},
-	{ring: 'outer', angle: 10, size: 44},
+	{ring: 'outer', angle: 250, size: 49},
+	{ring: 'outer', angle: 345, size: 44},
+	{ring: 'outer', angle: 75, size: 46},
 ]
-const WEBDAV_SLOT: SatelliteSlot = {ring: 'outer', angle: 140, size: 42}
+const WEBDAV_SLOT: SatelliteSlot = {ring: 'outer', angle: 160, size: 42}
 
 const PLATE_SPRING = {type: 'spring' as const, stiffness: 190, damping: 24, mass: 0.9}
 
@@ -254,8 +255,7 @@ export function CloudLinkDiagram({
 
 // The providers rendered as tiles, with webdav returned separately: it orbits
 // in the constellation but demotes to a quiet footer row in the picker. When
-// the webdav provider is configured, Nextcloud and ownCloud are offered as
-// named flavors of it.
+// the webdav provider is configured, each named flavor gets its own tile.
 function cloudEntries(providers: CloudProvider[] | undefined): {
 	tiles: CloudEntry[]
 	webdav: CloudEntry | null
@@ -364,13 +364,14 @@ export function CloudConstellation({
 					// the change lands instantly so the grid feels snappy under the cursor
 					!isPitch &&
 						!isFooter &&
-						'flex flex-col items-center gap-2 rounded-xl border border-white/5 bg-white/7 p-4 focus:outline-hidden focus-visible:border-white/10 focus-visible:bg-white/6',
+						'flex flex-col items-center gap-2 rounded-xl border border-white/5 bg-white/7 px-1 py-4 focus:outline-hidden focus-visible:border-white/10 focus-visible:bg-white/6',
+					!isPitch && !isFooter && (entry.flavor ? 'col-span-2 sm:col-span-4' : 'col-span-3'),
 					!isPitch &&
 						!isFooter &&
 						(isComingSoon ? 'cursor-not-allowed text-white/50' : 'hover:border-white/10 hover:bg-white/10'),
 					!isPitch &&
 						isFooter &&
-						'col-span-2 flex items-center justify-center gap-2 rounded-xl border border-white/5 bg-white/7 px-3 py-2.5 text-white/60 hover:border-white/10 hover:bg-white/6 hover:text-white focus:outline-hidden focus-visible:border-white/10 focus-visible:bg-white/6 focus-visible:text-white sm:col-span-3',
+						'col-span-full flex items-center justify-center gap-2 rounded-xl border border-white/5 bg-white/7 px-3 py-2.5 text-white/60 hover:border-white/10 hover:bg-white/6 hover:text-white focus:outline-hidden focus-visible:border-white/10 focus-visible:bg-white/6 focus-visible:text-white',
 				)}
 				style={
 					isPitch && orbit && slot
@@ -449,8 +450,9 @@ export function CloudConstellation({
 	return (
 		<motion.div
 			layout
-			// Two columns on phones so tile labels stay on one line; three from sm up
-			className={cn(isPitch ? 'relative h-[260px]' : 'grid grid-cols-2 gap-2 sm:grid-cols-3', className)}
+			// Two consumer clouds per row on phones, four on desktop. The three
+			// self-hosted services share a row above the generic WebDAV button.
+			className={cn(isPitch ? 'relative h-[260px]' : 'grid grid-cols-6 gap-2 sm:grid-cols-12', className)}
 		>
 			{/* The umbrel at the center: the place the clouds come home to. It sits
 			    above every satellite z, so orbits pass behind it, never across it. */}

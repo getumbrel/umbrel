@@ -918,6 +918,8 @@
   "files-cloud.oauth-failed": "{{provider}}への接続を完了できませんでした。",
   "files-cloud.oauth-finish": "接続を完了",
   "files-cloud.oauth-popup-blocked": "ブラウザによってログインページがブロックされました。続行するにはページを開いてください。",
+  "files-cloud.opencloud-hint": "個人ファイルにはサーバーのアドレスを、スペースにはその WebDAV URL を入力してください。OpenCloud のアカウント設定でアプリトークンを作成し、スペースを削除せずに貼り付けてください。",
+  "files-cloud.opencloud-token": "OpenCloud アプリトークン",
   "files-cloud.pause": "一時停止",
   "files-cloud.picker-description": "ダウンロードを開始するには、アカウントを接続してください。アカウントはいつでも追加できます。",
   "files-cloud.picker-title": "クラウドを選択",
