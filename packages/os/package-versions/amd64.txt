@@ -1027,8 +1027,8 @@ tor d4effb3a04f77d366dc47165247ec5a38469c2c289d97ad2081730fe5fec2703
 
 kopia 0.23.1
 litert-lm 0.18.0
-node 26.13.1
-npm 11.20.0
+node 26.15.1
+npm 11.21.3
 rclone 1.75.2
 transcribe.cpp 0.4.2
 yq 4.54.3
