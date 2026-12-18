@@ -4,8 +4,7 @@ import {RouterOutput, trpcReact} from '@/trpc/trpc'
 export type {SearchChip, SearchResponse, SearchStatus} from '@/features/search/types'
 export type SearchInsights = RouterOutput['search']['insights']
 
-// tRPC's query-key prefix for every search.query (any text, any scope)
-export const SEARCH_QUERY_KEY = [['search', 'query']] as const
+export {SEARCH_QUERY_KEY} from '@/features/photos/constants'
 
 // Whether smart search is running and how far it has read the library. Kept
 // current by usePhotosEvents (search:indexing-progress), so nothing polls —

@@ -1,3 +1,7 @@
+// How long a refinement waits for the answer before it. A backend that takes
+// longer than this is asked anyway, as it always was.
+export const HOLD_MS = 1000
+
 // Whether `next` is `previous` being refined rather than replaced: one of
 // them holds every word of the other, the last possibly half typed ("sun" →
 // "sunset" → "sunset beach", and back). Only then may the previous answer

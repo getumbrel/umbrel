@@ -944,8 +944,8 @@ tor 3b58938615461406c0cd45deee4ba8021127736c5704d79fb5b56cef0d27e24a
 
 kopia 0.23.1
 litert-lm 0.18.0
-node 26.13.1
-npm 11.20.0
+node 26.15.1
+npm 11.21.3
 rclone 1.75.2
 transcribe.cpp 0.4.2
 yq 4.54.3

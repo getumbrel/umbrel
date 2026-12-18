@@ -67,3 +67,6 @@ export const isFilterSection = (section: string | undefined): section is FilterS
 export type CollectionSection = 'albums' | 'people'
 export const isCollectionSection = (section: string | undefined): section is CollectionSection =>
 	section === 'albums' || section === 'people'
+
+// tRPC's query-key prefix for every search.query (any text, any scope)
+export const SEARCH_QUERY_KEY = [['search', 'query']] as const

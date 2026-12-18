@@ -3,15 +3,11 @@ import {useEffect, useRef, useState} from 'react'
 import {useSlotLive} from '@/modules/window-manager/slot-queries'
 import {trpcReact} from '@/trpc/trpc'
 
-import {refinesQuery} from './refine'
+import {HOLD_MS, refinesQuery} from './refine'
 import type {SearchResponse, SearchResult, SearchScope, SearchStatus} from './types'
 
 const NO_RESULTS: SearchResult[] = []
 const NO_CHIPS: SearchResponse['understood']['chips'] = []
-
-// How long a refinement waits for the answer before it. A backend that takes
-// longer than this is asked anyway, as it always was.
-const HOLD_MS = 1000
 
 // One search of everything the backend understands, paced for typing: the
 // request goes out once the query has rested for `debounceMs`, and while a

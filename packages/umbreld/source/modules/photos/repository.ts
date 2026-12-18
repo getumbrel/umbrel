@@ -125,6 +125,12 @@ const PHOTO_LIBRARY_CTE = photoLibraryCte()
 // knows where anything was taken, so every row is looked at, and unprompted
 // the planner fetches them one by one in the timeline's order, ~10× slower.
 const PHOTO_LIBRARY_SCAN_CTE = photoLibraryCte(0, false, 'NOT INDEXED')
+
+// The library read for a list of photos by hash. Unprompted, the planner
+// walks the whole timeline in search of them: its index matches on more
+// columns (the root, and whether it is hidden) than the one by hash.
+const PHOTO_LIBRARY_BY_HASH_CTE = photoLibraryCte(0, false, 'INDEXED BY photos_library_items_key')
+
 // The bytes removing a source with its items moves to Trash: ones no other
 // source has a receipt for, with no other copy in Home. Takes the account and
 // the source.
@@ -1342,7 +1348,7 @@ export default class PhotosRepository {
 				this.syncPendingChanges(database)
 				const items = database
 					.prepare(
-						`${PHOTO_LIBRARY_CTE} ${ITEM_SELECT} FROM logical_items
+						`${PHOTO_LIBRARY_BY_HASH_CTE} ${ITEM_SELECT} FROM logical_items
 						WHERE content_hash IN (SELECT unhex(value) FROM json_each(?)) AND root_kind = 'home'
 							AND is_hidden = 0`,
 					)
@@ -1375,7 +1381,7 @@ export default class PhotosRepository {
 		const where = filterQuery({...filter, query: undefined})
 		const rows = database
 			.prepare(
-				`${PHOTO_LIBRARY_CTE} ${ITEM_SELECT}, root_virtual_path, relative_path, name, size, modified_ms
+				`${PHOTO_LIBRARY_BY_HASH_CTE} ${ITEM_SELECT}, root_virtual_path, relative_path, name, size, modified_ms
 				FROM logical_items
 				WHERE content_hash IN (SELECT unhex(value) FROM json_each(?)) AND (${where.sql})`,
 			)
