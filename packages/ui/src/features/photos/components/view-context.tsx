@@ -1,10 +1,12 @@
+import {useIsFetching} from '@tanstack/react-query'
 import type {Map as MapLibreMap} from 'maplibre-gl'
 import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react'
 import {useLocation, useNavigate, useSearchParams} from 'react-router-dom'
 
 import {clampTileSize, defaultTileSize} from '@/features/photos/components/listing/timeline-rows'
 import {useLevelState, type LibraryLevel} from '@/features/photos/components/timeline-cards/use-level'
-import {BASE_ROUTE_PATH, type PhotoSubKind} from '@/features/photos/constants'
+import {BASE_ROUTE_PATH, SEARCH_QUERY_KEY, type PhotoSubKind} from '@/features/photos/constants'
+import {HOLD_MS, refinesQuery} from '@/features/search/refine'
 import {useIsMobile} from '@/hooks/use-is-mobile'
 
 export type Zoom = 'years' | 'months' | 'days'
@@ -250,6 +252,19 @@ function useSearchState(): PhotosSearch {
 	const [tokens, setTokens] = useState<SearchToken[]>([])
 	const [open, setOpen] = useState(false)
 	const [appliedText, setAppliedText] = useState(handedText.trim())
+	// The backend answers one search at a time and cannot be told to drop one,
+	// so words that refine a search still on its way wait for its answer, as
+	// they do everywhere else (see useSearch), and only the last of them are asked
+	const asking = useIsFetching({
+		queryKey: SEARCH_QUERY_KEY,
+		predicate: ({queryKey}) => {
+			const {input} = queryKey[1] as {input: {query: string; scope: string}}
+			return input.scope === 'photos' && input.query === appliedText
+		},
+	})
+	const held = asking > 0 && refinesQuery(appliedText, text)
+	const typedAt = useRef(0)
+	useEffect(() => void (typedAt.current = performance.now()), [text])
 	useEffect(() => {
 		const trimmed = text.trim()
 		if (trimmed === appliedText) return
@@ -257,9 +272,12 @@ function useSearchState(): PhotosSearch {
 		// everything back immediately, and a token consuming the text must not
 		// leave the stale words narrowing the grid for a beat
 		if (trimmed === '') return setAppliedText('')
-		const handle = setTimeout(() => setAppliedText(trimmed), TEXT_APPLY_MS)
+		// From the last keystroke, so an answer that lands after the beat lets
+		// the words waiting for it go at once
+		const due = typedAt.current + TEXT_APPLY_MS + (held ? HOLD_MS : 0)
+		const handle = setTimeout(() => setAppliedText(trimmed), Math.max(0, due - performance.now()))
 		return () => clearTimeout(handle)
-	}, [text, appliedText])
+	}, [text, appliedText, held])
 
 	// Emptied, the field stops narrowing in the same step: a token that takes
 	// the words' place (see pick in search/index.tsx) is otherwise applied one
