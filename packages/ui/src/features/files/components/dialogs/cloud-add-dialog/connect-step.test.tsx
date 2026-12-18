@@ -183,6 +183,37 @@ it('serializes iCloud choice, PIN, and SMS challenge controls', async () => {
 	await act(() => pinCompletion)
 })
 
+it.each([
+	['umbrel.local:8845', 'https://umbrel.local:8845/remote.php/webdav'],
+	['https://cloud.example/oc/', 'https://cloud.example/oc/remote.php/webdav'],
+	['https://cloud.example/dav/spaces/a$b/My%20Files/', 'https://cloud.example/dav/spaces/a$b/My%20Files'],
+	['https://cloud.example/remote.php/dav/spaces/a$b/', 'https://cloud.example/remote.php/dav/spaces/a$b'],
+])('connects OpenCloud at %s with the original app token', async (server, url) => {
+	const webDavProvider = {id: 'webdav', displayName: 'WebDAV', connectionKind: 'webdav'} as CloudProvider
+	const onConnected = vi.fn()
+	mocks.connectWebDav.mockResolvedValue({account: {id: 'account-a'}, locations: {locations: [], truncated: false}})
+	act(() =>
+		root?.render(
+			<ConnectStep provider={webDavProvider} flavor='opencloud' onConnected={onConnected} onBack={vi.fn()} />,
+		),
+	)
+	expect(container.textContent).toContain('files-cloud.opencloud-token')
+	const [address, username, token] = container.querySelectorAll('input')
+	setInput(address, server)
+	setInput(username, 'ada')
+	setInput(token, 'words with spaces')
+	await act(async () => buttonWithText('files-cloud.connect')?.click())
+
+	expect(mocks.connectWebDav).toHaveBeenCalledWith({
+		flavor: 'opencloud',
+		url,
+		username: 'ada',
+		password: 'words with spaces',
+		tlsMode: 'default',
+	})
+	expect(onConnected).toHaveBeenCalledOnce()
+})
+
 it('reuses a saved certificate policy only for the saved WebDAV URL', async () => {
 	const webDavProvider = {
 		id: 'webdav',

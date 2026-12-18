@@ -942,6 +942,8 @@
   "files-cloud.oauth-failed": "Teenusega {{provider}} ühendamist ei saanud lõpule viia.",
   "files-cloud.oauth-finish": "Lõpeta ühendamine",
   "files-cloud.oauth-popup-blocked": "Sinu brauser blokeeris sisselogimislehe. Jätkamiseks ava see.",
+  "files-cloud.opencloud-hint": "Isiklike failide jaoks sisesta serveri aadress või kleebi tööruumi WebDAV-i aadress. Loo OpenCloudi konto seadetes rakenduse pääsutõend ja kleebi see koos tühikutega.",
+  "files-cloud.opencloud-token": "OpenCloudi rakenduse pääsutõend",
   "files-cloud.pause": "Peata",
   "files-cloud.picker-description": "Allalaadimise alustamiseks ühenda konto. Võid igal ajal rohkem kontosid lisada.",
   "files-cloud.picker-title": "Vali oma pilv",

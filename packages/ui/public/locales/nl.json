@@ -942,6 +942,8 @@
   "files-cloud.oauth-failed": "Kan de verbinding met {{provider}} niet voltooien.",
   "files-cloud.oauth-finish": "Verbinding voltooien",
   "files-cloud.oauth-popup-blocked": "Je browser heeft de inlogpagina geblokkeerd. Open deze om door te gaan.",
+  "files-cloud.opencloud-hint": "Vul voor je persoonlijke bestanden het serveradres in of plak de WebDAV-URL van een Space. Maak een apptoken aan in de instellingen van je OpenCloud-account en plak het inclusief spaties.",
+  "files-cloud.opencloud-token": "OpenCloud-apptoken",
   "files-cloud.pause": "Pauzeren",
   "files-cloud.picker-description": "Koppel een account om te beginnen met downloaden. Je kunt op elk moment meer accounts toevoegen.",
   "files-cloud.picker-title": "Kies je cloud",

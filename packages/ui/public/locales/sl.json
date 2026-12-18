@@ -990,6 +990,8 @@
   "files-cloud.oauth-failed": "Povezave z {{provider}} ni bilo mogoče dokončati.",
   "files-cloud.oauth-finish": "Dokončaj povezovanje",
   "files-cloud.oauth-popup-blocked": "Tvoj brskalnik je blokiral stran za prijavo. Odpri jo za nadaljevanje.",
+  "files-cloud.opencloud-hint": "Za osebne datoteke vnesi naslov strežnika ali prilepi naslov WebDAV izbranega prostora. V nastavitvah računa OpenCloud ustvari žeton aplikacije in ga prilepi skupaj s presledki.",
+  "files-cloud.opencloud-token": "Žeton aplikacije OpenCloud",
   "files-cloud.pause": "Začasno ustavi",
   "files-cloud.picker-description": "Poveži račun, da začneš prenašati datoteke. Kadar koli lahko dodaš več računov.",
   "files-cloud.picker-title": "Izberi svoj oblak",

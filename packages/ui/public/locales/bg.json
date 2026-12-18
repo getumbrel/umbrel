@@ -942,6 +942,8 @@
   "files-cloud.oauth-failed": "Свързването с {{provider}} не можа да завърши.",
   "files-cloud.oauth-finish": "Завършване на свързването",
   "files-cloud.oauth-popup-blocked": "Браузърът ти блокира страницата за вход. Отвори я, за да продължиш.",
+  "files-cloud.opencloud-hint": "Въведете адреса на сървъра за личните си файлове или поставете WebDAV адреса на пространство. Създайте токен за приложение в настройките на профила си в OpenCloud и го поставете заедно с интервалите.",
+  "files-cloud.opencloud-token": "Токен за приложение на OpenCloud",
   "files-cloud.pause": "Пауза",
   "files-cloud.picker-description": "Свържи акаунт, за да започнеш изтеглянето. Можеш да добавиш още акаунти по всяко време.",
   "files-cloud.picker-title": "Избери своя облак",

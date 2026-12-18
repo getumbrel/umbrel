@@ -918,6 +918,8 @@
   "files-cloud.oauth-failed": "{{provider}} 연결을 완료할 수 없어요.",
   "files-cloud.oauth-finish": "연결 완료",
   "files-cloud.oauth-popup-blocked": "브라우저에서 로그인 페이지를 차단했어요. 계속하려면 페이지를 열어 주세요.",
+  "files-cloud.opencloud-hint": "개인 파일은 서버 주소를 입력하고 스페이스는 해당 WebDAV URL을 붙여 넣으세요. OpenCloud 계정 설정에서 앱 토큰을 생성한 다음 공백을 그대로 유지한 채 붙여 넣으세요.",
+  "files-cloud.opencloud-token": "OpenCloud 앱 토큰",
   "files-cloud.pause": "일시 정지",
   "files-cloud.picker-description": "계정을 연결해 다운로드를 시작하세요. 언제든지 계정을 더 추가할 수 있어요.",
   "files-cloud.picker-title": "클라우드 선택",
