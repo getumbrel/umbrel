@@ -171,8 +171,10 @@ describe('Release signing', () => {
 			const results = await verifyArchivedReleasesOnDevice(umbreld, ARCHIVE_DIRECTORY)
 			const versions = (await fse.readdir(ARCHIVE_DIRECTORY))
 				.filter((file) => file.endsWith('-manifest.txt'))
+				// Sorted by file name, like the device does, which puts a release after its own betas
+				.sort()
 				.map((file) => file.slice(0, -'-manifest.txt'.length))
-			expect(results.map((result) => result.version)).toEqual(versions.sort())
+			expect(results.map((result) => result.version)).toEqual(versions)
 			expect(results.filter((result) => 'error' in result)).toEqual([])
 		})
 
