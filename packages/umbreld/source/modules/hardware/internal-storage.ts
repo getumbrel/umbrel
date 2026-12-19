@@ -4,6 +4,7 @@ import nodePath from 'node:path'
 import {$} from 'execa'
 
 import type Umbreld from '../../index.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import {getSystemDiskNames} from '../system/system-disk.ts'
 import {getRoundedDeviceSize} from './raid.ts'
 
@@ -332,6 +333,13 @@ export default class InternalStorage {
 
 	// Get all internal storage devices with their info
 	async getDevices(): Promise<StorageDevice[]> {
+		// Android app sandboxes do not expose manageable block devices to Termux.
+		// Do not run lsblk or system-disk discovery, and never present app storage as a RAID disk.
+		if (isAndroidTermux) {
+			this.logger.log('Android/Termux: no host-managed internal block devices are available')
+			return []
+		}
+
 		let devices = await getInternalStorageDevices()
 
 		// Flag disks that back the running system so they're never offered as RAID storage
