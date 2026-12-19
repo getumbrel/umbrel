@@ -27,6 +27,7 @@ import {
 	sv,
 	tr,
 	uk,
+	vi,
 	zhCN,
 	zhTW,
 } from 'date-fns/locale'
@@ -68,6 +69,7 @@ export const languageCodeToDateLocale: Record<SupportedLanguageCode, Locale> = {
 	is: is,
 	'pt-BR': ptBR,
 	'zh-TW': zhTW,
+	vi: vi,
 }
 
 export function duration(seconds: number | undefined, languageCode: SupportedLanguageCode) {
