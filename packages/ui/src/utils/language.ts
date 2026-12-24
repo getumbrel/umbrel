@@ -23,6 +23,7 @@ export const languages = [
 	{name: 'Slovenčina', code: 'sk', glyph: 'Ľ', englishName: 'Slovak'},
 	{name: 'Slovenščina', code: 'sl', glyph: 'Ž', englishName: 'Slovenian'},
 	{name: 'Svenska', code: 'sv', glyph: 'Å', englishName: 'Swedish'},
+	{name: 'Tiếng Việt', code: 'vi', glyph: 'Ệ', englishName: 'Vietnamese'},
 	{name: 'Türkçe', code: 'tr', glyph: 'Ğ', englishName: 'Turkish'},
 	// Cyrillic script
 	{name: 'Български', code: 'bg', glyph: 'Б', englishName: 'Bulgarian'},
