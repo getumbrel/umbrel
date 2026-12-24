@@ -42,9 +42,8 @@ export const RECENTS_PATH = '/Recents' as const
 // route listing a connected account's download destination folders.
 export const CLOUD_PATH = '/Cloud' as const
 
-// Cloud provider logos keyed by backend provider id, plus the UI-only
-// WebDAV flavors (Nextcloud/ownCloud). Served from public/ because the CSP
-// blocks data: URIs, so they must never be inlined.
+// Cloud provider logos keyed by backend provider id or WebDAV flavor.
+// Serve them from public/ because the CSP blocks inline data URIs.
 export const CLOUD_PROVIDER_LOGOS: Record<string, string> = {
 	'google-drive': '/assets/cloud/google-drive.svg',
 	dropbox: '/assets/cloud/dropbox.svg',
@@ -53,6 +52,7 @@ export const CLOUD_PROVIDER_LOGOS: Record<string, string> = {
 	icloud: '/assets/cloud/icloud.webp',
 	nextcloud: '/assets/cloud/nextcloud.svg',
 	owncloud: '/assets/cloud/owncloud.svg',
+	opencloud: '/assets/cloud/opencloud.svg',
 }
 
 // Directory listing constants

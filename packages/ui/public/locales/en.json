@@ -942,6 +942,8 @@
   "files-cloud.oauth-failed": "Couldn't finish connecting to {{provider}}.",
   "files-cloud.oauth-finish": "Finish connecting",
   "files-cloud.oauth-popup-blocked": "Your browser blocked the sign-in page. Open it to continue.",
+  "files-cloud.opencloud-hint": "Enter your server address for personal files or paste a Space’s WebDAV URL. Create an app token in your OpenCloud account settings and copy it with the spaces.",
+  "files-cloud.opencloud-token": "OpenCloud app token",
   "files-cloud.pause": "Pause",
   "files-cloud.picker-description": "Connect an account to start downloading. You can add more accounts anytime.",
   "files-cloud.picker-title": "Choose your cloud",

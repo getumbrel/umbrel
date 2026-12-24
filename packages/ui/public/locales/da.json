@@ -942,6 +942,8 @@
   "files-cloud.oauth-failed": "Kunne ikke oprette forbindelse til {{provider}}.",
   "files-cloud.oauth-finish": "Fuldfør forbindelsen",
   "files-cloud.oauth-popup-blocked": "Din browser blokerede login-siden. Åbn den for at fortsætte.",
+  "files-cloud.opencloud-hint": "Indtast serveradressen til dine personlige filer, eller indsæt WebDAV-adressen til et område. Opret et apptoken i dine kontoindstillinger i OpenCloud, og indsæt det med alle mellemrum.",
+  "files-cloud.opencloud-token": "Apptoken til OpenCloud",
   "files-cloud.pause": "Sæt på pause",
   "files-cloud.picker-description": "Tilknyt en konto for at begynde at hente. Du kan tilføje flere konti når som helst.",
   "files-cloud.picker-title": "Vælg din cloudtjeneste",

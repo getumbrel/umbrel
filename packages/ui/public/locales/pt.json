@@ -966,6 +966,8 @@
   "files-cloud.oauth-failed": "Não foi possível concluir a conexão com {{provider}}.",
   "files-cloud.oauth-finish": "Concluir conexão",
   "files-cloud.oauth-popup-blocked": "Seu navegador bloqueou a página de login. Abra-a para continuar.",
+  "files-cloud.opencloud-hint": "Introduz o endereço do servidor para os teus ficheiros pessoais ou cola o URL WebDAV de um espaço. Cria um token de aplicação nas definições da tua conta OpenCloud e cola-o mantendo os espaços.",
+  "files-cloud.opencloud-token": "Token de aplicação do OpenCloud",
   "files-cloud.pause": "Pausar",
   "files-cloud.picker-description": "Conecte uma conta para começar a baixar. Você pode adicionar mais contas a qualquer momento.",
   "files-cloud.picker-title": "Escolha sua nuvem",

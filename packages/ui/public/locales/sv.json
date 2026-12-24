@@ -942,6 +942,8 @@
   "files-cloud.oauth-failed": "Det gick inte att slutföra anslutningen till {{provider}}.",
   "files-cloud.oauth-finish": "Slutför anslutningen",
   "files-cloud.oauth-popup-blocked": "Din webbläsare blockerade inloggningssidan. Öppna den för att fortsätta.",
+  "files-cloud.opencloud-hint": "Ange serveradressen för dina personliga filer eller klistra in WebDAV-adressen för ett utrymme. Skapa en apptoken i kontoinställningarna i OpenCloud och klistra in den med alla mellanslag.",
+  "files-cloud.opencloud-token": "Apptoken för OpenCloud",
   "files-cloud.pause": "Pausa",
   "files-cloud.picker-description": "Anslut ett konto för att börja hämta. Du kan lägga till fler konton när som helst.",
   "files-cloud.picker-title": "Välj ditt moln",

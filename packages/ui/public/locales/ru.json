@@ -990,6 +990,8 @@
   "files-cloud.oauth-failed": "Не удалось завершить подключение к {{provider}}.",
   "files-cloud.oauth-finish": "Завершить подключение",
   "files-cloud.oauth-popup-blocked": "Браузер заблокировал страницу входа. Открой её, чтобы продолжить.",
+  "files-cloud.opencloud-hint": "Введите адрес сервера для личных файлов или вставьте WebDAV-адрес пространства. Создайте токен приложения в настройках учётной записи OpenCloud и вставьте его, сохранив все пробелы.",
+  "files-cloud.opencloud-token": "Токен приложения OpenCloud",
   "files-cloud.pause": "Приостановить",
   "files-cloud.picker-description": "Подключи аккаунт, чтобы начать скачивание. Другие аккаунты можно добавить в любое время.",
   "files-cloud.picker-title": "Выбери своё облако",

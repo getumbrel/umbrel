@@ -966,6 +966,8 @@
   "files-cloud.oauth-failed": "Conectarea la {{provider}} nu a putut fi finalizată.",
   "files-cloud.oauth-finish": "Finalizează conectarea",
   "files-cloud.oauth-popup-blocked": "Browserul tău a blocat pagina de autentificare. Deschide-o pentru a continua.",
+  "files-cloud.opencloud-hint": "Introdu adresa serverului pentru fișierele personale sau lipește adresa WebDAV a unui spațiu. Creează un token de aplicație în setările contului OpenCloud și lipește-l păstrând toate spațiile.",
+  "files-cloud.opencloud-token": "Token de aplicație OpenCloud",
   "files-cloud.pause": "Întrerupe",
   "files-cloud.picker-description": "Conectează un cont pentru a începe descărcarea. Poți adăuga oricând mai multe conturi.",
   "files-cloud.picker-title": "Alege serviciul cloud",

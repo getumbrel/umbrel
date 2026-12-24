@@ -942,6 +942,8 @@
   "files-cloud.oauth-failed": "Kunne ikke fullføre tilkoblingen til {{provider}}.",
   "files-cloud.oauth-finish": "Fullfør tilkoblingen",
   "files-cloud.oauth-popup-blocked": "Nettleseren din blokkerte innloggingssiden. Åpne den for å fortsette.",
+  "files-cloud.opencloud-hint": "Skriv inn serveradressen for personlige filer eller lim inn WebDAV-adressen til et område. Opprett et apptoken i kontoinnstillingene i OpenCloud og lim det inn med alle mellomrom.",
+  "files-cloud.opencloud-token": "Apptoken for OpenCloud",
   "files-cloud.pause": "Sett på pause",
   "files-cloud.picker-description": "Koble til en konto for å begynne å laste ned. Du kan legge til flere kontoer når som helst.",
   "files-cloud.picker-title": "Velg skytjeneste",

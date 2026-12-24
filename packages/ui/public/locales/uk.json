@@ -990,6 +990,8 @@
   "files-cloud.oauth-failed": "Не вдалося завершити підключення до {{provider}}.",
   "files-cloud.oauth-finish": "Завершити підключення",
   "files-cloud.oauth-popup-blocked": "Ваш браузер заблокував сторінку входу. Відкрийте її, щоб продовжити.",
+  "files-cloud.opencloud-hint": "Введіть адресу сервера для особистих файлів або вставте WebDAV-адресу простору. Створіть токен застосунку в налаштуваннях облікового запису OpenCloud і вставте його, зберігши всі пробіли.",
+  "files-cloud.opencloud-token": "Токен застосунку OpenCloud",
   "files-cloud.pause": "Призупинити",
   "files-cloud.picker-description": "Підключіть обліковий запис, щоб почати завантаження. Ви можете будь-коли додати інші облікові записи.",
   "files-cloud.picker-title": "Виберіть свою хмару",

@@ -1,5 +1,5 @@
 export const CLOUD_PROVIDER_IDS = ['google-drive', 'dropbox', 'onedrive', 'webdav', 'icloud'] as const
-export const CLOUD_WEBDAV_FLAVOR_IDS = ['webdav', 'nextcloud', 'owncloud'] as const
+export const CLOUD_WEBDAV_FLAVOR_IDS = ['webdav', 'nextcloud', 'owncloud', 'opencloud'] as const
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export type Provider = (typeof CLOUD_PROVIDER_IDS)[number]

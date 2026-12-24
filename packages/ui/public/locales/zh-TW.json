@@ -918,6 +918,8 @@
   "files-cloud.oauth-failed": "無法完成與 {{provider}} 的連線。",
   "files-cloud.oauth-finish": "完成連線",
   "files-cloud.oauth-popup-blocked": "你的瀏覽器封鎖了登入頁面。請開啟該頁面以繼續。",
+  "files-cloud.opencloud-hint": "若要存取個人檔案，請輸入伺服器位址。若要存取空間，請貼上該空間的 WebDAV 網址。請在 OpenCloud 帳號設定中建立應用程式權杖，貼上時保留所有空格。",
+  "files-cloud.opencloud-token": "OpenCloud 應用程式權杖",
   "files-cloud.pause": "暫停",
   "files-cloud.picker-description": "連結帳號即可開始下載。你隨時都能新增更多帳號。",
   "files-cloud.picker-title": "選擇你的雲端服務",

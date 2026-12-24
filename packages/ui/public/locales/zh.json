@@ -918,6 +918,8 @@
   "files-cloud.oauth-failed": "无法完成与 {{provider}} 的连接。",
   "files-cloud.oauth-finish": "完成连接",
   "files-cloud.oauth-popup-blocked": "你的浏览器阻止了登录页面。请打开该页面以继续。",
+  "files-cloud.opencloud-hint": "如需访问个人文件，请输入服务器地址。如需访问空间，请粘贴该空间的 WebDAV 网址。在 OpenCloud 账户设置中创建应用令牌，粘贴时保留所有空格。",
+  "files-cloud.opencloud-token": "OpenCloud 应用令牌",
   "files-cloud.pause": "暂停",
   "files-cloud.picker-description": "连接账户即可开始下载。你可以随时添加更多账户。",
   "files-cloud.picker-title": "选择你的云服务",

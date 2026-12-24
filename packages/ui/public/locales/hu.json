@@ -942,6 +942,8 @@
   "files-cloud.oauth-failed": "Nem sikerült befejezni a(z) {{provider}} csatlakoztatását.",
   "files-cloud.oauth-finish": "Csatlakoztatás befejezése",
   "files-cloud.oauth-popup-blocked": "A böngésződ letiltotta a bejelentkezési oldalt. Nyisd meg a folytatáshoz.",
+  "files-cloud.opencloud-hint": "Személyes fájlokhoz add meg a szerver címét, vagy illeszd be egy tárhely WebDAV-URL-jét. Hozz létre egy alkalmazástokent az OpenCloud-fiókod beállításaiban, és illeszd be a szóközökkel együtt.",
+  "files-cloud.opencloud-token": "OpenCloud-alkalmazástoken",
   "files-cloud.pause": "Szüneteltetés",
   "files-cloud.picker-description": "A letöltés megkezdéséhez csatlakoztass egy fiókot. Később bármikor hozzáadhatsz további fiókokat.",
   "files-cloud.picker-title": "Válaszd ki a felhődet",

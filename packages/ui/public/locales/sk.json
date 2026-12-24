@@ -990,6 +990,8 @@
   "files-cloud.oauth-failed": "Pripojenie k {{provider}} sa nepodarilo dokončiť.",
   "files-cloud.oauth-finish": "Dokončiť pripojenie",
   "files-cloud.oauth-popup-blocked": "Tvoj prehliadač zablokoval prihlasovaciu stránku. Ak chceš pokračovať, otvor ju.",
+  "files-cloud.opencloud-hint": "Pre osobné súbory zadajte adresu servera alebo prilepte adresu WebDAV vybraného priestoru. V nastaveniach účtu OpenCloud vytvorte token aplikácie a prilepte ho vrátane medzier.",
+  "files-cloud.opencloud-token": "Token aplikácie OpenCloud",
   "files-cloud.pause": "Pozastaviť",
   "files-cloud.picker-description": "Pripoj účet a začni sťahovať. Ďalšie účty môžeš pridať kedykoľvek.",
   "files-cloud.picker-title": "Vyber svoj cloud",
