@@ -14,6 +14,7 @@ import {
 	AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import {Button} from '@/components/ui/button'
+import {Switch} from '@/components/ui/switch'
 import {CopyButton} from '@/components/ui/copy-button'
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
 import {Input} from '@/components/ui/input'
@@ -74,6 +75,7 @@ export default function MachineSettings() {
 	const [forwardsChoice, setForwardsChoice] = useState<Machine['portForwards'] | null>(null)
 	const [usbChoice, setUsbChoice] = useState<UsbDeviceIdentity[] | null>(null)
 	const [networkModeChoice, setNetworkModeChoice] = useState<MachineNetworkMode | null>(null)
+	const [autostartChoice, setAutostartChoice] = useState<boolean | null>(null)
 	const [isSaving, setIsSaving] = useState(false)
 	const [shutdownDialogOpen, setShutdownDialogOpen] = useState(false)
 
@@ -96,6 +98,7 @@ export default function MachineSettings() {
 	const firmware = firmwareChoice ?? machine.firmware
 	const diskBus = diskBusChoice ?? machine.diskBus ?? 'virtio'
 	const networkMode = networkModeChoice ?? machine.networkMode
+	const autostart = autostartChoice ?? machine.autostart
 	// A bridged machine has its own address on the LAN, so there's nothing for
 	// Umbrel to forward to it
 	const portForwards = networkMode === 'bridged' ? [] : (forwardsChoice ?? machine.portForwards)
@@ -158,7 +161,8 @@ export default function MachineSettings() {
 		(machine.osId === 'custom' && (firmware !== machine.firmware || diskBus !== (machine.diskBus ?? 'virtio'))) ||
 		JSON.stringify(portForwards) !== JSON.stringify(machine.portForwards) ||
 		networkMode !== machine.networkMode ||
-		usbChanged
+		usbChanged ||
+		autostart !== machine.autostart
 
 	const canSave = dirty && !disabled && !nameEmpty && !nameTaken && diskValid && forwardsValid
 
@@ -188,6 +192,7 @@ export default function MachineSettings() {
 				portForwards,
 				...(networkMode !== machine.networkMode && {networkMode}),
 				...(usbChanged && {usbDevices}),
+				...(autostart !== machine.autostart && {autostart}),
 			})
 			toast.success(t('machines.settings-saved'), {area: 'machines'})
 			setIsSaving(false)
@@ -583,6 +588,16 @@ export default function MachineSettings() {
 								disabled={disabled}
 							/>
 						)}
+						<SpecRow
+							label={t('machines.autostart')}
+							note={t('machines.autostart-description')}
+						>
+							<Switch
+								checked={autostart}
+								onCheckedChange={(checked) => setAutostartChoice(checked)}
+								disabled={disabled}
+							/>
+						</SpecRow>
 					</div>
 				</div>
 			</div>
