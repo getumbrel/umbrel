@@ -1,7 +1,7 @@
 Contributing to Umbrel
 ======================
 
-Umbrel is an open project and we love to receive contributions from our community! There are many ways to contribute, from writing tutorials or blog posts, improving the documentation, submitting bug reports and feature requests or writing code which can be incorporated into Umbrel itself.
+Thanks for helping make umbrelOS better. The best ways to help are reporting bugs, suggesting features, and [bringing apps to the App Store](https://github.com/getumbrel/umbrel-apps/blob/master/README.md).
 
 Bug reports
 -----------
@@ -13,16 +13,14 @@ If there's no existing issue, please open a new issue and provide us as much inf
 Feature requests
 ----------------
 
-If you find yourself wishing for a feature that doesn't exist in Umbrel, you are probably not alone. There are bound to be others out there with similar needs. Please search our [issues list](https://github.com/getumbrel/umbrel/issues) on GitHub and our [community forum](https://community.umbrel.com). If you can't find an existing feature request, please open a new topic on the [community forum](https://community.umbrel.com) with your feature request.
+If you find yourself wishing for a feature that doesn't exist in Umbrel, you are probably not alone. Search our [issues list](https://github.com/getumbrel/umbrel/issues) first. If nobody has asked for it yet, open a new issue and tell us what you'd like to do and why.
 
-Contributing code and documentation changes
--------------------------------------------
+Pull requests
+-------------
 
-If you would like to contribute a new feature or a bugfix, please discuss your idea first on a GitHub issue. If there is no existing GitHub issue for your idea, please open one. There are often a number of ways to fix a problem and it is important to find the right approach before spending time on a PR that cannot be merged. So we request you to only start the work on implementing a feature once you received a green light from one of our maintainers on your idea and its implementation.
+Due to a high influx of AI-generated pull requests, and for security reasons, we're not accepting pull requests to this repository. If you've found a bug or have an idea, please open an issue instead.
 
-We add the [help wanted](https://github.com/getumbrel/umbrel/labels/help%20wanted) label to existing GitHub issues for which community contributions are particularly welcome, and we use the [good first issue](https://github.com/getumbrel/umbrel/labels/good%20first%20issue) label to mark issues that we think will be suitable for new contributors.
-
-The process for contributing to any of the [Umbrel repositories](https://github.com/getumbrel/) is similar.
+Apps are different: you can still [submit an app](https://github.com/getumbrel/umbrel-apps/blob/master/README.md) to the Umbrel App Store.
 
 ### Contributor License
 
