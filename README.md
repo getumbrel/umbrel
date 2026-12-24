@@ -1,8 +1,8 @@
-<a href="https://umbrel.com/umbrelos">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/home-dark.webp">
-    <img src=".github/readme/home-light.webp" width="100%" alt="The umbrelOS home screen, open in a browser at umbrel.local, on a display with an Umbrel Home beside it">
-  </picture>
+<a href="https://umbrel.com/umbrelos#gh-dark-mode-only">
+  <img src=".github/readme/home-dark.webp" width="100%" alt="The umbrelOS home screen, open in a browser at umbrel.local, on a display with an Umbrel Home beside it">
+</a>
+<a href="https://umbrel.com/umbrelos#gh-light-mode-only">
+  <img src=".github/readme/home-light.webp" width="100%" alt="The umbrelOS home screen, open in a browser at umbrel.local, on a display with an Umbrel Home beside it">
 </a>
 
 <h1 align="center">umbrelOS</h1>
@@ -20,10 +20,14 @@
 </p>
 
 <p align="center">
-  <a href="https://x.com/umbrel"><picture><source media="(prefers-color-scheme: dark)" srcset="https://umbrel.com/api/social-badge/x?theme=dark"><img src="https://umbrel.com/api/social-badge/x" height="40" alt="@umbrel on X"></picture></a>
-  <a href="https://discord.gg/efNtFzqtdx"><picture><source media="(prefers-color-scheme: dark)" srcset="https://umbrel.com/api/social-badge/discord?theme=dark"><img src="https://umbrel.com/api/social-badge/discord" height="40" alt="Discord"></picture></a>
-  <a href="https://reddit.com/r/getumbrel"><picture><source media="(prefers-color-scheme: dark)" srcset="https://umbrel.com/api/social-badge/reddit?theme=dark"><img src="https://umbrel.com/api/social-badge/reddit" height="40" alt="r/getumbrel on Reddit"></picture></a>
-  <a href="https://community.umbrel.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://umbrel.com/api/social-badge/forum?theme=dark"><img src="https://umbrel.com/api/social-badge/forum" height="40" alt="Community forum"></picture></a>
+  <a href="https://x.com/umbrel#gh-dark-mode-only"><img src="https://umbrel.com/api/social-badge/x?theme=dark" height="40" alt="@umbrel on X"></a>
+  <a href="https://x.com/umbrel#gh-light-mode-only"><img src="https://umbrel.com/api/social-badge/x" height="40" alt="@umbrel on X"></a>
+  <a href="https://discord.gg/efNtFzqtdx#gh-dark-mode-only"><img src="https://umbrel.com/api/social-badge/discord?theme=dark" height="40" alt="Discord"></a>
+  <a href="https://discord.gg/efNtFzqtdx#gh-light-mode-only"><img src="https://umbrel.com/api/social-badge/discord" height="40" alt="Discord"></a>
+  <a href="https://reddit.com/r/getumbrel#gh-dark-mode-only"><img src="https://umbrel.com/api/social-badge/reddit?theme=dark" height="40" alt="r/getumbrel on Reddit"></a>
+  <a href="https://reddit.com/r/getumbrel#gh-light-mode-only"><img src="https://umbrel.com/api/social-badge/reddit" height="40" alt="r/getumbrel on Reddit"></a>
+  <a href="https://community.umbrel.com#gh-dark-mode-only"><img src="https://umbrel.com/api/social-badge/forum?theme=dark" height="40" alt="Community forum"></a>
+  <a href="https://community.umbrel.com#gh-light-mode-only"><img src="https://umbrel.com/api/social-badge/forum" height="40" alt="Community forum"></a>
 </p>
 
 <br>
