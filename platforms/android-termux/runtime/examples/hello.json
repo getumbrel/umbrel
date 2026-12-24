@@ -1,0 +1,11 @@
+{
+  "command": "/data/data/com.termux/files/usr/bin/node",
+  "args": [
+    "-e",
+    "setInterval(() => console.log(new Date().toISOString() + ' runtime-ok'), 5000)"
+  ],
+  "cwd": "/data/data/com.termux/files/home",
+  "env": {
+    "NODE_ENV": "production"
+  }
+}

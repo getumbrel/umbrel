@@ -3,9 +3,28 @@
 
 console.allLogs = []
 
+function serializeLogValue(value: any): any {
+	if (value instanceof Error) {
+		return {name: value.name, message: value.message, stack: value.stack}
+	}
+	if (Array.isArray(value)) return value.map(serializeLogValue)
+	if (value && typeof value === 'object') {
+		try {
+			return JSON.parse(JSON.stringify(value, (_key, nested) =>
+				nested instanceof Error
+					? {name: nested.name, message: nested.message, stack: nested.stack}
+					: nested,
+			))
+		} catch {
+			return String(value)
+		}
+	}
+	return value
+}
+
 function pushLog(log: any) {
 	try {
-		console.allLogs.push(`${new Date().toUTCString()} LOG: `, Array.from(log))
+		console.allLogs.push(`${new Date().toUTCString()} LOG: `, Array.from(log, serializeLogValue))
 	} catch (e) {
 		// ignore
 	}

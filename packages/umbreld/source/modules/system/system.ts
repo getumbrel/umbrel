@@ -2,6 +2,8 @@ import os from 'node:os'
 import {isIPv4} from 'node:net'
 import {randomBytes} from 'node:crypto'
 import {setTimeout} from 'node:timers/promises'
+import {statfs} from 'node:fs/promises'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 
 import systemInformation from 'systeminformation'
 import {$, type ExecaError} from 'execa'
@@ -46,6 +48,13 @@ type DiskUsage = {
 
 export async function getDiskUsageByPath(path: string): Promise<{size: number; totalUsed: number; available: number}> {
 	if (typeof path !== 'string' || path === '') throw new Error('path must be a non-empty string')
+
+	if (isAndroidTermux) {
+		const filesystem = await statfs(path, {bigint: true})
+		const size = Number(filesystem.blocks * filesystem.bsize)
+		const available = Number(filesystem.bavail * filesystem.bsize)
+		return {size, totalUsed: Math.max(0, size - available), available}
+	}
 
 	// Piggy back on df and get the result in bytes. df pads its columns so
 	// adjacent values with different widths are separated by multiple spaces
@@ -292,6 +301,16 @@ export async function getMemoryUsage(umbreld: Umbreld): Promise<{
 	apps: MemoryUsage[]
 	machines: Array<{id: string; name: string; osId: string; used: number}>
 }> {
+	// Android/Termux has no Umbrel-managed Docker containers or machine cgroups.
+	// The home-screen monitor still needs real device-wide RAM figures, so use
+	// /proc/meminfo directly and report the un-attributed amount as system usage.
+	// Never query Docker or the machine runtime in this mode: those services are
+	// intentionally absent and would make the dashboard's memory query fail.
+	if (isAndroidTermux) {
+		const {size, totalUsed} = await getSystemMemoryFromMeminfo()
+		return {size, totalUsed, system: totalUsed, apps: [], machines: []}
+	}
+
 	// Attribution model:
 	// - totalUsed: system-wide pressure-relevant used memory from MemAvailable
 	// - app.used: cgroup memory.current + (memory.swap.current * avg zram RAM ratio)
@@ -489,6 +508,15 @@ export async function getCpuUsage(umbreld: Umbreld): Promise<{
 	apps: CpuUsage[]
 	machines: Array<{id: string; name: string; osId: string; used: number}>
 }> {
+	if (isAndroidTermux) {
+		// Android's Toybox `top` has a different interface from procps. Use the
+		// systeminformation procfs sampler for device-wide load; app attribution
+		// is unavailable because this mode has no Docker containers/cgroups.
+		const load = await systemInformation.currentLoad()
+		const totalUsed = Math.max(0, Math.min(100, load.currentLoad))
+		return {threads: os.cpus().length, totalUsed, system: totalUsed, apps: [], machines: []}
+	}
+
 	// Get snapshots close together so the residual system bucket stays useful.
 	// App processes come from their containers' cgroups rather than `docker top`,
 	// which would start a process per container on every poll.
@@ -647,6 +675,8 @@ export async function enlargeRunInRecoveryMode(umbreld: Umbreld): Promise<void> 
 }
 
 export async function hasWifi() {
+	// Android owns Wi-Fi; detect its WLAN interface without NetworkManager.
+	if (isAndroidTermux) return await fse.pathExists('/sys/class/net/wlan0')
 	const {stdout} = await $`nmcli --terse --fields TYPE device status`
 	const networkDevices = stdout.split('\n')
 
@@ -654,6 +684,25 @@ export async function hasWifi() {
 }
 
 export async function getWifiNetworks() {
+	if (isAndroidTermux) {
+		// Optional Termux:API integration. Missing companion app or permissions
+		// returns an empty list rather than an ENOENT error in the Umbrel logs.
+		try {
+			const {stdout} = await $`termux-wifi-scaninfo`
+			const scan = JSON.parse(stdout) as Array<{ssid?: string; capabilities?: string; rssi?: number}>
+			return scan
+				.filter((network) => typeof network.ssid === 'string' && network.ssid.length > 0)
+				.map((network) => ({
+					active: false,
+					ssid: network.ssid!,
+					authenticated: Boolean(network.capabilities),
+					signal: typeof network.rssi === 'number' ? Math.max(0, Math.min(100, (network.rssi + 100) * 2)) : 0,
+				}))
+				.sort((a, b) => a.ssid.localeCompare(b.ssid))
+		} catch {
+			return []
+		}
+	}
 	const listNetworks = await $`nmcli --terse --fields IN-USE,SSID,SECURITY,SIGNAL device wifi list`
 
 	// Format into object
@@ -686,6 +735,8 @@ export async function getWifiNetworks() {
 }
 
 export async function deleteWifiConnections({inactiveOnly = false}: {inactiveOnly?: boolean}) {
+	// Android manages saved Wi-Fi networks in system settings, not Umbreld.
+	if (isAndroidTermux) return
 	const connections = await $`nmcli --terse --fields UUID,TYPE,ACTIVE connection`
 	for (const connection of connections.stdout.split('\n')) {
 		const [uuid, type, active] = connection.split(':')
@@ -697,6 +748,7 @@ export async function deleteWifiConnections({inactiveOnly = false}: {inactiveOnl
 }
 
 export async function connectToWiFiNetwork({ssid, password}: {ssid: string; password?: string}) {
+	if (isAndroidTermux) throw new Error('No Android, conecte-se à rede Wi-Fi pelas Configurações do sistema.')
 	const connect = () =>
 		password !== undefined
 			? $`nmcli device wifi connect ${ssid} password ${password}`
@@ -743,6 +795,10 @@ export async function connectToWiFiNetwork({ssid, password}: {ssid: string; pass
 }
 
 export async function restoreWiFi(umbreld: Umbreld): Promise<void> {
+	if (isAndroidTermux) {
+		umbreld.logger.log('Wi-Fi é gerenciado pelo Android; use as Configurações do sistema.')
+		return
+	}
 	const wifiCredentials = await umbreld.store.get('settings.wifi')
 	if (!wifiCredentials) return
 
@@ -865,6 +921,23 @@ async function reloadConnection(connection: string, device: string) {
 
 // Get all physical network interfaces with connection details
 export async function getNetworkInterfaces(umbreld?: Umbreld): Promise<NetworkInterface[]> {
+	if (isAndroidTermux) {
+		const configuredStaticSettings = (await umbreld?.store.get('settings.staticIp')) ?? {}
+		const wifiDevices = Object.entries(os.networkInterfaces()).filter(([name]) => /^wlan\d*$/.test(name))
+		return await Promise.all(wifiDevices.map(async ([device, addresses]) => {
+			const mac = (await fse.readFile(`/sys/class/net/${device}/address`, 'utf8').catch(() => '')).trim()
+			const ipv4 = addresses?.find((address) => address.family === 'IPv4' && !address.internal)
+			const iface: NetworkInterface = {id: device, mac, type: 'wifi', connected: Boolean(ipv4)}
+			const configured = mac ? configuredStaticSettings[mac] : undefined
+			if (configured) iface.configuredStaticSettings = configured
+			if (ipv4) {
+				iface.ip = ipv4.address
+				iface.subnetPrefix = ipv4.cidr ? Number(ipv4.cidr.split('/')[1]) : undefined
+				iface.ipMethod = 'dhcp'
+			}
+			return iface
+		}))
+	}
 	const {stdout: deviceOutput} = await $`nmcli --terse --fields DEVICE,TYPE,STATE,CONNECTION device status`
 	const configuredStaticSettings = (await umbreld?.store.get('settings.staticIp')) ?? {}
 
@@ -955,6 +1028,7 @@ async function getInterfaceByMac(mac: string): Promise<NetworkInterface> {
 
 // Find the saved connection name for a device, even if it's not currently connected
 async function getConnectionByDevice(device: string): Promise<string | false> {
+	if (isAndroidTermux) return false
 	const bridge = await getBridgeOfDevice(device)
 	if (bridge) return getConnectionByDevice(bridge)
 
@@ -1084,6 +1158,14 @@ export async function setStaticIp(
 
 // Clear static IP and revert to DHCP
 export async function clearStaticIp(umbreld: Umbreld, {mac}: {mac: string}) {
+	if (isAndroidTermux) {
+		await umbreld.store.getWriteLock(async ({get, set}) => {
+			const settings = (await get('settings.staticIp')) ?? {}
+			delete settings[mac]
+			await set('settings.staticIp', settings)
+		})
+		return
+	}
 	const networkInterface = await getInterfaceByMac(mac)
 	const device = networkInterface.id
 	const connection = await getConnectionByDevice(device)
@@ -1127,6 +1209,8 @@ const syncDnsQueue = new PQueue({concurrency: 1})
 
 // Update DNS configuration to match user settings
 export async function syncDns() {
+	// Android manages DNS and routing; NetworkManager/systemd are unavailable.
+	if (isAndroidTermux) return false
 	return await syncDnsQueue.add(async () => {
 		const {mtimeMs: mtimeBefore} = await fse.promises.stat('/etc/resolv.conf')
 		await $`systemctl restart umbrel-dns-sync`
