@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Signed, reversible updates.  umbrel-update [check|install|rollback|health|status]
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
+
+fetch_assets() { # dir ; downloads release.txt and its signature
+  local dir="$1"
+  if [[ -n "${UA_LOCAL_RELEASE_DIR:-}" ]]; then   # test seam: local folder instead of GitHub
+    cp "$UA_LOCAL_RELEASE_DIR"/release.txt "$UA_LOCAL_RELEASE_DIR"/release.txt.sig "$dir"/
+    return
+  fi
+  local json
+  json="$(curl -fsSL --max-time 30 "https://api.github.com/repos/$UA_REPO/releases/latest")" \
+    || die "não consegui consultar o GitHub (sem internet?)"
+  printf '%s' "$json" > "$dir/.release.json"
+  asset_url release.txt > "$dir/.u1"; asset_url release.txt.sig > "$dir/.u2"
+  curl -fsSL --max-time 60 -o "$dir/release.txt" "$(cat "$dir/.u1")"
+  curl -fsSL --max-time 60 -o "$dir/release.txt.sig" "$(cat "$dir/.u2")"
+}
+
+asset_url() { # name ; reads $dir/.release.json via the caller's cwd variable
+  node -e '
+    const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const a = (j.assets || []).find(x => x.name === process.argv[2]);
+    const pre = "https://github.com/" + process.argv[3] + "/releases/download/";
+    if (!a || !a.browser_download_url.startsWith(pre)) process.exit(1);
+    process.stdout.write(a.browser_download_url);
+  ' "$WORK/.release.json" "$1" "$UA_REPO"
+}
+
+fetch_tarball() { # name dest
+  if [[ -n "${UA_LOCAL_RELEASE_DIR:-}" ]]; then cp "$UA_LOCAL_RELEASE_DIR/$1" "$2"; return; fi
+  curl -fSL --max-time 900 -o "$2" "$(asset_url "$1")" || die "download falhou"
+}
+
+verified_meta() { # sets BUILD VERSION FILE SHA256 from a VERIFIED release.txt
+  ua_verify_signature "$WORK/release.txt" "$WORK/release.txt.sig" \
+    || die "ASSINATURA INVÁLIDA: esta versão não foi aprovada. Nada foi instalado."
+  BUILD="$(ua_meta build "$WORK/release.txt")" && VERSION="$(ua_meta version "$WORK/release.txt")" \
+    && FILE="$(ua_meta file "$WORK/release.txt")" && SHA256="$(ua_meta sha256 "$WORK/release.txt")" \
+    || die "release.txt incompleto"
+  [[ "$BUILD" =~ ^[0-9]+$ && "$SHA256" =~ ^[0-9a-f]{64}$ && "$FILE" =~ ^umbrel-android-[A-Za-z0-9._-]+\.tar\.gz$ ]] \
+    || die "release.txt com formato inválido"
+}
+
+cmd_check() {
+  verified_meta
+  local cur; cur="$(ua_current_build)"
+  if (( BUILD > cur )); then say "Atualização disponível: $VERSION (build $BUILD, atual $cur). Aprovada: assinatura válida."
+  else say "Você já está na versão mais nova aprovada (build $cur)."; fi
+}
+
+cmd_install() {
+  verified_meta
+  local cur; cur="$(ua_current_build)"
+  (( BUILD > cur )) || { say "Nada a atualizar (build $cur, disponível $BUILD). Downgrade recusado."; return 0; }
+  fetch_tarball "$FILE" "$WORK/$FILE"
+  [[ "$(sha256sum "$WORK/$FILE" | cut -d' ' -f1)" == "$SHA256" ]] || die "SHA-256 não confere: arquivo corrompido ou adulterado. Nada foi instalado."
+  ua_check_tar "$WORK/$FILE" || die "pacote com caminhos ou links perigosos. Nada foi instalado."
+
+  mkdir -p "$UA_RELEASES"
+  local stage="$UA_RELEASES/.staging-$BUILD" dest="$UA_RELEASES/$VERSION"
+  ua_rm "$stage" "$dest"; mkdir -p "$stage"
+  tar -xzf "$WORK/$FILE" --no-same-owner -C "$stage"
+  [[ "$(tr -cd '0-9' < "$stage/BUILD" 2>/dev/null)" == "$BUILD" ]] || { ua_rm "$stage"; die "BUILD do pacote não bate com o aprovado"; }
+  mv -T "$stage" "$dest"
+
+  ua_backup_data
+  local old=""; [[ -L "$UA_CURRENT" ]] && old="$(readlink "$UA_CURRENT")"
+  ua_switch "$dest"
+  say "Versão $VERSION ativada. Dados em $UA_DATA não foram tocados."
+
+  if [[ -n "${UA_RESTART_CMD:-}" ]]; then
+    bash -c "$UA_RESTART_CMD" || true
+    if ! cmd_health; then
+      say "Falhou na verificação de saúde. Voltando para a versão anterior..."
+      cmd_rollback
+      bash -c "$UA_RESTART_CMD" || true
+      die "atualização revertida automaticamente"
+    fi
+  else
+    say "Reinicie o Umbrel e rode: umbrel-update health   (se falhar: umbrel-update rollback)"
+  fi
+  ua_prune_releases
+}
+
+cmd_health() {
+  local h="${UA_HEALTH_CMD:-$UA_CURRENT/platforms/android-termux/safe-update/health.sh}"
+  [[ -x "$h" || -n "${UA_HEALTH_CMD:-}" ]] || { say "sem verificação de saúde configurada"; return 0; }
+  bash -c "$h"
+}
+
+cmd_rollback() {
+  [[ -L "$UA_PREVIOUS" ]] || die "não existe versão anterior"
+  local prev; prev="$(readlink "$UA_PREVIOUS")"
+  [[ -d "$prev" ]] || die "a versão anterior sumiu: $prev"
+  ua_switch "$prev"
+  say "Voltei para $(basename "$prev"). Dados intactos."
+}
+
+cmd_status() {
+  say "atual:    $(readlink "$UA_CURRENT" 2>/dev/null || echo nenhuma) (build $(ua_current_build))"
+  say "anterior: $(readlink "$UA_PREVIOUS" 2>/dev/null || echo nenhuma)"
+  say "protegidos:"; ua_protected_paths | sed 's/^/  /'
+  ua_signers_ok && say "chave de assinatura: configurada" || say "chave de assinatura: NÃO configurada (updates serão recusados)"
+}
+
+mkdir -p "$UA_ROOT"
+LOCK="$UA_ROOT/.update.lock.d"   # no flock: it is not installed by default on Termux
+if ! mkdir "$LOCK" 2>/dev/null; then
+  holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
+  if [[ -n "$holder" ]] && kill -0 "$holder" 2>/dev/null; then die "outra atualização está em andamento (pid $holder)"; fi
+  rm -rf "$LOCK"; mkdir "$LOCK"     # stale lock from a killed run
+fi
+echo $$ > "$LOCK/pid"
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK" "$LOCK"' EXIT
+c="${1:-status}"
+case "$c" in
+  check|install) fetch_assets "$WORK"; "cmd_$c" ;;
+  rollback|health|status) "cmd_$c" ;;
+  *) die "uso: umbrel-update [check|install|rollback|health|status]" ;;
+esac

@@ -8,6 +8,7 @@ import {$} from 'execa'
 import PQueue from 'p-queue'
 
 import type Umbreld from '../../index.ts'
+import {isAndroidTermux} from '../../platforms/android-termux.ts'
 import {isBlockDeviceOnUsbDevice} from '../machines/usb-devices.ts'
 import {getSystemDiskNames} from '../system/system-disk.ts'
 
@@ -68,6 +69,9 @@ export function syntheticOwnershipMountOptions(filesystemType: string, userId: n
 // Get block devices
 // TODO: This should probably be in a system module once we have a proper one
 export async function getBlockDevices() {
+	// Android does not expose host block devices to an unprivileged Termux
+	// process. Do not invoke Linux lsblk or pretend app-scoped storage is a disk.
+	if (isAndroidTermux) return []
 	type LsBlkDevice = {
 		name: string
 		label?: string

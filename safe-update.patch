@@ -1,0 +1,727 @@
+From 90ea1f05b2746dae864d48e9c8a6c93166e31b30 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 00:27:52 +0000
+Subject: [PATCH] Add signed update system and protected folders for
+ Android/Termux
+
+- safe-update: umbrel-update (check/install/rollback/health/status), signature (ssh-keygen -Y),
+  SHA-256, tar path/link checks, data backup, atomic switch, auto rollback
+- protected folders via ua_rm guard; umbrel-uninstall needs a real terminal and typed phrases
+- CI: policy check + tests + signed GitHub Release (needs UPDATE_SIGNING_KEY secret)
+- update-mobile.sh: document the code-only rollback with policy-ok
+---
+ .github/workflows/android-termux-release.yml  |  66 +++++++++
+ .../android-termux/safe-update/README.md      |  47 +++++++
+ .../safe-update/allowed_signers               |   2 +
+ .../android-termux/safe-update/bootstrap.sh   |  28 ++++
+ .../android-termux/safe-update/health.sh      |  10 ++
+ platforms/android-termux/safe-update/lib.sh   | 127 ++++++++++++++++++
+ .../safe-update/make-signing-key.sh           |  17 +++
+ .../safe-update/policy-check.sh               |  17 +++
+ .../safe-update/sign-release.sh               |  18 +++
+ .../android-termux/safe-update/tests/run.sh   | 125 +++++++++++++++++
+ .../safe-update/umbrel-uninstall              |  19 +++
+ .../android-termux/safe-update/umbrel-update  | 122 +++++++++++++++++
+ platforms/android-termux/update-mobile.sh     |   4 +-
+ 13 files changed, 600 insertions(+), 2 deletions(-)
+ create mode 100644 .github/workflows/android-termux-release.yml
+ create mode 100644 platforms/android-termux/safe-update/README.md
+ create mode 100644 platforms/android-termux/safe-update/allowed_signers
+ create mode 100755 platforms/android-termux/safe-update/bootstrap.sh
+ create mode 100755 platforms/android-termux/safe-update/health.sh
+ create mode 100644 platforms/android-termux/safe-update/lib.sh
+ create mode 100755 platforms/android-termux/safe-update/make-signing-key.sh
+ create mode 100755 platforms/android-termux/safe-update/policy-check.sh
+ create mode 100755 platforms/android-termux/safe-update/sign-release.sh
+ create mode 100755 platforms/android-termux/safe-update/tests/run.sh
+ create mode 100755 platforms/android-termux/safe-update/umbrel-uninstall
+ create mode 100755 platforms/android-termux/safe-update/umbrel-update
+
+diff --git a/.github/workflows/android-termux-release.yml b/.github/workflows/android-termux-release.yml
+new file mode 100644
+index 00000000..54f4990b
+--- /dev/null
++++ b/.github/workflows/android-termux-release.yml
+@@ -0,0 +1,66 @@
++name: Android Termux signed release
++
++# Every push to android-termux is tested; only a version that passes becomes a
++# signed release that phones are allowed to install. No signature = no install.
++on:
++  workflow_dispatch:
++  push:
++    branches: [android-termux]
++    paths:
++      - 'platforms/android-termux/**'
++      - 'packages/**'
++      - '.github/workflows/android-termux-release.yml'
++
++permissions:
++  contents: write
++
++concurrency:
++  group: android-termux-release
++  cancel-in-progress: false
++
++jobs:
++  verify:
++    runs-on: ubuntu-latest
++    timeout-minutes: 20
++    steps:
++      - uses: actions/checkout@v4
++      - name: Policy check (no script may be able to damage user data)
++        run: bash platforms/android-termux/safe-update/policy-check.sh
++      - name: Safe-update tests (Linux host, not a device test)
++        run: |
++          sudo apt-get update && sudo apt-get install -y openssh-client
++          bash platforms/android-termux/safe-update/tests/run.sh
++
++  release:
++    needs: verify
++    runs-on: ubuntu-latest
++    timeout-minutes: 30
++    steps:
++      - uses: actions/checkout@v4
++      - name: Require signing key and public key
++        env:
++          KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
++        run: |
++          test -n "$KEY" || { echo "::error::Secret UPDATE_SIGNING_KEY ausente: não publico versão sem assinar"; exit 1; }
++          grep -qvE '^[[:space:]]*(#|$)' platforms/android-termux/safe-update/allowed_signers \
++            || { echo "::error::allowed_signers sem chave pública"; exit 1; }
++      - name: Build and sign
++        env:
++          KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
++        run: |
++          umask 077
++          printf '%s\n' "$KEY" > "$RUNNER_TEMP/signing-key"
++          bash platforms/android-termux/safe-update/sign-release.sh "$RUNNER_TEMP/signing-key" "${{ github.run_number }}" dist-release
++          rm -f "$RUNNER_TEMP/signing-key"
++      - name: Verify exactly like the phone does (public key from the repo)
++        run: |
++          ssh-keygen -Y verify -f platforms/android-termux/safe-update/allowed_signers \
++            -I umbrel-android-release -n umbrel-android-release \
++            -s dist-release/release.txt.sig < dist-release/release.txt
++      - name: Publish
++        env:
++          GH_TOKEN: ${{ github.token }}
++        run: |
++          gh release create "android-build-${{ github.run_number }}" dist-release/* \
++            --title "Android build ${{ github.run_number }}" \
++            --notes "Assinada e aprovada pelos testes. Commit ${{ github.sha }}." --latest
+diff --git a/platforms/android-termux/safe-update/README.md b/platforms/android-termux/safe-update/README.md
+new file mode 100644
+index 00000000..58363f27
+--- /dev/null
++++ b/platforms/android-termux/safe-update/README.md
+@@ -0,0 +1,47 @@
++# Atualização assinada e pastas protegidas
++
++Rode todos os comandos no prompt normal do Termux (`~ $`), **não** no console `umbrel>`.
++
++## Como funciona
++1. Você envia código para a branch `android-termux`.
++2. O GitHub Actions roda a **política** (nenhum script pode ter comando que apague dados) e os **testes**.
++3. Só se tudo passar, ele monta o pacote e **assina** com uma chave secreta guardada no GitHub. Sem a assinatura o celular recusa.
++4. No celular, `umbrel-update install` confere a assinatura, o SHA-256 e o conteúdo do pacote, faz **backup dos dados**, instala numa pasta nova e troca de versão de uma vez. Se a versão nova não ficar saudável, volta sozinha para a anterior.
++
++## Configurar (uma vez)
++```
++bash platforms/android-termux/safe-update/make-signing-key.sh
++```
++Siga os 2 passos que ele mostra (chave pública no repositório, chave privada no segredo `UPDATE_SIGNING_KEY` do GitHub). Nunca poste a chave privada no chat.
++
++## Instalar o comando no celular (uma vez)
++```
++pkg install -y openssh curl tar coreutils
++curl -fsSL https://raw.githubusercontent.com/brawlstarsarthurgg415-byte/umbrel-on-android/android-termux/platforms/android-termux/safe-update/bootstrap.sh | bash
++```
++
++## Usar
++```
++umbrel-update check
++umbrel-update install
++umbrel-update rollback
++umbrel-update status
++```
++Para reverter automaticamente quando a versão nova não responder: `UA_RESTART_CMD='<comando que reinicia o Umbrel>' umbrel-update install`.
++
++## Pastas protegidas
++Protegidas: `~/umbrel-data`, `~/umbrel-android/backups`, `~/umbrel-android/keys`.
++- Todo código de atualização apaga **só** pela função `ua_rm`, que recusa essas pastas, as pastas que as contêm, a casa (`$HOME`), `/` e atalhos que apontem para elas.
++- A atualização nunca escreve nos dados; só lê para o backup (antes de cada troca; guarda os 3 últimos).
++- A única forma de apagar é `umbrel-uninstall`: exige terminal real e duas frases digitadas. Os dados só somem com a segunda frase.
++
++**O que isso NÃO garante:** sem root, o Android não tem como tornar uma pasta realmente imutável. Um programa malicioso rodando como o mesmo usuário ainda poderia apagá-la. A proteção cobre bugs e acidentes nos scripts de atualização e pacotes não aprovados (que são barrados pela assinatura).
++
++## Testes
++`bash platforms/android-termux/safe-update/tests/run.sh` (Linux/CI; assinaturas e tar reais). Cobrem: assinatura boa/adulterada/outra chave/ausente, pacotes com `..`, caminho absoluto e links perigosos, downgrade, proteção de pastas, falha de saúde com rollback, trava contra duas atualizações, dados idênticos byte a byte.
++
++## Ainda não feito / precisa do aparelho
++- **Não testado no Termux real** (S23+). Dependências: `openssh` (ssh-keygen), `curl`, `tar`, `coreutils`, `nodejs`.
++- O `install-and-start.sh` ainda usa `git pull`; falta fazê-lo iniciar a partir de `~/umbrel-android/current`. Por isso este sistema ainda não substitui o fluxo atual.
++- O pacote ainda não inclui a interface já compilada nem `node_modules`; o problema de memória do build da interface continua aberto.
++- `UA_RESTART_CMD` e a verificação de saúde (portas 3000/3001) precisam ser ajustados ao jeito que o Umbrel é iniciado.
+diff --git a/platforms/android-termux/safe-update/allowed_signers b/platforms/android-termux/safe-update/allowed_signers
+new file mode 100644
+index 00000000..f3e7a6ef
+--- /dev/null
++++ b/platforms/android-termux/safe-update/allowed_signers
+@@ -0,0 +1,2 @@
++# Cole aqui a linha gerada por make-signing-key.sh (chave PÚBLICA).
++# Enquanto este arquivo não tiver uma chave, o celular recusa qualquer atualização.
+diff --git a/platforms/android-termux/safe-update/bootstrap.sh b/platforms/android-termux/safe-update/bootstrap.sh
+new file mode 100755
+index 00000000..b22d7280
+--- /dev/null
++++ b/platforms/android-termux/safe-update/bootstrap.sh
+@@ -0,0 +1,28 @@
++#!/usr/bin/env bash
++# One time, in the normal Termux prompt (~ $): installs the `umbrel-update` command.
++# Trust model: this first download trusts GitHub over HTTPS; every update after it is
++# verified against the public key in allowed_signers.
++set -euo pipefail
++REPO="${UA_REPO:-brawlstarsarthurgg415-byte/umbrel-on-android}"
++BRANCH="${UA_BRANCH:-android-termux}"
++ROOT="${UMBREL_ANDROID_ROOT:-$HOME/umbrel-android}"
++BIN="${PREFIX:-/usr/local}/bin"
++TOOLS="$ROOT/tools"
++FILES=(lib.sh umbrel-update umbrel-uninstall health.sh allowed_signers)
++command -v ssh-keygen >/dev/null || { echo "Falta o ssh-keygen. Rode: pkg install openssh"; exit 1; }
++command -v curl >/dev/null || { echo "Falta o curl. Rode: pkg install curl"; exit 1; }
++mkdir -p "$TOOLS" "$BIN"
++for f in "${FILES[@]}"; do
++  if [[ -n "${UA_BOOTSTRAP_SRC_DIR:-}" ]]; then cp "$UA_BOOTSTRAP_SRC_DIR/$f" "$TOOLS/$f"   # test seam
++  else curl -fsSL "https://raw.githubusercontent.com/$REPO/$BRANCH/platforms/android-termux/safe-update/$f" -o "$TOOLS/$f"; fi
++done
++chmod +x "$TOOLS/umbrel-update" "$TOOLS/umbrel-uninstall" "$TOOLS/health.sh"
++# Wrapper: prefer the updater shipped inside the current (already signed) release.
++cat > "$BIN/umbrel-update" <<WRAP
++#!/usr/bin/env bash
++cur="$ROOT/current/platforms/android-termux/safe-update/umbrel-update"
++[[ -x "\$cur" ]] && exec "\$cur" "\$@"
++exec "$TOOLS/umbrel-update" "\$@"
++WRAP
++chmod +x "$BIN/umbrel-update"
++echo "Instalado. Teste com:  umbrel-update status"
+diff --git a/platforms/android-termux/safe-update/health.sh b/platforms/android-termux/safe-update/health.sh
+new file mode 100755
+index 00000000..b4f7cd2e
+--- /dev/null
++++ b/platforms/android-termux/safe-update/health.sh
+@@ -0,0 +1,10 @@
++#!/usr/bin/env bash
++# Healthy = API (3001) and UI (3000) both answer HTTP. Any HTTP status counts as an answer.
++api="${UMBREL_API_PORT:-3001}"; ui="${UMBREL_UI_PORT:-3000}"
++for _ in $(seq 1 "${UA_HEALTH_TRIES:-30}"); do
++  if curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$api/" && curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$ui/"; then
++    echo "saudável"; exit 0
++  fi
++  sleep 2
++done
++echo "não respondeu nas portas $api/$ui"; exit 1
+diff --git a/platforms/android-termux/safe-update/lib.sh b/platforms/android-termux/safe-update/lib.sh
+new file mode 100644
+index 00000000..48330cf9
+--- /dev/null
++++ b/platforms/android-termux/safe-update/lib.sh
+@@ -0,0 +1,127 @@
++#!/usr/bin/env bash
++# Shared helpers for the signed-update system. Source it; do not run it.
++# Layout:  $UA_ROOT/releases/<version>  $UA_ROOT/current -> release
++#          $UA_ROOT/previous            $UA_ROOT/backups   (protected)
++# Update code NEVER writes to $UA_DATA; it only reads it for backups.
++
++UA_ROOT="${UMBREL_ANDROID_ROOT:-$HOME/umbrel-android}"
++UA_DATA="${UMBREL_DATA_DIR:-$HOME/umbrel-data}"
++UA_RELEASES="$UA_ROOT/releases"
++UA_CURRENT="$UA_ROOT/current"
++UA_PREVIOUS="$UA_ROOT/previous"
++UA_BACKUPS="$UA_ROOT/backups"
++UA_REPO="${UA_REPO:-brawlstarsarthurgg415-byte/umbrel-on-android}"
++UA_NAMESPACE="umbrel-android-release"
++UA_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++UA_ALLOWED_SIGNERS="${UA_ALLOWED_SIGNERS:-$UA_SELF_DIR/allowed_signers}"
++
++say() { printf '%s\n' "$*"; }
++die() { printf 'ERRO: %s\n' "$*" >&2; exit 1; }
++
++# ---------------------------------------------------------------- protection
++ua_protected_paths() { printf '%s\n' "$UA_DATA" "$UA_BACKUPS" "$UA_ROOT/keys"; }
++ua_resolve() { realpath -m -- "$1"; }
++
++# 0 = the path is, contains, or lies inside a protected path (symlinks resolved)
++ua_is_protected() {
++  local t p
++  t="$(ua_resolve "$1")" || return 0
++  while IFS= read -r p; do
++    p="$(ua_resolve "$p")"
++    [[ "$t" == "$p" || "$t" == "$p"/* || "$p" == "$t"/* ]] && return 0
++  done < <(ua_protected_paths)
++  return 1
++}
++
++# The only way update code may delete things. "/" and $HOME are never deletable.
++ua_rm() {
++  local p t
++  for p in "$@"; do
++    t="$(ua_resolve "$p")"
++    if [[ "$t" == "/" || "$t" == "$(ua_resolve "$HOME")" ]]; then
++      echo "BLOQUEADO: nunca apago '$t'" >&2; return 1
++    fi
++    if ua_is_protected "$p" && [[ "${UA_ALLOW_PROTECTED_DELETE:-}" != "1" ]]; then
++      echo "BLOQUEADO: caminho protegido: $p" >&2; return 1
++    fi
++    rm -rf -- "$p"
++  done
++}
++
++# -------------------------------------------------------------- verification
++ua_signers_ok() { [[ -s "$UA_ALLOWED_SIGNERS" ]] && grep -qvE '^[[:space:]]*(#|$)' "$UA_ALLOWED_SIGNERS"; }
++
++ua_verify_signature() { # file signature
++  ua_signers_ok || { echo "chave pública de atualização não configurada: $UA_ALLOWED_SIGNERS" >&2; return 1; }
++  ssh-keygen -Y verify -f "$UA_ALLOWED_SIGNERS" -I "$UA_NAMESPACE" -n "$UA_NAMESPACE" -s "$2" < "$1" >/dev/null 2>&1
++}
++
++ua_meta() { # key file -> value (strict charset), fails when missing
++  local v
++  v="$(sed -n "s/^$1=\([A-Za-z0-9._-]*\)$/\1/p" "$2" | head -n1)"
++  [[ -n "$v" ]] || return 1
++  printf '%s' "$v"
++}
++
++# rejects absolute paths, "..", hard links and links that point outside
++ua_check_tar() {
++  local l
++  while IFS= read -r l; do
++    case "$l" in /*|..|../*|*/../*|*/..) return 1 ;; esac
++  done < <(tar -tzf "$1") || return 1
++  tar -tvzf "$1" | awk '
++    substr($1,1,1)=="h" { bad=1 }
++    substr($1,1,1)=="l" { i=index($0," -> "); t=substr($0,i+4)
++      if (t ~ /^\// || t ~ /(^|\/)\.\.(\/|$)/) bad=1 }
++    END { exit bad }'
++}
++
++ua_current_build() { [[ -f "$UA_CURRENT/BUILD" ]] && tr -cd '0-9' < "$UA_CURRENT/BUILD" || printf 0; }
++
++# -------------------------------------------------------------------- backup
++ua_backup_data() {
++  [[ -d "$UA_DATA" ]] || { say "sem pasta de dados ainda: nada para salvar"; return 0; }
++  mkdir -p "$UA_BACKUPS"
++  local mb out rc=0
++  mb="$(du -sm "$UA_DATA" | cut -f1)"
++  out="$UA_BACKUPS/data-$(date +%Y%m%d-%H%M%S).tar.gz"
++  if (( mb <= ${UA_BACKUP_MAX_MB:-300} )); then
++    tar -czf "$out" -C "$(dirname "$UA_DATA")" "$(basename "$UA_DATA")" || rc=$?
++  else
++    say "AVISO: dados grandes (${mb} MB): backup parcial, só arquivos pequenos"
++    ( cd "$(dirname "$UA_DATA")" && find "$(basename "$UA_DATA")" -type f -size -20M -print0 \
++        | tar -czf "$out" --null -T - ) || rc=$?
++  fi
++  (( rc <= 1 )) || { rm -f -- "$out"; die "backup falhou; atualização cancelada"; }  # tar exit 1 = file changed while reading
++  chmod a-w "$out"
++  say "backup salvo: $out"
++  ua_prune_backups
++}
++
++ua_prune_backups() { # keep the newest N of OUR backup files only
++  local f n=0
++  while IFS= read -r f; do
++    n=$((n + 1))
++    if (( n > ${UA_KEEP_BACKUPS:-3} )); then chmod u+w "$f"; rm -f -- "$f"; fi
++  done < <(ls -1t "$UA_BACKUPS"/data-*.tar.gz 2>/dev/null)
++}
++
++# ------------------------------------------------------------------- switch
++ua_switch() { # release_dir ; atomic, remembers the old one as "previous"
++  local rel="$1" old=""
++  [[ -L "$UA_CURRENT" ]] && old="$(readlink "$UA_CURRENT")"
++  if [[ -n "$old" ]]; then
++    ln -sfn "$old" "$UA_PREVIOUS.new" && mv -T "$UA_PREVIOUS.new" "$UA_PREVIOUS"
++  fi
++  ln -sfn "$rel" "$UA_CURRENT.new" && mv -T "$UA_CURRENT.new" "$UA_CURRENT"
++}
++
++ua_prune_releases() { # keep current, previous and the 2 newest others
++  local keep d n=0
++  keep="$(readlink "$UA_CURRENT" 2>/dev/null || true) $(readlink "$UA_PREVIOUS" 2>/dev/null || true)"
++  while IFS= read -r d; do
++    [[ " $keep " == *" $d "* ]] && continue
++    n=$((n + 1))
++    if (( n > 2 )); then ua_rm "$d"; fi
++  done < <(ls -1dt "$UA_RELEASES"/*/ 2>/dev/null | sed 's#/$##')
++}
+diff --git a/platforms/android-termux/safe-update/make-signing-key.sh b/platforms/android-termux/safe-update/make-signing-key.sh
+new file mode 100755
+index 00000000..2ed1bcfe
+--- /dev/null
++++ b/platforms/android-termux/safe-update/make-signing-key.sh
+@@ -0,0 +1,17 @@
++#!/usr/bin/env bash
++# One time, on a trusted device: creates the key that approves updates.
++set -euo pipefail
++out="${1:-$HOME/umbrel-signing-key}"
++[[ -e "$out" ]] && { echo "já existe: $out"; exit 1; }
++ssh-keygen -q -t ed25519 -N "" -C "umbrel-android-release" -f "$out"
++echo "umbrel-android-release namespaces=\"umbrel-android-release\" $(cut -d' ' -f1,2 "$out.pub")" > "$out.allowed_signers"
++cat <<MSG
++Pronto. Dois passos:
++1) CHAVE PÚBLICA (pode ser pública): cole o conteúdo de
++     $out.allowed_signers
++   no arquivo platforms/android-termux/safe-update/allowed_signers do repositório.
++2) CHAVE PRIVADA (SECRETA): GitHub > repositório > Settings > Secrets and variables >
++   Actions > New repository secret. Nome: UPDATE_SIGNING_KEY. Valor: o conteúdo de
++     $out
++   Depois apague a cópia local da privada ou guarde em cofre. Nunca poste no chat.
++MSG
+diff --git a/platforms/android-termux/safe-update/policy-check.sh b/platforms/android-termux/safe-update/policy-check.sh
+new file mode 100755
+index 00000000..95f70be5
+--- /dev/null
++++ b/platforms/android-termux/safe-update/policy-check.sh
+@@ -0,0 +1,17 @@
++#!/usr/bin/env bash
++# CI gate: blocks releases whose scripts could damage user data. Exit 1 = do not release.
++# A line may be allowed with a trailing comment:  # policy-ok: <reason>
++set -uo pipefail
++cd "$(dirname "$0")/../../.."
++fail=0
++mapfile -t files < <(git ls-files 'platforms/android-termux/*.sh' 'platforms/android-termux/**/*.sh' 'platforms/android-termux/*.mjs' 'platforms/android-termux/**/*.mjs' \
++  | grep -v -e '/safe-update/tests/' -e '/safe-update/policy-check.sh' | sort -u)
++for f in "${files[@]}"; do
++  [[ "$f" == *.sh ]] && ! bash -n "$f" 2>/dev/null && { echo "SINTAXE: $f"; fail=1; }
++  while IFS= read -r hit; do
++    [[ "$hit" == *"policy-ok:"* ]] && continue
++    echo "PERIGOSO: $f: $hit"; fail=1
++  done < <(grep -nE 'reset --hard|git( +-C +[^ ]+)? +clean +-[a-zA-Z]*[fx]|rm +-[a-zA-Z]*r[a-zA-Z]* +("?\$HOME"?|~)/?("| |$)|rm +-[a-zA-Z]*r[a-zA-Z]*[^#]*umbrel-data|mkfs|dd +if=.*of=/dev' "$f" || true)
++done
++(( fail == 0 )) && echo "política OK (${#files[@]} arquivos)"
++exit $fail
+diff --git a/platforms/android-termux/safe-update/sign-release.sh b/platforms/android-termux/safe-update/sign-release.sh
+new file mode 100755
+index 00000000..51698a91
+--- /dev/null
++++ b/platforms/android-termux/safe-update/sign-release.sh
+@@ -0,0 +1,18 @@
++#!/usr/bin/env bash
++# CI: sign-release.sh KEY BUILD OUTDIR [SRC_DIR]   (no SRC_DIR = git archive of HEAD)
++set -euo pipefail
++key="$1"; build="$2"; out="$3"; src="${4:-}"
++[[ "$build" =~ ^[0-9]+$ ]] || { echo "build precisa ser número"; exit 1; }
++version="$(date -u +%Y.%m.%d).$build"
++file="umbrel-android-$version.tar.gz"
++stage="$(mktemp -d)"; mkdir -p "$out"
++if [[ -n "$src" ]]; then cp -a "$src"/. "$stage"/
++else git archive HEAD -- . ':(exclude)clients' | tar -x -C "$stage"; fi
++printf '%s\n' "$build" > "$stage/BUILD"; printf '%s\n' "$version" > "$stage/VERSION"
++tar -czf "$out/$file" --owner=0 --group=0 -C "$stage" .
++sha="$(sha256sum "$out/$file" | cut -d' ' -f1)"
++printf 'build=%s\nversion=%s\ncommit=%s\nfile=%s\nsha256=%s\n' "$build" "$version" \
++  "$(git rev-parse HEAD 2>/dev/null || echo none)" "$file" "$sha" > "$out/release.txt"
++rm -f "$out/release.txt.sig"
++ssh-keygen -Y sign -f "$key" -n umbrel-android-release "$out/release.txt" >/dev/null
++echo "assinado: $out/$file ($sha)"
+diff --git a/platforms/android-termux/safe-update/tests/run.sh b/platforms/android-termux/safe-update/tests/run.sh
+new file mode 100755
+index 00000000..137909cb
+--- /dev/null
++++ b/platforms/android-termux/safe-update/tests/run.sh
+@@ -0,0 +1,125 @@
++#!/usr/bin/env bash
++# Offline tests (Linux host, no phone, no network). Real ssh-keygen signatures, real tar, real symlinks.
++set -u
++SU="$(cd "$(dirname "$0")/.." && pwd)"
++T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
++export HOME="$T/home"; mkdir -p "$HOME"
++export UMBREL_ANDROID_ROOT="$HOME/umbrel-android" UMBREL_DATA_DIR="$HOME/umbrel-data"
++export UA_ALLOWED_SIGNERS="$T/key.allowed_signers"
++KEY="$T/key"; ROOT="$UMBREL_ANDROID_ROOT"; DATA="$UMBREL_DATA_DIR"
++pass=0; failn=0
++ok()   { pass=$((pass+1)); echo "PASSOU   $1"; }
++bad()  { failn=$((failn+1)); echo "FALHOU   $1"; }
++expect_ok()   { local n="$1"; shift; if "$@" >"$T/out" 2>&1; then ok "$n"; else bad "$n"; sed 's/^/    /' "$T/out" | head -5; fi; }
++expect_fail() { local n="$1"; shift; if "$@" >"$T/out" 2>&1; then bad "$n (deveria falhar)"; else ok "$n"; fi; }
++expect_fail_msg() { # name regex cmd... : must fail AND say the right thing
++  local n="$1" re="$2"; shift 2
++  if "$@" >"$T/out" 2>&1; then bad "$n (deveria falhar)"
++  elif grep -qE "$re" "$T/out"; then ok "$n"
++  else bad "$n (falhou por outro motivo)"; sed 's/^/    /' "$T/out" | head -4; fi
++}
++sumdata() { (cd "$DATA" && find . -type f -exec sha256sum {} + | sort | sha256sum); }
++
++bash "$SU/make-signing-key.sh" "$KEY" >/dev/null
++bash "$SU/make-signing-key.sh" "$T/otherkey" >/dev/null
++mkdir -p "$DATA/apps/x"; echo "banco-do-usuario" > "$DATA/apps/x/db"; echo cfg > "$DATA/umbrel.yaml"
++BEFORE="$(sumdata)"
++
++mkrel() { # build dir [content] [key]
++  local src="$T/src-$1"; mkdir -p "$src"; echo "${3:-v$1}" > "$src/payload"
++  bash "$SU/sign-release.sh" "${4:-$KEY}" "$1" "$2" "$src" >/dev/null
++}
++U() { local d="$1"; shift; UA_LOCAL_RELEASE_DIR="$d" bash "$SU/umbrel-update" "$@"; }
++cur() { cat "$ROOT/current/payload" 2>/dev/null; }
++
++echo "== assinatura e instalação"
++mkrel 1 "$T/r1"; mkrel 2 "$T/r2"
++expect_ok   "check: versão assinada aparece como aprovada" U "$T/r1" check
++expect_ok   "install build 1" U "$T/r1" install
++[[ "$(cur)" == "v1" ]] && ok "current aponta para a versão 1" || bad "current aponta para a versão 1"
++[[ "$(sumdata)" == "$BEFORE" ]] && ok "dados idênticos após instalar" || bad "dados idênticos após instalar"
++ls "$ROOT"/backups/data-*.tar.gz >/dev/null 2>&1 && ok "backup criado antes de trocar" || bad "backup criado antes de trocar"
++expect_ok   "install build 2" U "$T/r2" install
++[[ "$(cur)" == "v2" && "$(cat "$ROOT/previous/payload")" == "v1" ]] && ok "previous guarda a versão anterior" || bad "previous guarda a versão anterior"
++expect_ok   "downgrade (build 1) é recusado sem erro e sem trocar" U "$T/r1" install
++[[ "$(cur)" == "v2" ]] && ok "continua na versão 2" || bad "continua na versão 2"
++
++echo "== adulteração"
++mkrel 3 "$T/r3"; cp -r "$T/r3" "$T/r3t"; printf 'x' >> "$T/r3t"/umbrel-android-*.tar.gz
++expect_fail_msg "tarball adulterado é recusado (SHA-256)" "SHA-256" U "$T/r3t" install
++cp -r "$T/r3" "$T/r3m"; sed -i 's/^build=3$/build=99/' "$T/r3m/release.txt"
++expect_fail_msg "release.txt adulterado é recusado (assinatura)" "ASSINATURA INV" U "$T/r3m" install
++mkrel 4 "$T/r4x" v4 "$T/otherkey"
++expect_fail_msg "assinatura de OUTRA chave é recusada" "ASSINATURA INV" U "$T/r4x" install
++cp -r "$T/r3" "$T/r3s"; rm "$T/r3s/release.txt.sig"
++expect_fail_msg "release sem assinatura é recusado" "release.txt.sig" U "$T/r3s" install
++cp "$UA_ALLOWED_SIGNERS" "$T/good_signers"; : > "$UA_ALLOWED_SIGNERS"
++expect_fail_msg "sem chave pública configurada: tudo recusado" "ASSINATURA INV" U "$T/r3" install
++cp "$T/good_signers" "$UA_ALLOWED_SIGNERS"
++[[ "$(cur)" == "v2" ]] && ok "nada mudou depois das tentativas ruins" || bad "nada mudou depois das tentativas ruins"
++[[ "$(sumdata)" == "$BEFORE" ]] && ok "dados idênticos depois das tentativas ruins" || bad "dados idênticos depois das tentativas ruins"
++
++echo "== pacote malicioso (assinado, mas com caminhos perigosos)"
++evil() { # name python-snippet
++  local d="$T/$1"; mkdir -p "$d"
++  python3 - "$d" "$2" <<'PY'
++import sys, tarfile, io, os
++d, mode = sys.argv[1], sys.argv[2]
++with tarfile.open(os.path.join(d, "umbrel-android-evil.tar.gz"), "w:gz") as t:
++    def add(name, data=b"x"):
++        i = tarfile.TarInfo(name); i.size = len(data); t.addfile(i, io.BytesIO(data))
++    add("BUILD", b"5\n")
++    if mode == "traversal": add("../evil", b"pwned")
++    if mode == "absolute":  add("/tmp/evil-abs", b"pwned")
++    if mode == "symlink":
++        i = tarfile.TarInfo("lnk"); i.type = tarfile.SYMTYPE; i.linkname = "/etc/passwd"; t.addfile(i)
++    if mode == "symlink-dotdot":
++        i = tarfile.TarInfo("lnk"); i.type = tarfile.SYMTYPE; i.linkname = "../../x"; t.addfile(i)
++PY
++  local sha; sha="$(sha256sum "$d"/umbrel-android-evil.tar.gz | cut -d' ' -f1)"
++  printf 'build=5\nversion=2026.01.01.5\ncommit=none\nfile=umbrel-android-evil.tar.gz\nsha256=%s\n' "$sha" > "$d/release.txt"
++  ssh-keygen -Y sign -f "$KEY" -n umbrel-android-release "$d/release.txt" >/dev/null
++}
++for m in traversal absolute symlink symlink-dotdot; do
++  evil "ev-$m" "$m"
++  expect_fail_msg "recusa pacote com $m" "perigosos" U "$T/ev-$m" install
++done
++[[ ! -e "$ROOT/evil" && ! -e "$HOME/evil" && ! -e /tmp/evil-abs ]] && ok "nada foi escrito fora da pasta da versão" || bad "nada foi escrito fora da pasta da versão"
++
++echo "== pastas protegidas"
++G() { bash -c 'source "$1"; shift; ua_rm "$@"' _ "$SU/lib.sh" "$@"; }
++mkdir -p "$ROOT/releases/lixo"; ln -s "$DATA" "$ROOT/releases/atalho"
++expect_fail "ua_rm recusa a pasta de dados" G "$DATA"
++expect_fail "ua_rm recusa arquivo dentro dos dados" G "$DATA/apps/x/db"
++expect_fail "ua_rm recusa a pasta de backups" G "$ROOT/backups"
++expect_fail "ua_rm recusa a pasta pai (a casa)" G "$HOME"
++expect_fail "ua_rm recusa a raiz do Umbrel (contém protegidos)" G "$ROOT"
++expect_fail "ua_rm recusa atalho (symlink) que aponta para os dados" G "$ROOT/releases/atalho"
++expect_fail "ua_rm recusa /" G /
++expect_fail "ua_rm recusa casa mesmo com override" env UA_ALLOW_PROTECTED_DELETE=1 bash -c 'source "$1"; ua_rm "$HOME"' _ "$SU/lib.sh"
++expect_ok   "ua_rm apaga pasta comum de release" G "$ROOT/releases/lixo"
++[[ "$(sumdata)" == "$BEFORE" && -d "$ROOT/backups" ]] && ok "dados e backups continuam intactos" || bad "dados e backups continuam intactos"
++rm -f "$ROOT/releases/atalho"
++expect_fail_msg "desinstalar exige terminal interativo" "terminal" bash "$SU/umbrel-uninstall"
++[[ "$(sumdata)" == "$BEFORE" ]] && ok "dados intactos após tentativa de desinstalar" || bad "dados intactos após tentativa de desinstalar"
++
++echo "== atualização com falha volta sozinha"
++mkrel 6 "$T/r6"
++expect_fail_msg "versão que não fica saudável é revertida" "revertida automaticamente" env UA_RESTART_CMD=true UA_HEALTH_CMD=false bash -c 'UA_LOCAL_RELEASE_DIR="$1" bash "$2/umbrel-update" install' _ "$T/r6" "$SU"
++[[ "$(cur)" == "v2" ]] && ok "voltou para a versão 2 sozinho" || bad "voltou para a versão 2 sozinho (atual: $(cur))"
++[[ "$(sumdata)" == "$BEFORE" ]] && ok "dados idênticos após rollback automático" || bad "dados idênticos após rollback automático"
++mkdir -p "$ROOT/releases/.staging-7"; echo lixo > "$ROOT/releases/.staging-7/x"; mkrel 7 "$T/r7"
++expect_ok   "instala mesmo com sobra de atualização interrompida" env UA_RESTART_CMD=true UA_HEALTH_CMD=true bash -c 'UA_LOCAL_RELEASE_DIR="$1" bash "$2/umbrel-update" install' _ "$T/r7" "$SU"
++[[ "$(cur)" == "v7" ]] && ok "versão 7 saudável ficou ativa" || bad "versão 7 saudável ficou ativa"
++expect_ok   "rollback manual" bash "$SU/umbrel-update" rollback
++[[ "$(sumdata)" == "$BEFORE" ]] && ok "dados idênticos no final de tudo" || bad "dados idênticos no final de tudo"
++
++echo "== trava contra duas atualizações ao mesmo tempo"
++sleep 30 & SP=$!
++mkdir -p "$ROOT/.update.lock.d"; echo "$SP" > "$ROOT/.update.lock.d/pid"
++expect_fail_msg "recusa segunda atualização simultânea" "em andamento" bash "$SU/umbrel-update" status
++kill "$SP" 2>/dev/null; wait "$SP" 2>/dev/null
++expect_ok "trava velha (processo morto) é limpa sozinha" bash "$SU/umbrel-update" status
++[[ ! -e "$ROOT/.update.lock.d" ]] && ok "trava removida ao terminar" || bad "trava removida ao terminar"
++
++echo; echo "resultado: $pass passaram, $failn falharam"; exit $(( failn > 0 ))
+diff --git a/platforms/android-termux/safe-update/umbrel-uninstall b/platforms/android-termux/safe-update/umbrel-uninstall
+new file mode 100755
+index 00000000..2bdbef74
+--- /dev/null
++++ b/platforms/android-termux/safe-update/umbrel-uninstall
+@@ -0,0 +1,19 @@
++#!/usr/bin/env bash
++# The ONLY way to delete the protected folders. Needs a real terminal and typed phrases.
++set -euo pipefail
++source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
++[[ -t 0 && -r /dev/tty ]] || die "precisa ser executado por uma pessoa, em um terminal."
++say "Isto remove o programa Umbrel (versões instaladas)."
++read -r -p "Para continuar digite exatamente: APAGAR UMBREL > " a < /dev/tty
++[[ "$a" == "APAGAR UMBREL" ]] || die "cancelado."
++ua_rm "$UA_RELEASES" "$UA_CURRENT" "$UA_PREVIOUS"
++say "Programa removido. Seus dados continuam em $UA_DATA"
++say "Os DADOS só são apagados se você digitar a frase abaixo (não tem volta)."
++read -r -p "Apagar TAMBÉM dados e backups? Digite: APAGAR MEUS DADOS > " b < /dev/tty
++if [[ "$b" == "APAGAR MEUS DADOS" ]]; then
++  chmod -R u+w "$UA_BACKUPS" 2>/dev/null || true
++  UA_ALLOW_PROTECTED_DELETE=1 ua_rm "$UA_DATA" "$UA_BACKUPS"
++  say "Dados e backups apagados."
++else
++  say "Dados mantidos."
++fi
+diff --git a/platforms/android-termux/safe-update/umbrel-update b/platforms/android-termux/safe-update/umbrel-update
+new file mode 100755
+index 00000000..99f43226
+--- /dev/null
++++ b/platforms/android-termux/safe-update/umbrel-update
+@@ -0,0 +1,122 @@
++#!/usr/bin/env bash
++# Signed, reversible updates.  umbrel-update [check|install|rollback|health|status]
++set -euo pipefail
++source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
++
++fetch_assets() { # dir ; downloads release.txt and its signature
++  local dir="$1"
++  if [[ -n "${UA_LOCAL_RELEASE_DIR:-}" ]]; then   # test seam: local folder instead of GitHub
++    cp "$UA_LOCAL_RELEASE_DIR"/release.txt "$UA_LOCAL_RELEASE_DIR"/release.txt.sig "$dir"/
++    return
++  fi
++  local json
++  json="$(curl -fsSL --max-time 30 "https://api.github.com/repos/$UA_REPO/releases/latest")" \
++    || die "não consegui consultar o GitHub (sem internet?)"
++  printf '%s' "$json" > "$dir/.release.json"
++  asset_url release.txt > "$dir/.u1"; asset_url release.txt.sig > "$dir/.u2"
++  curl -fsSL --max-time 60 -o "$dir/release.txt" "$(cat "$dir/.u1")"
++  curl -fsSL --max-time 60 -o "$dir/release.txt.sig" "$(cat "$dir/.u2")"
++}
++
++asset_url() { # name ; reads $dir/.release.json via the caller's cwd variable
++  node -e '
++    const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
++    const a = (j.assets || []).find(x => x.name === process.argv[2]);
++    const pre = "https://github.com/" + process.argv[3] + "/releases/download/";
++    if (!a || !a.browser_download_url.startsWith(pre)) process.exit(1);
++    process.stdout.write(a.browser_download_url);
++  ' "$WORK/.release.json" "$1" "$UA_REPO"
++}
++
++fetch_tarball() { # name dest
++  if [[ -n "${UA_LOCAL_RELEASE_DIR:-}" ]]; then cp "$UA_LOCAL_RELEASE_DIR/$1" "$2"; return; fi
++  curl -fSL --max-time 900 -o "$2" "$(asset_url "$1")" || die "download falhou"
++}
++
++verified_meta() { # sets BUILD VERSION FILE SHA256 from a VERIFIED release.txt
++  ua_verify_signature "$WORK/release.txt" "$WORK/release.txt.sig" \
++    || die "ASSINATURA INVÁLIDA: esta versão não foi aprovada. Nada foi instalado."
++  BUILD="$(ua_meta build "$WORK/release.txt")" && VERSION="$(ua_meta version "$WORK/release.txt")" \
++    && FILE="$(ua_meta file "$WORK/release.txt")" && SHA256="$(ua_meta sha256 "$WORK/release.txt")" \
++    || die "release.txt incompleto"
++  [[ "$BUILD" =~ ^[0-9]+$ && "$SHA256" =~ ^[0-9a-f]{64}$ && "$FILE" =~ ^umbrel-android-[A-Za-z0-9._-]+\.tar\.gz$ ]] \
++    || die "release.txt com formato inválido"
++}
++
++cmd_check() {
++  verified_meta
++  local cur; cur="$(ua_current_build)"
++  if (( BUILD > cur )); then say "Atualização disponível: $VERSION (build $BUILD, atual $cur). Aprovada: assinatura válida."
++  else say "Você já está na versão mais nova aprovada (build $cur)."; fi
++}
++
++cmd_install() {
++  verified_meta
++  local cur; cur="$(ua_current_build)"
++  (( BUILD > cur )) || { say "Nada a atualizar (build $cur, disponível $BUILD). Downgrade recusado."; return 0; }
++  fetch_tarball "$FILE" "$WORK/$FILE"
++  [[ "$(sha256sum "$WORK/$FILE" | cut -d' ' -f1)" == "$SHA256" ]] || die "SHA-256 não confere: arquivo corrompido ou adulterado. Nada foi instalado."
++  ua_check_tar "$WORK/$FILE" || die "pacote com caminhos ou links perigosos. Nada foi instalado."
++
++  mkdir -p "$UA_RELEASES"
++  local stage="$UA_RELEASES/.staging-$BUILD" dest="$UA_RELEASES/$VERSION"
++  ua_rm "$stage" "$dest"; mkdir -p "$stage"
++  tar -xzf "$WORK/$FILE" --no-same-owner -C "$stage"
++  [[ "$(tr -cd '0-9' < "$stage/BUILD" 2>/dev/null)" == "$BUILD" ]] || { ua_rm "$stage"; die "BUILD do pacote não bate com o aprovado"; }
++  mv -T "$stage" "$dest"
++
++  ua_backup_data
++  local old=""; [[ -L "$UA_CURRENT" ]] && old="$(readlink "$UA_CURRENT")"
++  ua_switch "$dest"
++  say "Versão $VERSION ativada. Dados em $UA_DATA não foram tocados."
++
++  if [[ -n "${UA_RESTART_CMD:-}" ]]; then
++    bash -c "$UA_RESTART_CMD" || true
++    if ! cmd_health; then
++      say "Falhou na verificação de saúde. Voltando para a versão anterior..."
++      cmd_rollback
++      bash -c "$UA_RESTART_CMD" || true
++      die "atualização revertida automaticamente"
++    fi
++  else
++    say "Reinicie o Umbrel e rode: umbrel-update health   (se falhar: umbrel-update rollback)"
++  fi
++  ua_prune_releases
++}
++
++cmd_health() {
++  local h="${UA_HEALTH_CMD:-$UA_CURRENT/platforms/android-termux/safe-update/health.sh}"
++  [[ -x "$h" || -n "${UA_HEALTH_CMD:-}" ]] || { say "sem verificação de saúde configurada"; return 0; }
++  bash -c "$h"
++}
++
++cmd_rollback() {
++  [[ -L "$UA_PREVIOUS" ]] || die "não existe versão anterior"
++  local prev; prev="$(readlink "$UA_PREVIOUS")"
++  [[ -d "$prev" ]] || die "a versão anterior sumiu: $prev"
++  ua_switch "$prev"
++  say "Voltei para $(basename "$prev"). Dados intactos."
++}
++
++cmd_status() {
++  say "atual:    $(readlink "$UA_CURRENT" 2>/dev/null || echo nenhuma) (build $(ua_current_build))"
++  say "anterior: $(readlink "$UA_PREVIOUS" 2>/dev/null || echo nenhuma)"
++  say "protegidos:"; ua_protected_paths | sed 's/^/  /'
++  ua_signers_ok && say "chave de assinatura: configurada" || say "chave de assinatura: NÃO configurada (updates serão recusados)"
++}
++
++mkdir -p "$UA_ROOT"
++LOCK="$UA_ROOT/.update.lock.d"   # no flock: it is not installed by default on Termux
++if ! mkdir "$LOCK" 2>/dev/null; then
++  holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
++  if [[ -n "$holder" ]] && kill -0 "$holder" 2>/dev/null; then die "outra atualização está em andamento (pid $holder)"; fi
++  rm -rf "$LOCK"; mkdir "$LOCK"     # stale lock from a killed run
++fi
++echo $$ > "$LOCK/pid"
++WORK="$(mktemp -d)"; trap 'rm -rf "$WORK" "$LOCK"' EXIT
++c="${1:-status}"
++case "$c" in
++  check|install) fetch_assets "$WORK"; "cmd_$c" ;;
++  rollback|health|status) "cmd_$c" ;;
++  *) die "uso: umbrel-update [check|install|rollback|health|status]" ;;
++esac
+diff --git a/platforms/android-termux/update-mobile.sh b/platforms/android-termux/update-mobile.sh
+index 6691a48f..b91b3b84 100644
+--- a/platforms/android-termux/update-mobile.sh
++++ b/platforms/android-termux/update-mobile.sh
+@@ -15,8 +15,8 @@ rollback(){
+   local status=$?
+   if [[ $status -ne 0 && $UPDATED -eq 1 ]]; then
+     say "Falha detectada. Restaurando os commits anteriores..."
+-    [[ -n "$OLD_UMBREL" ]] && git -C "$ROOT" reset --hard "$OLD_UMBREL" || true
+-    [[ -n "$OLD_MOBY" ]] && git -C "$MOBY_ROOT" reset --hard "$OLD_MOBY" || true
++    [[ -n "$OLD_UMBREL" ]] && git -C "$ROOT" reset --hard "$OLD_UMBREL" || true # policy-ok: rollback only inside the code folder, to the commit saved before updating; never touches user data
++    [[ -n "$OLD_MOBY" ]] && git -C "$MOBY_ROOT" reset --hard "$OLD_MOBY" || true # policy-ok: same as above, engine code folder only
+     say "Código restaurado. Seus dados em UMBREL_DATA_DIR não foram alterados."
+   fi
+   exit "$status"
+-- 
+2.43.0
+
